@@ -4,6 +4,7 @@ import {
   toServiceClock,
   type Disruption,
   type FareCategoryKey,
+  type OverrideTrainCandidate,
   type RealtimeOverlay,
   type ScheduledDeparture,
   type SyncAvailabilityResult,
@@ -503,11 +504,33 @@ export type SyncRiderProgressAction =
   | "BOARDED"
   | "MISSED"
   | "UNDO_BOARDED"
+  | "OVERRIDE_TRAIN"
+  | "UNDO_OVERRIDE"
   | "MADE_IT"
   | "SWITCH_TO_STANDBY"
   | "ARRIVED"
   | "MISSED_STOP"
   | "UNDO_TRANSFER";
+
+export async function fetchOverrideTrains(
+  code: string,
+  riderId: string,
+  riderToken: string,
+  opts?: { signal?: AbortSignal },
+): Promise<{
+  stationId: StationId;
+  trains: OverrideTrainCandidate[];
+  snapshot: SnapshotMeta;
+}> {
+  return requestJson<{
+    stationId: StationId;
+    trains: OverrideTrainCandidate[];
+    snapshot: SnapshotMeta;
+  }>(`/v1/sync/${encodeCode(code)}/riders/${encodeURIComponent(riderId)}/override-trains`, {
+    headers: tokenHeaders(riderToken),
+    signal: opts?.signal,
+  });
+}
 
 export async function submitSyncRiderProgress(
   code: string,

@@ -431,6 +431,7 @@ export function buildLockedFeederPareto(
   const results: TripLeg[][] = [];
   if (
     maxTransfersPerRider >= 1 &&
+    locked.anchorStop.stationId !== riderOrigin &&
     locked.anchorStop.stationId !== nexusId &&
     index.stationById.get(locked.anchorStop.stationId)?.isTransfer
   ) {

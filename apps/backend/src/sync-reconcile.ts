@@ -28,9 +28,7 @@ export function withLockOrigins(
       };
     }
     const isBoardedOrTransferring =
-      r.progress === "BOARDED" ||
-      r.progress === "ARRIVAL_PROMPT" ||
-      (r.activeLegIndex ?? 0) > 0;
+      r.progress === "BOARDED" || r.progress === "ARRIVAL_PROMPT" || (r.activeLegIndex ?? 0) > 0;
     const rp = itinerary?.riders.find((item) => item.riderId === r.id);
     const legOrigin = rp?.legs[r.activeLegIndex ?? 0]?.originStationId;
     return {
@@ -112,6 +110,8 @@ export function reconcileRidersWithPlan(
         departedLegTripId: null,
         previousBoardedTripId: null,
         carPosition: null,
+        manualOverride: false,
+        manualOverrideUndoDeadlineMs: null,
         liveTrainStatus: null,
         assumedMissedAtMs: null,
         assumedMissedTripId: keepUndo ? (r.assumedMissedTripId ?? null) : null,
@@ -124,9 +124,7 @@ export function reconcileRidersWithPlan(
 
     const nextRiderPlan = itinerary?.riders.find((rp) => rp.riderId === r.id);
     const anchoredOrigin =
-      itinerary && (r.activeLegIndex ?? 0) > 0 && nextRiderPlan
-        ? nextRiderPlan.origin
-        : r.origin;
+      itinerary && (r.activeLegIndex ?? 0) > 0 && nextRiderPlan ? nextRiderPlan.origin : r.origin;
     const firstLeg = nextRiderPlan?.legs[0];
     const nextProgress =
       r.progress === "BOARDING_PROMPT" &&
@@ -144,6 +142,8 @@ export function reconcileRidersWithPlan(
       departedLegTripId: null,
       previousBoardedTripId: null,
       carPosition: null,
+      manualOverride: false,
+      manualOverrideUndoDeadlineMs: null,
       liveTrainStatus: null,
       assumedMissedAtMs: null,
       assumedMissedTripId: keepUndo ? (r.assumedMissedTripId ?? null) : null,

@@ -3,6 +3,7 @@
 import type { StationId } from "@tidebound/bart-data";
 import {
   toServiceClock,
+  type OverrideTrainCandidate,
   type SyncCarPosition,
   type SyncPadding,
   type SyncPriority,
@@ -16,6 +17,7 @@ import {
   createSyncChangeRequest,
   createSyncSession,
   endSyncSession,
+  fetchOverrideTrains,
   getSyncSession,
   isOfflineError,
   joinSyncSession,
@@ -208,10 +210,21 @@ export function useSyncRoom(code: string) {
   const [suggestDest, setSuggestDest] = useState<StationId | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
+  const [overrideModalOpen, setOverrideModalOpen] = useState(false);
+  const [overrideTrains, setOverrideTrains] = useState<OverrideTrainCandidate[]>([]);
+  const [overrideStationId, setOverrideStationId] = useState<StationId | null>(null);
+  const [overrideLoading, setOverrideLoading] = useState(false);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+  const [overrideBusyTripId, setOverrideBusyTripId] = useState<string | null>(null);
 
   const closeBufferModal = useCallback(() => {
     setBufferModalOpen(false);
   }, []);
+
+  const closeOverrideModal = useCallback(() => {
+    if (overrideBusyTripId !== null) return;
+    setOverrideModalOpen(false);
+  }, [overrideBusyTripId]);
 
   const isRecognizedRider = Boolean(
     session && myRiderId && session.riders.some((r) => r.id === myRiderId),
@@ -313,6 +326,7 @@ export function useSyncRoom(code: string) {
     setHostControlsOpen(false);
     setNexusControlsOpen(false);
     setBufferModalOpen(false);
+    setOverrideModalOpen(false);
     setConfirmEndOpen(false);
     setRoomSettingsOpen(false);
     setSuggestOpen(false);
@@ -1168,6 +1182,65 @@ export function useSyncRoom(code: string) {
     }
   };
 
+  const openOverrideModal = async () => {
+    if (!myRider || !myRiderToken || SAMPLE_DATA_ONLY) return;
+    setOverrideModalOpen(true);
+    setOverrideLoading(true);
+    setOverrideError(null);
+    setOverrideTrains([]);
+    setOverrideStationId(activeLeg?.originStationId ?? myRider.origin);
+    try {
+      const res = await fetchOverrideTrains(normalized, myRider.id, myRiderToken);
+      reportSnapshot(res.snapshot);
+      setOverrideStationId(res.stationId);
+      setOverrideTrains(res.trains);
+    } catch (err) {
+      setOverrideError(
+        err instanceof ApiError ? err.message : "Could not load trains for your station.",
+      );
+    } finally {
+      setOverrideLoading(false);
+    }
+  };
+
+  const handleOverrideTrain = async (tripId: string) => {
+    if (!myRider || !myRiderToken || SAMPLE_DATA_ONLY) return;
+    setOverrideBusyTripId(tripId);
+    setOverrideError(null);
+    try {
+      const res = await submitSyncRiderProgress(normalized, myRider.id, myRiderToken, {
+        action: "OVERRIDE_TRAIN",
+        tripId,
+      });
+      removeSyncProgressEntry(normalized, myRider.id);
+      commitSessionResponse(res, { trigger: true });
+      setIncomingNudgeFrom(null);
+      setOverrideModalOpen(false);
+      showToast("Switched to your train — 3 min to revert");
+    } catch (err) {
+      setOverrideError(err instanceof ApiError ? err.message : "Could not switch onto that train.");
+    } finally {
+      setOverrideBusyTripId(null);
+    }
+  };
+
+  const handleUndoOverride = async () => {
+    if (!myRider || !myRiderToken || SAMPLE_DATA_ONLY) return;
+    setProgressBusy(true);
+    try {
+      const res = await submitSyncRiderProgress(normalized, myRider.id, myRiderToken, {
+        action: "UNDO_OVERRIDE",
+      });
+      removeSyncProgressEntry(normalized, myRider.id);
+      commitSessionResponse(res, { trigger: true });
+      showToast("Reverted train override");
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not revert your train override.");
+    } finally {
+      setProgressBusy(false);
+    }
+  };
+
   const handleNudgeRider = async (targetRiderId: string) => {
     if (!myRiderToken || SAMPLE_DATA_ONLY) return;
     setNudgeBusyRiderId(targetRiderId);
@@ -1425,6 +1498,16 @@ export function useSyncRoom(code: string) {
     bufferError,
     setBufferError,
     handleSaveBuffer,
+    overrideModalOpen,
+    openOverrideModal,
+    closeOverrideModal,
+    overrideTrains,
+    overrideStationId,
+    overrideLoading,
+    overrideError,
+    overrideBusyTripId,
+    handleOverrideTrain,
+    handleUndoOverride,
     confirmEndOpen,
     setConfirmEndOpen,
     handleEndSyncForAll,

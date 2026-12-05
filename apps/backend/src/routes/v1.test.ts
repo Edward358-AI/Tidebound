@@ -2086,4 +2086,206 @@ describe("REST /v1 routes", () => {
       await server.close();
     }
   });
+
+  it("supports manual train override for waiting/synced riders with strict 3-minute undo lock-in", async () => {
+    let currentMs = baseEpochMs;
+    const server = createBackendServer({
+      config: loadConfig({ PORT: "0", RAW_LOG_DIR: "off", SESSION_TTL_MS: "14400000" }),
+      staticData,
+      nowMs: () => currentMs,
+      enablePoller: false,
+    });
+    const boundPort = await server.start(0);
+    const baseUrl = `http://127.0.0.1:${boundPort}`;
+
+    try {
+      // 1. Solo WAITING room: host at ROCK overrides onto a train before friend joins
+      const soloRes = await fetch(`${baseUrl}/v1/sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "ROCK", label: "Edward", destination: "EMBR" }),
+      });
+      expect(soloRes.status).toBe(201);
+      const solo = (await soloRes.json()) as {
+        session: {
+          code: string;
+          status: string;
+          riders: Array<{
+            id: string;
+            progress?: string;
+            boardedTripId?: string | null;
+            manualOverride?: boolean;
+            manualOverrideUndoDeadlineMs?: number | null;
+          }>;
+        };
+        riderId: string;
+        riderToken: string;
+      };
+
+      const unauthOverrideList = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/override-trains`,
+      );
+      expect(unauthOverrideList.status).toBe(401);
+
+      const soloListRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/override-trains`,
+        { headers: { "x-rider-token": solo.riderToken } },
+      );
+      expect(soloListRes.status).toBe(200);
+      const soloList = (await soloListRes.json()) as {
+        stationId: string;
+        trains: Array<{ tripId: string; departureSec: number; deltaSec: number }>;
+      };
+      expect(soloList.stationId).toBe("ROCK");
+      expect(soloList.trains.length).toBeGreaterThan(0);
+
+      const chosenSoloTrip = soloList.trains[0]!;
+      const soloOverrideRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "OVERRIDE_TRAIN", tripId: chosenSoloTrip.tripId }),
+        },
+      );
+      expect(soloOverrideRes.status).toBe(200);
+      const soloUpdated = (await soloOverrideRes.json()) as typeof solo;
+      expect(soloUpdated.session.status).toBe("WAITING");
+      const soloR1 = soloUpdated.session.riders.find((r) => r.id === solo.riderId)!;
+      expect(soloR1.progress).toBe("BOARDED");
+      expect(soloR1.boardedTripId).toBe(chosenSoloTrip.tripId);
+      expect(soloR1.manualOverride).toBe(true);
+      expect(soloR1.manualOverrideUndoDeadlineMs).toBe(currentMs + 180_000);
+
+      // While already BOARDED via override, fetching override-trains rejects with 409
+      const boardedListRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/override-trains`,
+        { headers: { "x-rider-token": solo.riderToken } },
+      );
+      expect(boardedListRes.status).toBe(409);
+
+      // Joining a second rider plans around the solo host's locked override trip
+      const joinRes = await fetch(`${baseUrl}/v1/sync/${solo.session.code}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "19TH", label: "Leon" }),
+      });
+      expect(joinRes.status).toBe(200);
+      const joined = (await joinRes.json()) as {
+        session: {
+          status: string;
+          itinerary: {
+            riders: Array<{ riderId: string; legs: Array<{ tripId: string }> }>;
+          } | null;
+        };
+      };
+      expect(joined.session.status).toBe("SYNC_OK");
+      expect(
+        joined.session.itinerary?.riders.find((r) => r.riderId === solo.riderId)?.legs[0]?.tripId,
+      ).toBe(chosenSoloTrip.tripId);
+
+      // 2. Active 2-rider room: UNDO_OVERRIDE within 3 min reverts & replans; overriding onto a non-connecting trip fails 409 cleanly
+      const undoEarlyRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "UNDO_OVERRIDE" }),
+        },
+      );
+      expect(undoEarlyRes.status).toBe(200);
+      const revertedBody = (await undoEarlyRes.json()) as {
+        session: {
+          riders: Array<{
+            id: string;
+            progress?: string;
+            boardedTripId?: string | null;
+            manualOverride?: boolean;
+            manualOverrideUndoDeadlineMs?: number | null;
+          }>;
+        };
+      };
+      const revertedR1 = revertedBody.session.riders.find((r) => r.id === solo.riderId)!;
+      expect(revertedR1.progress).toBe("WAITING");
+      expect(revertedR1.boardedTripId).toBeNull();
+      expect(revertedR1.manualOverride).toBe(false);
+      expect(revertedR1.manualOverrideUndoDeadlineMs).toBeNull();
+
+      // Re-fetch override trains as unboarded in 2-rider room and pick an opposite-direction or later train
+      const groupListRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/override-trains`,
+        { headers: { "x-rider-token": solo.riderToken } },
+      );
+      expect(groupListRes.status).toBe(200);
+      const groupList = (await groupListRes.json()) as {
+        trains: Array<{ tripId: string; isPlannedLeg: boolean }>;
+      };
+      const altTrain = groupList.trains.find((t) => !t.isPlannedLeg) ?? groupList.trains[0]!;
+      const reOverrideRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "OVERRIDE_TRAIN", tripId: altTrain.tripId }),
+        },
+      );
+      expect(reOverrideRes.status).toBe(200);
+
+      // Non-existent / out-of-window trip fails cleanly without mutating the room
+      // First undo inside 3 min, then try invalid tripId
+      const undoBeforeBad = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "UNDO_OVERRIDE" }),
+        },
+      );
+      expect(undoBeforeBad.status).toBe(200);
+
+      const badTripRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "OVERRIDE_TRAIN", tripId: "NON_EXISTENT_TRIP" }),
+        },
+      );
+      expect(badTripRes.status).toBe(409);
+
+      // Lock in via override again, then advance clock past 3 minutes (181s) -> BOTH UNDO_OVERRIDE and UNDO_BOARDED must 409!
+      const lockInRes = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "OVERRIDE_TRAIN", tripId: chosenSoloTrip.tripId }),
+        },
+      );
+      expect(lockInRes.status).toBe(200);
+
+      currentMs += 181_000;
+      const expiredUndoOverride = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "UNDO_OVERRIDE" }),
+        },
+      );
+      expect(expiredUndoOverride.status).toBe(409);
+
+      const expiredUndoBoarded = await fetch(
+        `${baseUrl}/v1/sync/${solo.session.code}/riders/${solo.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": solo.riderToken },
+          body: JSON.stringify({ action: "UNDO_BOARDED" }),
+        },
+      );
+      expect(expiredUndoBoarded.status).toBe(409);
+    } finally {
+      await server.close();
+    }
+  });
 });

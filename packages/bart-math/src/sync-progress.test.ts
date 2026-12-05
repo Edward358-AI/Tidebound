@@ -6,10 +6,13 @@ import {
   buildLockedTripsForRiders,
   deriveMissedStopRecovery,
   evaluateRiderProgressTick,
+  findOverrideTrainCandidates,
   formatCarPosition,
   hasLegStartedDeparting,
   hasSkippedTripDeparted,
   isGhostUnconfirmedLeg,
+  MANUAL_TRAIN_OVERRIDE_LOOKAHEAD_SEC,
+  MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC,
   type SyncRiderProgressState,
 } from "./sync-progress";
 import { findActiveServiceDate, getRealBartStaticData } from "./test-fixtures";
@@ -689,5 +692,93 @@ describe("sync-progress state machine & recovery helpers", () => {
     expect(handoff.next.departedLegTripId).toBeNull();
     expect(handoff.next.previousBoardedTripId).toBe(leg0.tripId);
     expect(handoff.next.undoDeadlineMs).toBeGreaterThan(50_000);
+  });
+
+  it("findOverrideTrainCandidates lists [-15m, +15m] departures, excludes terminated/skipped/canceled trips, and flags planned leg", () => {
+    const itin = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "SFIA" },
+        { id: "r2", origin: "DBRK" },
+      ],
+      destination: "CAST",
+      serviceDate,
+      timeSec: 14 * 3600 + 50 * 60,
+    });
+    expect(itin).not.toBeNull();
+    const plannedLeg = itin!.riders[0]!.legs[0]!;
+    const idx = getTransitIndex(staticData);
+
+    // Find a trip departing SFIA a few minutes BEFORE plannedLeg.departureSec (or near morningSec at ROCK)
+    const rockTrips = findOverrideTrainCandidates(staticData, EMPTY_OVERLAY, {
+      stationId: "ROCK",
+      clock: { serviceDate, timeSec: morningSec },
+    });
+    expect(rockTrips.length).toBeGreaterThan(0);
+    for (let i = 0; i < rockTrips.length; i++) {
+      const c = rockTrips[i]!;
+      expect(c.deltaSec).toBeGreaterThanOrEqual(-MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC);
+      expect(c.deltaSec).toBeLessThanOrEqual(MANUAL_TRAIN_OVERRIDE_LOOKAHEAD_SEC);
+      // Never returns a trip terminating at ROCK
+      const raw = idx.tripById.get(c.tripId)!;
+      const lastStn = idx.platformByIndex[raw.stopTimes[raw.stopTimes.length - 1]![0]]?.stationId;
+      expect(lastStn).not.toBe("ROCK");
+      if (i > 0) {
+        expect(Math.abs(c.deltaSec)).toBeGreaterThanOrEqual(Math.abs(rockTrips[i - 1]!.deltaSec));
+      }
+    }
+
+    // Just after plannedLeg leaves SFIA, it remains selectable (deltaSec < 0) while still en route
+    const justLeft = findOverrideTrainCandidates(staticData, EMPTY_OVERLAY, {
+      stationId: plannedLeg.originStationId,
+      clock: { serviceDate, timeSec: plannedLeg.departureSec + 120 },
+      plannedTripId: plannedLeg.tripId,
+    });
+    const matched = justLeft.find((c) => c.tripId === plannedLeg.tripId);
+    expect(matched).toBeDefined();
+    expect(matched!.deltaSec).toBe(-120);
+    expect(matched!.isPlannedLeg).toBe(true);
+
+    // Canceled or skipped trip is excluded
+    const canceled = findOverrideTrainCandidates(
+      staticData,
+      {
+        trips: {
+          [plannedLeg.tripId]: { tripId: plannedLeg.tripId, canceled: true },
+        },
+      },
+      {
+        stationId: plannedLeg.originStationId,
+        clock: { serviceDate, timeSec: plannedLeg.departureSec + 120 },
+      },
+    );
+    expect(canceled.some((c) => c.tripId === plannedLeg.tripId)).toBe(false);
+
+    const skipped = findOverrideTrainCandidates(
+      staticData,
+      {
+        trips: {
+          [plannedLeg.tripId]: {
+            tripId: plannedLeg.tripId,
+            stopTimeUpdates: [{ stopIndex: plannedLeg.originStopIndex, skipped: true }],
+          },
+        },
+      },
+      {
+        stationId: plannedLeg.originStationId,
+        clock: { serviceDate, timeSec: plannedLeg.departureSec + 120 },
+      },
+    );
+    expect(skipped.some((c) => c.tripId === plannedLeg.tripId)).toBe(false);
+
+    // Terminus check: ANTC southbound trains start at ANTC, ANTC northbound terminate at ANTC
+    const antcAtMorning = findOverrideTrainCandidates(staticData, EMPTY_OVERLAY, {
+      stationId: "ANTC",
+      clock: { serviceDate, timeSec: morningSec },
+    });
+    for (const c of antcAtMorning) {
+      const raw = idx.tripById.get(c.tripId)!;
+      const lastStn = idx.platformByIndex[raw.stopTimes[raw.stopTimes.length - 1]![0]]?.stationId;
+      expect(lastStn).not.toBe("ANTC");
+    }
   });
 });

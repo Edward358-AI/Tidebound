@@ -1,7 +1,9 @@
 import {
   BOARDING_LEAD_SEC,
   deriveMissedStopRecovery,
+  findOverrideTrainCandidates,
   hasLegStartedDeparting,
+  MANUAL_TRAIN_OVERRIDE_UNDO_MS,
   QUIET_ARRIVAL_AFTER_SEC,
   TRANSFER_LEAD_SEC,
   UNDO_WINDOW_MS,
@@ -23,6 +25,7 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
     sessionStore,
     nowMs,
     index,
+    syncLookupIpLimiter,
     syncMutationRiderLimiter,
     enforceRateLimit,
     stationLabel,
@@ -30,6 +33,73 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
     resolveLiveTrainStatusWithLength,
     recomputeSyncFields,
   } = ctx;
+
+  // GET /v1/sync/:code/riders/:riderId/override-trains (Self-only ±15 min trains at rider's active station)
+  router.get("/sync/:code/riders/:riderId/override-trains", (req, res) => {
+    const now = nowMs();
+    const code = String(req.params.code ?? "")
+      .trim()
+      .toUpperCase();
+    const targetRiderId = String(req.params.riderId ?? "").trim();
+    const session = sessionStore.get(code, now);
+    if (!session) {
+      res.status(404).json({ error: `Sync session "${code}" not found or expired` });
+      return;
+    }
+    const actorId = requireSelf(res, session, targetRiderId, req);
+    if (!actorId) return;
+    if (
+      !enforceRateLimit(
+        res,
+        syncLookupIpLimiter,
+        `${code}:${actorId}`,
+        now,
+        "Too many train lookups. Wait a moment and try again.",
+      )
+    ) {
+      return;
+    }
+
+    const rider = session.riders.find((r) => r.id === targetRiderId);
+    if (!rider) {
+      res.status(404).json({ error: `Rider "${targetRiderId}" not found in sync` });
+      return;
+    }
+    if (
+      session.status === "COMPLETED" ||
+      rider.progress === "BOARDED" ||
+      rider.progress === "ARRIVAL_PROMPT" ||
+      rider.progress === "ARRIVED" ||
+      rider.progress === "LIKELY_ARRIVED" ||
+      rider.progress === "MISSED_STOP"
+    ) {
+      res.status(409).json({ error: "Train override is only available before boarding." });
+      return;
+    }
+
+    const activeItinerary =
+      session.status === "BROKEN" && session.brokenReplacementItinerary
+        ? session.brokenReplacementItinerary
+        : session.itinerary;
+    const riderPlan = activeItinerary?.riders.find((rp) => rp.riderId === rider.id);
+    const legIdx = rider.activeLegIndex ?? 0;
+    const riderLeg = riderPlan?.legs[legIdx];
+    const stationId = riderLeg?.originStationId ?? rider.origin;
+
+    const snapshot = snapshotStore.get();
+    const clock = resolveClockInput(now);
+    const trains = findOverrideTrainCandidates(staticData, snapshot.overlay, {
+      stationId,
+      clock,
+      plannedTripId: riderLeg?.tripId ?? null,
+    });
+
+    res.json({
+      stationId,
+      trains,
+      snapshot: buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs),
+    });
+  });
 
   // POST /v1/sync/:code/riders/:riderId/progress (Self-only rider check-in / miss / recovery)
   router.post("/sync/:code/riders/:riderId/progress", (req, res) => {
@@ -76,7 +146,17 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
     const hasLiveEtd = Object.keys(snapshot.etdByStation).length > 0;
     const resolveDepartedLegTripId = (
       tripId: string,
-      leg: TripLeg | undefined,
+      leg:
+        | Pick<
+            TripLeg,
+            | "tripId"
+            | "lineId"
+            | "originStationId"
+            | "originPlatformCode"
+            | "originStopIndex"
+            | "departureSec"
+          >
+        | undefined,
       originStationId: typeof rider.origin,
     ): string | null => {
       const tripLineId =
@@ -205,6 +285,43 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
       };
     };
 
+    const buildRevertOverride = (): { updated: SyncSession; changeSummary: string } => {
+      const revertedBase: SyncSession = {
+        ...session,
+        updatedAtMs: now,
+        revision: (session.revision ?? 1) + 1,
+        riders: session.riders.map((r) =>
+          r.id === rider.id
+            ? {
+                ...r,
+                progress: "WAITING" as const,
+                boardedTripId: null,
+                departedLegTripId: null,
+                previousBoardedTripId: null,
+                carPosition: null,
+                manualOverride: false,
+                manualOverrideUndoDeadlineMs: null,
+                progressUpdatedAtMs: now,
+                liveTrainStatus: null,
+              }
+            : r,
+        ),
+      };
+      if (revertedBase.riders.length < 2) {
+        const summary = `${rider.label} reverted their train override`;
+        return {
+          changeSummary: summary,
+          updated: { ...revertedBase, lastChangeSummary: summary },
+        };
+      }
+      const fields = recomputeSyncFields(revertedBase, snapshot, clock, { clockMs: now });
+      const summary = `${rider.label} reverted their train override — updated sync plan`;
+      return {
+        changeSummary: summary,
+        updated: { ...revertedBase, ...fields, lastChangeSummary: summary },
+      };
+    };
+
     let updated: SyncSession;
     let broadcastKind: "RIDER_PROGRESS" | "NO_SERVICE_REMAINING" | "COMPLETED" = "RIDER_PROGRESS";
     let changeSummary = "";
@@ -282,6 +399,8 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
                   undoDeadlineMs: null,
                   quietArrivalSuppressedUntilMs: null,
                   missedStopRecovery: null,
+                  manualOverride: false,
+                  manualOverrideUndoDeadlineMs: null,
                   liveTrainStatus: resolveLiveTrainStatusWithLength(
                     snapshot,
                     riderLeg?.originStationId ?? rider.origin,
@@ -303,6 +422,19 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
           res.status(409).json({ error: "Rider is not marked as boarded." });
           return;
         }
+        if (rider.manualOverride) {
+          if (
+            rider.manualOverrideUndoDeadlineMs == null ||
+            now > rider.manualOverrideUndoDeadlineMs
+          ) {
+            res.status(409).json({ error: "Train override is locked in after 3 minutes." });
+            return;
+          }
+          const reverted = buildRevertOverride();
+          changeSummary = reverted.changeSummary;
+          updated = reverted.updated;
+          break;
+        }
         changeSummary = `${rider.label} marked not on train yet`;
         updated = {
           ...session,
@@ -317,6 +449,8 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
                   departedLegTripId: null,
                   previousBoardedTripId: null,
                   carPosition: null,
+                  manualOverride: false,
+                  manualOverrideUndoDeadlineMs: null,
                   progressUpdatedAtMs: now,
                   liveTrainStatus: null,
                 }
@@ -324,6 +458,140 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
           ),
           lastChangeSummary: changeSummary,
         };
+        break;
+      }
+
+      case "OVERRIDE_TRAIN": {
+        if (
+          session.status === "COMPLETED" ||
+          rider.progress === "BOARDED" ||
+          rider.progress === "ARRIVAL_PROMPT" ||
+          rider.progress === "ARRIVED" ||
+          rider.progress === "LIKELY_ARRIVED" ||
+          rider.progress === "MISSED_STOP"
+        ) {
+          res.status(409).json({ error: "Train override is only available before boarding." });
+          return;
+        }
+        const overrideTripId = parsed.data.tripId?.trim();
+        if (!overrideTripId) {
+          res.status(400).json({ error: "tripId is required for OVERRIDE_TRAIN." });
+          return;
+        }
+        const stationId = riderLeg?.originStationId ?? rider.origin;
+        const candidate = findOverrideTrainCandidates(staticData, snapshot.overlay, {
+          stationId,
+          clock,
+          plannedTripId: riderLeg?.tripId ?? null,
+        }).find((c) => c.tripId === overrideTripId);
+        if (!candidate) {
+          res.status(409).json({ error: "That train is no longer available from your station." });
+          return;
+        }
+        const departedOverrideTripId =
+          resolveDepartedLegTripId(
+            candidate.tripId,
+            {
+              tripId: candidate.tripId,
+              lineId: candidate.lineId,
+              originStationId: stationId,
+              originPlatformCode: candidate.platformCode,
+              originStopIndex: candidate.stopIndex,
+              departureSec: candidate.departureSec,
+            },
+            stationId,
+          ) ??
+          (candidate.deltaSec <= 0 && candidate.trainStatus === "IN_TRANSIT"
+            ? candidate.tripId
+            : null);
+
+        const lineName = index.lineById.get(candidate.lineId)?.name ?? candidate.lineId;
+        const overriddenBase: SyncSession = {
+          ...session,
+          updatedAtMs: now,
+          revision: (session.revision ?? 1) + 1,
+          riders: session.riders.map((r) =>
+            r.id === rider.id
+              ? {
+                  ...r,
+                  origin: stationId,
+                  earliestDepartureSec: undefined,
+                  skippedTripId: null,
+                  skippedOriginStationId: null,
+                  skippedDepartureSec: null,
+                  activeLegIndex: 0,
+                  progress: "BOARDED" as const,
+                  boardedTripId: candidate.tripId,
+                  departedLegTripId: departedOverrideTripId,
+                  previousBoardedTripId: null,
+                  carPosition: null,
+                  manualOverride: true,
+                  manualOverrideUndoDeadlineMs: now + MANUAL_TRAIN_OVERRIDE_UNDO_MS,
+                  progressUpdatedAtMs: now,
+                  assumedMissedAtMs: null,
+                  assumedMissedTripId: null,
+                  undoDeadlineMs: null,
+                  quietArrivalSuppressedUntilMs: null,
+                  missedStopRecovery: null,
+                  liveTrainStatus: resolveLiveTrainStatusWithLength(
+                    snapshot,
+                    stationId,
+                    candidate.tripId,
+                    evalDate,
+                    r.liveTrainStatus?.trainLength,
+                    candidate.platformCode,
+                  ),
+                }
+              : r,
+          ),
+        };
+
+        if (overriddenBase.riders.length < 2) {
+          changeSummary = `${rider.label} is on the ${lineName} (${candidate.headsign}) train`;
+          updated = {
+            ...overriddenBase,
+            lastChangeSummary: changeSummary,
+          };
+        } else {
+          const fields = recomputeSyncFields(overriddenBase, snapshot, clock, { clockMs: now });
+          const nextFirstTripId = fields.itinerary?.riders.find((rp) => rp.riderId === rider.id)
+            ?.legs[0]?.tripId;
+          if (!fields.itinerary || nextFirstTripId !== candidate.tripId) {
+            res.status(409).json({
+              error: "That train can't connect with the rest of your group right now.",
+            });
+            return;
+          }
+          changeSummary = `${rider.label} switched to the ${lineName} (${candidate.headsign}) train — updated sync plan`;
+          updated = {
+            ...overriddenBase,
+            ...fields,
+            lastChangeSummary: changeSummary,
+          };
+        }
+        break;
+      }
+
+      case "UNDO_OVERRIDE": {
+        if (
+          !rider.manualOverride ||
+          (rider.progress !== "BOARDED" && rider.progress !== "ARRIVAL_PROMPT")
+        ) {
+          res.status(409).json({ error: "No active train override to revert." });
+          return;
+        }
+        if (
+          rider.manualOverrideUndoDeadlineMs == null ||
+          now > rider.manualOverrideUndoDeadlineMs
+        ) {
+          res.status(409).json({
+            error: "The 3-minute window to revert your train override has expired.",
+          });
+          return;
+        }
+        const reverted = buildRevertOverride();
+        changeSummary = reverted.changeSummary;
+        updated = reverted.updated;
         break;
       }
 
@@ -602,6 +870,8 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
               previousBoardedTripId: r.boardedTripId ?? riderLeg?.tripId ?? null,
               undoDeadlineMs: now + UNDO_WINDOW_MS,
               carPosition: null,
+              manualOverride: false,
+              manualOverrideUndoDeadlineMs: null,
               progressUpdatedAtMs: now,
               quietArrivalSuppressedUntilMs: null,
               missedStopRecovery: null,
@@ -612,6 +882,8 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
             ...r,
             progress: "ARRIVED" as const,
             previousBoardedTripId: null,
+            manualOverride: false,
+            manualOverrideUndoDeadlineMs: null,
             progressUpdatedAtMs: now,
             quietArrivalSuppressedUntilMs: null,
             missedStopRecovery: null,
@@ -652,6 +924,8 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
       parsed.data.action === "MISSED" ||
       parsed.data.action === "SWITCH_TO_STANDBY" ||
       parsed.data.action === "MISSED_STOP" ||
+      ((parsed.data.action === "OVERRIDE_TRAIN" || parsed.data.action === "UNDO_OVERRIDE") &&
+        saved.riders.length >= 2) ||
       (parsed.data.action === "MADE_IT" && rider.progress !== "ASSUMED_MISSED");
     deps.onSessionPlanned?.(saved, snapshot, {
       event: broadcastKind,

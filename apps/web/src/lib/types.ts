@@ -116,6 +116,8 @@ export interface SyncSessionRider {
   liveTrainStatus?: RiderLiveTrainStatus | null;
   lastNudgedAtMs?: number | null;
   carPosition?: SyncCarPosition | null;
+  manualOverride?: boolean;
+  manualOverrideUndoDeadlineMs?: number | null;
 }
 
 export interface SyncDestinationRequest {

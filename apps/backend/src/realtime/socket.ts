@@ -399,6 +399,9 @@ export function attachRealtime(httpServer: HttpServer, deps: AttachRealtimeDeps)
         departedLegTripId: tickRes.next.departedLegTripId ?? null,
         previousBoardedTripId: tickRes.next.previousBoardedTripId ?? null,
         ...(tickRes.next.boardedTripId === null && r.carPosition ? { carPosition: null } : {}),
+        ...(tickRes.next.boardedTripId === null && r.manualOverride
+          ? { manualOverride: false, manualOverrideUndoDeadlineMs: null }
+          : {}),
         progressUpdatedAtMs: tickRes.next.progressUpdatedAtMs,
         assumedMissedAtMs: tickRes.next.assumedMissedAtMs,
         assumedMissedTripId: tickRes.next.assumedMissedTripId,
@@ -1008,9 +1011,18 @@ export function attachRealtime(httpServer: HttpServer, deps: AttachRealtimeDeps)
             }
             const holdAdjusted =
               session.status === "ADJUSTED" && !tick.allArrived && now - lastAdj < 60_000;
-            const targetStatus = tick.allArrived ? "COMPLETED" : holdAdjusted ? "ADJUSTED" : "SYNC_OK";
+            const targetStatus = tick.allArrived
+              ? "COMPLETED"
+              : holdAdjusted
+                ? "ADJUSTED"
+                : "SYNC_OK";
             const statusChanged = session.status !== targetStatus;
-            if (!statusChanged && !tick.changed && !tick.allArrived && result.maxTimeShiftSec === 0) {
+            if (
+              !statusChanged &&
+              !tick.changed &&
+              !tick.allArrived &&
+              result.maxTimeShiftSec === 0
+            ) {
               continue;
             }
             if (targetStatus === "SYNC_OK" || targetStatus === "COMPLETED") {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { getTransitIndex } from "./index-data";
 import { planSync, replanSync } from "./sync";
 import {
   createSyntheticData,
@@ -660,5 +661,51 @@ describe("planSync & replanSync (real BART dataset invariants)", () => {
       timeSec: 43200,
     });
     expect(tiedFastest?.meetStationId).toBe("MCAR");
+  });
+
+  it("keeps legs[0].tripId locked to lockedTrip when rider is locked at an origin transfer station (e.g. SFIA)", () => {
+    // SFIA is a transfer station (`isTransfer: true`). When Rider 1 is locked onto a Yellow-N train at SFIA
+    // (`currentStopIndex === 0`), planSync must keep Rider 1 on that Yellow-N train and NEVER bypass it via
+    // an anchor transfer at SFIA onto Red-N.
+    const idx = getTransitIndex(realData);
+    const sfiaTimeSec = 14 * 3600 + 50 * 60;
+    const tripsFromSfia = realData.timetable.trips.filter((t) => {
+      const stop = t.stopTimes.find(([pi]) => idx.platformByIndex[pi]?.stationId === "SFIA");
+      return stop && stop[2] >= sfiaTimeSec && stop[0] !== t.stopTimes[t.stopTimes.length - 1]?.[0];
+    });
+    // Pick a Yellow line trip starting/serving SFIA near 14:50
+    const sfiaYellow = tripsFromSfia.find(
+      (t) =>
+        (idx.routeById.get(t.routeId)?.lineId === "yellow" || t.headsign.includes("Antioch")) &&
+        t.stopTimes.findIndex(([pi]) => idx.platformByIndex[pi]?.stationId === "SFIA") <
+          t.stopTimes.length - 1,
+    );
+    const candidateTrip = sfiaYellow ?? tripsFromSfia[0]!;
+    expect(candidateTrip).toBeDefined();
+
+    const sfiaStopIdx = candidateTrip.stopTimes.findIndex(
+      ([pi]) => idx.platformByIndex[pi]?.stationId === "SFIA",
+    );
+    const startIdx = sfiaStopIdx >= 0 ? sfiaStopIdx : 0;
+    const lockedDepartureSec = candidateTrip.stopTimes[startIdx]![2];
+
+    const lockedPlan = planSync(realData, EMPTY_OVERLAY, {
+      riders: [
+        {
+          id: "r1",
+          origin: "SFIA",
+          lockedTrip: { tripId: candidateTrip.id, currentStopIndex: startIdx },
+        },
+        { id: "r2", origin: "DBRK" },
+      ],
+      destination: "CAST",
+      serviceDate,
+      timeSec: lockedDepartureSec + 60,
+    });
+    expect(lockedPlan).not.toBeNull();
+    const r1Plan = lockedPlan!.riders.find((r) => r.riderId === "r1")!;
+    expect(r1Plan.legs.length).toBeGreaterThanOrEqual(1);
+    expect(r1Plan.legs[0]!.tripId).toBe(candidateTrip.id);
+    expect(r1Plan.legs[0]!.originStationId).toBe("SFIA");
   });
 });

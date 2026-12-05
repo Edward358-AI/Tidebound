@@ -923,6 +923,8 @@ export function createSyncRouter(ctx: V1Context): Router {
                   progress: "WAITING" as const,
                   boardedTripId: null,
                   carPosition: null,
+                  manualOverride: false,
+                  manualOverrideUndoDeadlineMs: null,
                   progressUpdatedAtMs: now,
                   assumedMissedAtMs: null,
                   assumedMissedTripId: null,

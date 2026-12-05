@@ -7,10 +7,12 @@ import styles from "@/components/pages/SyncRoomView.module.css";
 import { SyncAvailabilityNotice } from "@/components/transit/SyncComponents";
 import { Button, IconButton } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
+import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { TextInput } from "@/components/ui/TextInput";
 import { getStationName } from "@/lib/bart-static";
+import { formatClockTime } from "@/lib/format";
 import { useClockNowMs } from "@/lib/preferences";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import type { SyncSession } from "@/lib/types";
@@ -574,5 +576,124 @@ export function EditSelfForm({ room }: { room: UseSyncRoomResult }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+function formatRelativeTrainTime(deltaSec: number): string {
+  if (Math.abs(deltaSec) < 45) return "Leaving now";
+  const mins = Math.max(1, Math.round(Math.abs(deltaSec) / 60));
+  return deltaSec < 0 ? `Left ${mins}m ago` : `In ${mins}m`;
+}
+
+/**
+ * Modal / bottom-sheet allowing an unboarded rider to lock onto a train departing within ±15 min.
+ */
+export function OverrideTrainModal({ room, open }: { room: UseSyncRoomResult; open: boolean }) {
+  const { overrideBusyTripId, closeOverrideModal } = room;
+  const busy = overrideBusyTripId !== null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        closeOverrideModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, closeOverrideModal, open]);
+
+  if (!open) return null;
+
+  const stationName = room.overrideStationId
+    ? getStationName(room.overrideStationId)
+    : "your station";
+
+  return (
+    <div
+      className={`${styles.modalScrim} ${styles.sheetScrimMobile}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) {
+          closeOverrideModal();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sync-override-modal-title"
+        className={`${styles.modalDialog} ${styles.sheetDialogMobile}`}
+      >
+        <div className={styles.modalHeader}>
+          <div>
+            <h2 id="sync-override-modal-title" className="type-heading">
+              Which train are you on?
+            </h2>
+            <p className="type-small" style={{ color: "var(--text-2)" }}>
+              From {stationName} · ±15 min · 3 min to revert
+            </p>
+          </div>
+          <IconButton aria-label="Close train picker" disabled={busy} onClick={closeOverrideModal}>
+            <X size={18} strokeWidth={1.75} aria-hidden="true" />
+          </IconButton>
+        </div>
+
+        {room.overrideLoading && (
+          <p className="type-small" style={{ color: "var(--text-2)" }}>
+            Finding trains near {stationName}...
+          </p>
+        )}
+
+        {room.overrideError && (
+          <p className="type-small" style={{ color: "var(--signal-critical)" }} role="alert">
+            {room.overrideError}
+          </p>
+        )}
+
+        {!room.overrideLoading && room.overrideTrains.length === 0 && !room.overrideError && (
+          <p className="type-small" style={{ color: "var(--text-2)" }}>
+            No trains found within ±15 min from {stationName}.
+          </p>
+        )}
+
+        {!room.overrideLoading && room.overrideTrains.length > 0 && (
+          <div className={styles.overrideTrainList} role="list">
+            {room.overrideTrains.map((train) => {
+              const selecting = overrideBusyTripId === train.tripId;
+              return (
+                <button
+                  key={train.tripId}
+                  type="button"
+                  role="listitem"
+                  disabled={busy}
+                  className={`${styles.overrideTrainRow} ${train.isPlannedLeg ? styles.overrideTrainRowActive : ""}`}
+                  onClick={() => void room.handleOverrideTrain(train.tripId)}
+                >
+                  <div className={styles.overrideTrainMain}>
+                    <div className={styles.overrideTrainTitle}>
+                      <LineTag lineId={train.lineId} />
+                      <span className="type-small-strong">{train.headsign}</span>
+                      {train.isPlannedLeg && <span className={styles.overrideBadge}>Planned</span>}
+                    </div>
+                    <span className="type-small" style={{ color: "var(--text-2)" }}>
+                      Pl. {train.platformCode}
+                      {train.delaySec >= 60 ? ` · +${Math.round(train.delaySec / 60)}m late` : ""}
+                    </span>
+                  </div>
+                  <div className={styles.overrideTrainMeta}>
+                    <span className="type-small-strong tnum">
+                      {formatClockTime(train.departureSec)}
+                    </span>
+                    <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                      {selecting ? "Switching..." : formatRelativeTrainTime(train.deltaSec)}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

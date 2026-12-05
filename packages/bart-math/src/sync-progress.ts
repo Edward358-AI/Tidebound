@@ -1,6 +1,6 @@
 import type { StationId } from "@tidebound/bart-data";
 
-import { getTransitIndex, resolveTripSchedule } from "./index-data";
+import { getActiveResolvedTrips, getTransitIndex, resolveTripSchedule } from "./index-data";
 import { planTrip, type TripLeg } from "./planner";
 import { deriveTrainPosition, deriveUpcomingStops } from "./positions";
 import { resolveDepartures, type EtdEstimate } from "./resolve";
@@ -18,6 +18,9 @@ export const URGENT_AUTO_MISS_GRACE_MS = 25_000;
 export const ARRIVAL_LEAD_SEC = 5 * 60;
 export const QUIET_ARRIVAL_AFTER_SEC = 5 * 60;
 export const UNDO_WINDOW_MS = 5 * 60_000;
+export const MANUAL_TRAIN_OVERRIDE_UNDO_MS = 3 * 60_000;
+export const MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC = 15 * 60;
+export const MANUAL_TRAIN_OVERRIDE_LOOKAHEAD_SEC = 15 * 60;
 export const GHOST_CHECK_HORIZON_SEC = 20 * 60;
 
 export type RiderLegStatus =
@@ -232,7 +235,7 @@ function sameLiveTrain(
     a.tripId === b.tripId &&
     a.status === b.status &&
     a.nextStationId === b.nextStationId &&
-    (a.etaNextSec <= 90) === (b.etaNextSec <= 90) &&
+    a.etaNextSec <= 90 === b.etaNextSec <= 90 &&
     a.delaySec === b.delaySec &&
     a.stopIndex === b.stopIndex &&
     a.trainLength === b.trainLength
@@ -459,7 +462,8 @@ export function hasSkippedTripDeparted(
   const trip = index.tripById.get(skippedTripId);
   const rawUpdate = overlay.trips[skippedTripId];
   const tripUpdate =
-    rawUpdate && (rawUpdate.serviceDate === undefined || rawUpdate.serviceDate === ctx.clock.serviceDate)
+    rawUpdate &&
+    (rawUpdate.serviceDate === undefined || rawUpdate.serviceDate === ctx.clock.serviceDate)
       ? rawUpdate
       : undefined;
 
@@ -505,7 +509,12 @@ export function hasSkippedTripDeparted(
       if (stillAtOrigin) return false;
     }
     const originEtd = ctx.etdByStation?.[originStationId] ?? ctx.etdAtOrigin;
-    if (ctx.hasLiveEtd && originEtd && originStopIndex >= 0 && ctx.clock.timeSec < liveDepSec + 300) {
+    if (
+      ctx.hasLiveEtd &&
+      originEtd &&
+      originStopIndex >= 0 &&
+      ctx.clock.timeSec < liveDepSec + 300
+    ) {
       const imminentEtd = originEtd.some(
         (e) =>
           (e.lineId === lineId || e.platformCode === platformCode) &&
@@ -516,6 +525,97 @@ export function hasSkippedTripDeparted(
   }
 
   return true;
+}
+
+export interface OverrideTrainCandidate {
+  tripId: string;
+  lineId: string;
+  headsign: string;
+  platformCode: string;
+  departureSec: number;
+  scheduledDepartureSec: number;
+  delaySec: number;
+  deltaSec: number;
+  stopIndex: number;
+  nextStationId: StationId;
+  trainStatus: "AT_STATION" | "IN_TRANSIT" | "SCHEDULED";
+  isPlannedLeg: boolean;
+}
+
+export interface FindOverrideTrainCandidatesParams {
+  stationId: StationId;
+  clock: ServiceClock;
+  lookbackSec?: number;
+  lookaheadSec?: number;
+  plannedTripId?: string | null;
+  includeBus?: boolean;
+}
+
+/**
+ * List active trains serving `stationId` within `[-lookbackSec, +lookaheadSec]` of `clock.timeSec`
+ * (default ±15 min) so a rider can lock Train Sync onto the train they actually boarded.
+ */
+export function findOverrideTrainCandidates(
+  data: BartStaticData,
+  overlay: RealtimeOverlay,
+  params: FindOverrideTrainCandidatesParams,
+): OverrideTrainCandidate[] {
+  const index = getTransitIndex(data);
+  const lookbackSec = params.lookbackSec ?? MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC;
+  const lookaheadSec = params.lookaheadSec ?? MANUAL_TRAIN_OVERRIDE_LOOKAHEAD_SEC;
+  const activeTrips = getActiveResolvedTrips(index, overlay, params.clock.serviceDate, {
+    includeBus: params.includeBus ?? true,
+  });
+
+  const results: OverrideTrainCandidate[] = [];
+  for (const rt of activeTrips) {
+    if (rt.canceled) continue;
+    const activeStops = rt.stops.filter((s) => !s.skipped);
+    if (activeStops.length < 2) continue;
+
+    const posInActive = activeStops.findIndex((s) => s.stationId === params.stationId);
+    if (posInActive === -1 || posInActive >= activeStops.length - 1) continue;
+
+    const stop = activeStops[posInActive]!;
+    const deltaSec = stop.departureSec - params.clock.timeSec;
+    if (deltaSec < -lookbackSec || deltaSec > lookaheadSec) continue;
+
+    const lastStop = activeStops[activeStops.length - 1]!;
+    if (lastStop.arrivalSec < params.clock.timeSec - 60) continue;
+
+    if (deltaSec < 0) {
+      const upcoming = deriveUpcomingStops(data, overlay, rt.trip.id, params.clock);
+      if (!upcoming || !upcoming.some((s) => !s.skipped && s.stopIndex > stop.stopIndex)) {
+        continue;
+      }
+    }
+
+    const pos = deriveTrainPosition(data, overlay, rt.trip.id, params.clock);
+    const scheduledDepartureSec = rt.trip.stopTimes[stop.stopIndex]?.[2] ?? stop.departureSec;
+    const delaySec = stop.departureSec - scheduledDepartureSec;
+    results.push({
+      tripId: rt.trip.id,
+      lineId: rt.route.lineId,
+      headsign: rt.trip.headsign,
+      platformCode: stop.platformCode,
+      departureSec: stop.departureSec,
+      scheduledDepartureSec,
+      delaySec,
+      deltaSec,
+      stopIndex: stop.stopIndex,
+      nextStationId: pos?.nextStationId ?? activeStops[posInActive + 1]!.stationId,
+      trainStatus: pos?.status ?? "SCHEDULED",
+      isPlannedLeg: Boolean(params.plannedTripId && rt.trip.id === params.plannedTripId),
+    });
+  }
+
+  results.sort(
+    (a, b) =>
+      Math.abs(a.deltaSec) - Math.abs(b.deltaSec) ||
+      a.departureSec - b.departureSec ||
+      a.tripId.localeCompare(b.tripId),
+  );
+  return results;
 }
 
 /** Advance a single rider's live check-in state deterministically on the backend tick. */
@@ -609,7 +709,10 @@ export function evaluateRiderProgressTick(
       };
     }
     const leadSec = legIdx > 0 ? TRANSFER_LEAD_SEC : BOARDING_LEAD_SEC;
-    if (state.progress === "BOARDING_PROMPT" && ctx.clock.timeSec < leg.departureSec - leadSec - 60) {
+    if (
+      state.progress === "BOARDING_PROMPT" &&
+      ctx.clock.timeSec < leg.departureSec - leadSec - 60
+    ) {
       return {
         changed: true,
         next: {

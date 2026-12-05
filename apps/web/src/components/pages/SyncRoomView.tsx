@@ -16,11 +16,13 @@ import { SyncRoomJoinGate } from "@/components/transit/SyncRoomJoinGate";
 import {
   BufferModal,
   EditSelfForm,
+  OverrideTrainModal,
   RoomSettingsModal,
   TripSettingsContent,
 } from "@/components/transit/SyncRoomModals";
 import { Button } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
+import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
@@ -166,11 +168,17 @@ export function SyncRoomView({ code }: { code: string }) {
             ? "CATCH_NEXT"
             : "ON_TIME";
 
+          const canOverride =
+            !myRider.progress ||
+            myRider.progress === "WAITING" ||
+            myRider.progress === "BOARDING_PROMPT";
+
           const hasAnyCheckin =
             inBoardingWindow ||
             myRider.progress === "BOARDED" ||
             myRider.progress === "ARRIVAL_PROMPT" ||
             showReadyToggle ||
+            canOverride ||
             ((myRider.progress === "WAITING" || myRider.progress === "BOARDING_PROMPT") &&
               canShowMissedStop(myRider, activeDisplayLeg, nowSec, coarseNowMs));
 
@@ -243,13 +251,21 @@ export function SyncRoomView({ code }: { code: string }) {
                         })()}
                       </span>
                     )}
-                    <Button
-                      variant="quiet"
-                      disabled={room.progressBusy}
-                      onClick={() => void room.handleProgressAction("UNDO_BOARDED")}
-                    >
-                      Not on this train?
-                    </Button>
+                    {myRider.manualOverride ? (
+                      <OverrideRevertButton
+                        deadlineMs={myRider.manualOverrideUndoDeadlineMs}
+                        busy={room.progressBusy}
+                        onRevert={() => void room.handleUndoOverride()}
+                      />
+                    ) : (
+                      <Button
+                        variant="quiet"
+                        disabled={room.progressBusy}
+                        onClick={() => void room.handleProgressAction("UNDO_BOARDED")}
+                      >
+                        Not on this train?
+                      </Button>
+                    )}
                     {canShowMissedStop(myRider, activeDisplayLeg, nowSec, coarseNowMs) && (
                       <Button
                         variant={myRider.progress === "ARRIVAL_PROMPT" ? "secondary" : "quiet"}
@@ -322,6 +338,20 @@ export function SyncRoomView({ code }: { code: string }) {
                   lastReadyToggleAtMs={myRider.lastReadyToggleAtMs}
                   onChange={(nextMode) => void room.handleReadyMode(nextMode)}
                 />
+              )}
+
+              {canOverride && (
+                <div className={styles.checkinBar}>
+                  <Button
+                    variant="quiet"
+                    disabled={room.progressBusy || room.overrideBusyTripId !== null}
+                    onClick={() => void room.openOverrideModal()}
+                  >
+                    {session.status === "WAITING"
+                      ? "Already on a train?"
+                      : "Already on a different train?"}
+                  </Button>
+                </div>
               )}
 
               {(myRider.progress === "WAITING" || myRider.progress === "BOARDING_PROMPT") &&
@@ -617,7 +647,28 @@ export function SyncRoomView({ code }: { code: string }) {
           )}
 
           {!showCountdown && checkinControls && (
-            <div className={styles.planCard}>{checkinControls}</div>
+            <div className={styles.planCard}>
+              {session.status === "WAITING" &&
+                myRider?.progress === "BOARDED" &&
+                myRider.boardedTripId && (
+                  <div className={styles.overrideSoloCard}>
+                    <div className={styles.overrideTrainTitle}>
+                      {myRider.liveTrainStatus?.lineId && (
+                        <LineTag lineId={myRider.liveTrainStatus.lineId} />
+                      )}
+                      <span className="type-small-strong">
+                        {myRider.liveTrainStatus?.headsign
+                          ? `${myRider.liveTrainStatus.headsign} train`
+                          : "Train locked in"}
+                      </span>
+                    </div>
+                    <p className="type-small" style={{ color: "var(--text-2)" }}>
+                      Waiting for friends to join — the group will plan around this train.
+                    </p>
+                  </div>
+                )}
+              {checkinControls}
+            </div>
           )}
 
           {activeItinerary && (
@@ -719,10 +770,38 @@ export function SyncRoomView({ code }: { code: string }) {
 
       <BufferModal room={room} open={room.bufferModalOpen && isHost && Boolean(session)} />
 
+      <OverrideTrainModal
+        room={room}
+        open={room.overrideModalOpen && isRecognizedRider && Boolean(session)}
+      />
+
       {SAMPLE_DATA_ONLY && (
         <PreviewLinksBar currentCode={normalized} onTriggerAdjust={room.triggerPreviewAdjust} />
       )}
     </div>
+  );
+}
+
+function OverrideRevertButton({
+  deadlineMs,
+  busy,
+  onRevert,
+}: {
+  deadlineMs?: number | null;
+  busy: boolean;
+  onRevert: () => void;
+}) {
+  const nowMs = useClockNowMs();
+  if (deadlineMs == null) return null;
+  const remainingSec = nowMs > 0 ? Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000)) : 180;
+  if (remainingSec <= 0) return null;
+  const mins = Math.floor(remainingSec / 60);
+  const secs = String(remainingSec % 60).padStart(2, "0");
+
+  return (
+    <Button variant="quiet" disabled={busy} onClick={onRevert}>
+      Revert train ({mins}:{secs})
+    </Button>
   );
 }
 

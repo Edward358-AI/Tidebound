@@ -897,7 +897,9 @@ export function planSyncWithTransferCap(
           minXfer: number;
           wait: number;
         } | null = null;
+        const origStopIdx = findLockedOriginStopIndex(locked, rider.origin);
         for (const lStop of locked.stops) {
+          if (lStop.stopIndex <= origStopIdx) continue;
           for (let uIdx = 0; uIdx < mIdx; uIdx++) {
             const uStop = activeStops[uIdx]!;
             if (uStop.stationId !== lStop.stationId) continue;
@@ -924,7 +926,6 @@ export function planSyncWithTransferCap(
         }
         if (bestUpstream) {
           const { uStop, lStop, minXfer, wait } = bestUpstream;
-          const origStopIdx = findLockedOriginStopIndex(locked, rider.origin);
           const legEndIdx = params.destination ? destStopIdx : mIdx;
           const sharedLeg = buildTripLeg(rt, uStop.stopIndex, activeStops[legEndIdx]!.stopIndex);
           const lockedApproachLeg =
@@ -1147,14 +1148,16 @@ export function planSyncWithTransferCap(
             const firstSub = sub.legs[0];
             return Boolean(
               firstSub &&
-                firstSub.lineId === locked.rt.route.lineId &&
-                firstSub.directionId === locked.rt.route.directionId &&
-                locked.stops.some((s) => s.stationId === firstSub.destinationStationId),
+              firstSub.lineId === locked.rt.route.lineId &&
+              firstSub.directionId === locked.rt.route.directionId &&
+              locked.stops.some((s) => s.stationId === firstSub.destinationStationId),
             );
           };
           const lockedItins: TripItinerary[] = [];
+          const origStopIdx = findLockedOriginStopIndex(locked, rider.origin);
           if (
             maxTransfersPerRider >= 1 &&
+            locked.anchorStop.stationId !== rider.origin &&
             index.stationById.get(locked.anchorStop.stationId)?.isTransfer
           ) {
             const subFromAnchor = planTrip(data, overlay, {
@@ -1191,16 +1194,12 @@ export function planSyncWithTransferCap(
           }
           for (let i = 1; i < locked.stops.length; i++) {
             const exitStop = locked.stops[i]!;
-            const lockedLeg = buildTripLeg(
-              locked.rt,
-              locked.anchorStop.stopIndex,
-              exitStop.stopIndex,
-            );
+            const lockedLeg = buildTripLeg(locked.rt, origStopIdx, exitStop.stopIndex);
             if (exitStop.stationId === nexusId) {
               const directItin = assembleItinerary(
                 index,
                 params.serviceDate,
-                locked.anchorStop.stationId,
+                rider.origin,
                 nexusId,
                 [lockedLeg],
                 fareCategory,
@@ -1244,7 +1243,7 @@ export function planSyncWithTransferCap(
               const fullItin = assembleItinerary(
                 index,
                 params.serviceDate,
-                locked.anchorStop.stationId,
+                rider.origin,
                 nexusId,
                 [lockedLeg, ...sub.legs],
                 fareCategory,

@@ -46,24 +46,24 @@ memory. Settings that matter:
 
 ## Environment variables
 
-| Variable                | Default                                       | Purpose                                                                                                              |
-| ----------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                  | `4000`                                        | HTTP + `socket.io` listen port                                                                                       |
-| `BART_API_KEY`          | `MW9S-E7SL-26DU-VV8V`                         | BART Legacy API key (public demo key in `.env.example`; real key in gitignored `.env`)                               |
-| `CORS_ORIGIN`           | `*` (`true`)                                  | Comma-separated allowed CORS origins for REST & `socket.io`                                                          |
-| `RAW_LOG_DIR`           | `logs`                                        | Directory for `<YYYY-MM-DD>-<feed>.ndjson` raw logs, or `off` to disable                                             |
+| Variable                | Default                                       | Purpose                                                                                                                                                                   |
+| ----------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                  | `4000`                                        | HTTP + `socket.io` listen port                                                                                                                                            |
+| `BART_API_KEY`          | `MW9S-E7SL-26DU-VV8V`                         | BART Legacy API key (public demo key in `.env.example`; real key in gitignored `.env`)                                                                                    |
+| `CORS_ORIGIN`           | `*` (`true`)                                  | Comma-separated allowed CORS origins for REST & `socket.io`                                                                                                               |
+| `RAW_LOG_DIR`           | `logs`                                        | Directory for `<YYYY-MM-DD>-<feed>.ndjson` raw logs, or `off` to disable                                                                                                  |
 | `SYNC_LOG_DIR`          | `<RAW_LOG_DIR>/sync` in local dev, else `off` | Directory for `<YYYY-MM-DD>-<CODE>.ndjson` redacted Train Sync transition logs (hard-disabled in prod/hosted/non-localhost `CORS_ORIGIN`, auto-off in `VITEST`, or `off`) |
-| `STATE_DIR`             | `/data` on Linux when writable, else off      | Directory for restart-safe `sessions.json` and `push-state.json`, or `off`                                           |
-| `FAST_POLL_MS`          | `10000`                                       | Poll interval (ms) for GTFS-RT TripUpdates and legacy ETD                                                            |
-| `SLOW_POLL_MS`          | `60000`                                       | Poll interval (ms) for GTFS-RT ServiceAlerts and legacy elevator advisories                                          |
-| `SESSION_TTL_MS`        | `14400000`                                    | In-memory Train Sync session TTL (4 hours)                                                                           |
-| `BART_TRIP_UPDATES_URL` | `https://api.bart.gov/gtfsrt/tripupdate.aspx` | Override TripUpdates feed URL                                                                                        |
-| `BART_ALERTS_URL`       | `https://api.bart.gov/gtfsrt/alerts.aspx`     | Override ServiceAlerts feed URL                                                                                      |
-| `BART_LEGACY_API_URL`   | `https://api.bart.gov/api`                    | Override legacy BART API base URL                                                                                    |
-| `WEB_PUSH_ENABLED`      | `true`                                        | Enable in-memory Web Push notifications (`/v1/push/*`)                                                               |
-| `VAPID_PUBLIC_KEY`      | _(ephemeral generated)_                       | Optional persistent VAPID public key for Web Push                                                                    |
-| `VAPID_PRIVATE_KEY`     | _(ephemeral generated)_                       | Optional persistent VAPID private key for Web Push                                                                   |
-| `VAPID_SUBJECT`         | `https://tidebound.org`                       | VAPID contact URI/mailto for browser push services                                                                   |
+| `STATE_DIR`             | `/data` on Linux when writable, else off      | Directory for restart-safe `sessions.json` and `push-state.json`, or `off`                                                                                                |
+| `FAST_POLL_MS`          | `10000`                                       | Poll interval (ms) for GTFS-RT TripUpdates and legacy ETD                                                                                                                 |
+| `SLOW_POLL_MS`          | `60000`                                       | Poll interval (ms) for GTFS-RT ServiceAlerts and legacy elevator advisories                                                                                               |
+| `SESSION_TTL_MS`        | `14400000`                                    | In-memory Train Sync session TTL (4 hours)                                                                                                                                |
+| `BART_TRIP_UPDATES_URL` | `https://api.bart.gov/gtfsrt/tripupdate.aspx` | Override TripUpdates feed URL                                                                                                                                             |
+| `BART_ALERTS_URL`       | `https://api.bart.gov/gtfsrt/alerts.aspx`     | Override ServiceAlerts feed URL                                                                                                                                           |
+| `BART_LEGACY_API_URL`   | `https://api.bart.gov/api`                    | Override legacy BART API base URL                                                                                                                                         |
+| `WEB_PUSH_ENABLED`      | `true`                                        | Enable in-memory Web Push notifications (`/v1/push/*`)                                                                                                                    |
+| `VAPID_PUBLIC_KEY`      | _(ephemeral generated)_                       | Optional persistent VAPID public key for Web Push                                                                                                                         |
+| `VAPID_PRIVATE_KEY`     | _(ephemeral generated)_                       | Optional persistent VAPID private key for Web Push                                                                                                                        |
+| `VAPID_SUBJECT`         | `https://tidebound.org`                       | VAPID contact URI/mailto for browser push services                                                                                                                        |
 
 ## Polling & failure behavior
 
@@ -131,7 +131,8 @@ Implemented in [`src/realtime/socket.ts`](src/realtime/socket.ts). Rooms are key
 - `POST /v1/sync/:code/requests` (Self `x-rider-token`) — non-host destination suggestion with availability check + impact preview (`CHANGE_REQUESTED`)
 - `POST /v1/sync/:code/requests/:requestId/resolve` (Host `x-rider-token`) — approve or decline suggestion (`CHANGE_REQUEST_RESOLVED`)
 - `DELETE /v1/sync/:code/requests/:requestId` (Self `x-rider-token`) — cancel own pending suggestion (`CHANGE_REQUEST_RESOLVED`)
-- `POST /v1/sync/:code/riders/:riderId/progress` (Self `x-rider-token`) — live rider check-ins (`BOARDED`, `MISSED`, `UNDO_BOARDED`, `MADE_IT`, `SWITCH_TO_STANDBY`, `ARRIVED`, `MISSED_STOP`, `UNDO_TRANSFER`; tracks ephemeral `departedLegTripId` `"Leaving"` latch and `previousBoardedTripId` for 5-min post-transfer `MISSED_STOP` recovery alongside 4-min transfer auto-miss buffer; broadcasts `RIDER_PROGRESS` / `NO_SERVICE_REMAINING` / `COMPLETED`)
+- `GET /v1/sync/:code/riders/:riderId/override-trains` (Self `x-rider-token`) — list active trains serving the rider's current station within ±15 min (`findOverrideTrainCandidates`) before boarding (`409` once boarded)
+- `POST /v1/sync/:code/riders/:riderId/progress` (Self `x-rider-token`) — live rider check-ins (`BOARDED`, `MISSED`, `UNDO_BOARDED`, `OVERRIDE_TRAIN`, `UNDO_OVERRIDE`, `MADE_IT`, `SWITCH_TO_STANDBY`, `ARRIVED`, `MISSED_STOP`, `UNDO_TRANSFER`; `OVERRIDE_TRAIN` locks the rider onto a selected ±15 min train and replans the group with a strict 3-minute revert window, while also tracking ephemeral `departedLegTripId` `"Leaving"` latch and `previousBoardedTripId` for 5-min post-transfer `MISSED_STOP` recovery alongside 4-min transfer auto-miss buffer; broadcasts `RIDER_PROGRESS` / `NO_SERVICE_REMAINING` / `COMPLETED`)
 - `POST /v1/sync/:code/riders/:targetRiderId/nudge` (Host `x-rider-token`) — rate-limited (1 / 2 min) nudge during `BOARDING_PROMPT` or `ASSUMED_MISSED`
 
 ### Train Sync rate limits & push throttling

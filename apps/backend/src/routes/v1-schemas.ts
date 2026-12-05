@@ -180,6 +180,8 @@ export const progressBodySchema = z.object({
     "BOARDED",
     "MISSED",
     "UNDO_BOARDED",
+    "OVERRIDE_TRAIN",
+    "UNDO_OVERRIDE",
     "MADE_IT",
     "SWITCH_TO_STANDBY",
     "ARRIVED",
