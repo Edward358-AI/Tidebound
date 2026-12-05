@@ -164,6 +164,7 @@ export interface SavedStationsSheetProps {
   onSelectStation?: (id: StationId) => void;
   renderStationSummary?: (stationId: StationId) => ReactNode;
   defaultEditMode?: boolean;
+  allowBrowseUnsaved?: boolean;
 }
 
 export function SavedStationsSheet({
@@ -173,9 +174,11 @@ export function SavedStationsSheet({
   onSelectStation,
   renderStationSummary,
   defaultEditMode = false,
+  allowBrowseUnsaved = false,
 }: SavedStationsSheetProps) {
   const { savedStations, addSavedStation } = usePreferences();
   const [editMode, setEditMode] = useState(defaultEditMode);
+  const browseUnsaved = allowBrowseUnsaved && !editMode && Boolean(onSelectStation);
 
   useEffect(() => {
     if (open) {
@@ -192,7 +195,7 @@ export function SavedStationsSheet({
     <BottomSheet
       open={open}
       onClose={handleClose}
-      title="Saved stations"
+      title={browseUnsaved ? "Switch station" : "Saved stations"}
       headerAction={
         savedStations.length > 0 ? (
           <Button variant="quiet" onClick={() => setEditMode((v) => !v)}>
@@ -218,11 +221,13 @@ export function SavedStationsSheet({
 
       <div className={styles.addPickerWrap}>
         <StationPicker
-          label="Add station"
-          placeholder="Search stations"
-          excludeStationIds={savedStations}
+          label={browseUnsaved ? "View any station" : "Add station"}
+          placeholder={browseUnsaved ? "Search any station" : "Search stations"}
+          excludeStationIds={browseUnsaved ? [] : savedStations}
           onSelect={(id) => {
-            addSavedStation(id);
+            if (!browseUnsaved) {
+              addSavedStation(id);
+            }
             if (onSelectStation) {
               onSelectStation(id);
               handleClose();

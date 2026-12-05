@@ -330,8 +330,13 @@ describe("page-state persistence blueprint (reload vs page swap)", () => {
 
   it("validates DeparturesView, StationDetailView, and Train Sync mobileTab", () => {
     expect(resolveDeparturesStation("EMBR", ["FRMT", "EMBR", "POWL"])).toBe("EMBR");
-    expect(resolveDeparturesStation("DELN", ["FRMT", "EMBR"])).toBe("FRMT");
-    expect(resolveDeparturesStation("EMBR", [])).toBeNull();
+    expect(resolveDeparturesStation("DELN", ["FRMT", "EMBR"])).toBe("DELN");
+    expect(resolveDeparturesStation("EMBR", [])).toBe("EMBR");
+    expect(resolveDeparturesStation(null, ["FRMT", "EMBR"])).toBe("FRMT");
+    expect(resolveDeparturesStation(null, [])).toBeNull();
+    expect(resolveDeparturesStation("INVALID" as never, ["FRMT"], (id) => id === "FRMT")).toBe(
+      "FRMT",
+    );
 
     const groups = [
       {

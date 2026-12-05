@@ -3,7 +3,7 @@
 import type { StationId } from "@tidebound/bart-data";
 import { toServiceClock } from "@tidebound/bart-math";
 import { EMPTY_COPY } from "@tidebound/bart-ui";
-import { ChevronDown, Clock } from "lucide-react";
+import { Bookmark, ChevronDown, Clock } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -71,15 +71,25 @@ export function DeparturesView() {
     if (!hydrated) return;
     if (!stateRestored) {
       const saved = readPersistentSlice("departures");
-      setSelectedStation(resolveDeparturesStation(saved?.selectedStation, savedStations));
+      setSelectedStation(
+        resolveDeparturesStation(saved?.selectedStation, savedStations, (id) => stationById.has(id)),
+      );
       setStateRestored(true);
       return;
     }
-    const next = resolveDeparturesStation(selectedStation, savedStations);
+    const next = resolveDeparturesStation(selectedStation, savedStations, (id) =>
+      stationById.has(id),
+    );
     if (next !== selectedStation) {
       setSelectedStation(next);
     }
   }, [hydrated, savedStations, selectedStation, stateRestored]);
+
+  useEffect(() => {
+    if (savedStations.length === 0) {
+      setEditMode(false);
+    }
+  }, [savedStations.length]);
 
   useEffect(() => {
     if (!hydrated || !stateRestored) return;
@@ -87,20 +97,20 @@ export function DeparturesView() {
   }, [hydrated, selectedStation, stateRestored]);
 
   useEffect(() => {
-    if (!hydrated || savedStations.length === 0) return;
+    if (!hydrated || (savedStations.length === 0 && selectedStation === null)) return;
     if (shouldOpenManageStationsSheet(window.location.search)) {
       setMobileSheetOpen(true);
       window.history.replaceState(null, "", "/departures");
     }
-  }, [hydrated, savedStations.length]);
+  }, [hydrated, savedStations.length, selectedStation]);
 
   // Avoid flashing the empty state before client preferences hydrate from localStorage.
   if (!hydrated) {
     return <div className={`container ${styles.page}`} />;
   }
 
-  // No saved stations empty state (§11.4)
-  if (savedStations.length === 0) {
+  // No saved stations and no station currently viewed (§11.4)
+  if (savedStations.length === 0 && !selectedStation) {
     return (
       <div className={`container ${styles.page}`}>
         <header className={styles.pageHeader}>
@@ -108,9 +118,9 @@ export function DeparturesView() {
         </header>
         <div className={styles.emptyBox}>
           <StationPicker
-            label="Save a station"
+            label="Choose a station"
             placeholder="Search stations"
-            onSelect={(id) => addSavedStation(id)}
+            onSelect={(id) => setSelectedStation(id)}
           />
           <p className="type-small" style={{ color: "var(--text-2)" }}>
             {EMPTY_COPY.savedLocalNote}
@@ -129,6 +139,8 @@ export function DeparturesView() {
     setEditMode(false);
     setMobileSheetOpen(true);
   };
+
+  const isSelectedSaved = selectedStation !== null && savedStations.includes(selectedStation);
 
   const selectedRailLines = selectedStation
     ? (stationById
@@ -172,13 +184,26 @@ export function DeparturesView() {
 
         <div className={styles.mobileStationFooter}>
           {selectedStation ? (
-            <Link
-              href={`/stations/${selectedStation}#station-timetable`}
-              className={styles.mobileStationLink}
-            >
-              <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>Timetable</span>
-            </Link>
+            <div className={styles.mobileStationActions}>
+              <Link
+                href={`/stations/${selectedStation}#station-timetable`}
+                className={styles.mobileStationLink}
+              >
+                <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>Timetable</span>
+              </Link>
+              {!isSelectedSaved && (
+                <button
+                  type="button"
+                  className={styles.mobileStationSave}
+                  aria-label={`Save ${getStationName(selectedStation)}`}
+                  onClick={() => addSavedStation(selectedStation)}
+                >
+                  <Bookmark size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Save</span>
+                </button>
+              )}
+            </div>
           ) : (
             <span className="type-small" style={{ color: "var(--text-2)" }}>
               Saved stations stay on device
@@ -201,9 +226,11 @@ export function DeparturesView() {
         <aside className={styles.desktopSidebar} aria-label="Saved stations">
           <div className={styles.sidebarHeader}>
             <h2 className="type-subheading">Saved stations</h2>
-            <Button variant="quiet" onClick={() => setEditMode((v) => !v)}>
-              {editMode ? "Done" : "Edit"}
-            </Button>
+            {savedStations.length > 0 && (
+              <Button variant="quiet" onClick={() => setEditMode((v) => !v)}>
+                {editMode ? "Done" : "Edit"}
+              </Button>
+            )}
           </div>
 
           <SavedStationsList
@@ -214,15 +241,23 @@ export function DeparturesView() {
           />
 
           <div className={styles.addPickerWrap}>
-            <StationPicker
-              label="Add station"
-              placeholder="Search stations"
-              excludeStationIds={savedStations}
-              onSelect={(id) => {
-                addSavedStation(id);
-                setSelectedStation(id);
-              }}
-            />
+            {editMode ? (
+              <StationPicker
+                label="Add saved station"
+                placeholder="Search stations"
+                excludeStationIds={savedStations}
+                onSelect={(id) => {
+                  addSavedStation(id);
+                  setSelectedStation(id);
+                }}
+              />
+            ) : (
+              <StationPicker
+                label="View any station"
+                placeholder="Search any station"
+                onSelect={(id) => setSelectedStation(id)}
+              />
+            )}
           </div>
         </aside>
 
@@ -231,13 +266,25 @@ export function DeparturesView() {
             <div className={styles.boardCard}>
               <div className={styles.boardHeader}>
                 <h2 className="type-heading">{getStationName(selectedStation)}</h2>
-                <Link
-                  href={`/stations/${selectedStation}#station-timetable`}
-                  className={styles.desktopTimetableBtn}
-                >
-                  <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Timetable</span>
-                </Link>
+                <div className={styles.boardActions}>
+                  {!isSelectedSaved && (
+                    <Button
+                      variant="secondary"
+                      className={styles.desktopSaveBtn}
+                      onClick={() => addSavedStation(selectedStation)}
+                    >
+                      <Bookmark size={14} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Save station</span>
+                    </Button>
+                  )}
+                  <Link
+                    href={`/stations/${selectedStation}#station-timetable`}
+                    className={styles.desktopTimetableBtn}
+                  >
+                    <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Timetable</span>
+                  </Link>
+                </div>
               </div>
               <DepartureBoard stationId={selectedStation} />
             </div>
@@ -245,7 +292,7 @@ export function DeparturesView() {
         </section>
       </div>
 
-      {/* Mobile Stations Sheet: switch, add, reorder, or remove */}
+      {/* Mobile Stations Sheet: switch to saved or any station, add, reorder, or remove */}
       <SavedStationsSheet
         open={mobileSheetOpen}
         onClose={() => {
@@ -255,6 +302,7 @@ export function DeparturesView() {
         selectedStation={selectedStation}
         onSelectStation={(id) => setSelectedStation(id)}
         renderStationSummary={(stationId) => <SavedStationSummary stationId={stationId} />}
+        allowBrowseUnsaved
       />
     </div>
   );

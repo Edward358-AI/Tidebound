@@ -532,11 +532,13 @@ export function resolveMapInitialState(
 }
 
 export function resolveDeparturesStation(
-  savedStation: StationId | null | undefined,
+  selectedStation: StationId | null | undefined,
   savedStations: readonly StationId[],
+  isValidStation?: (id: StationId) => boolean,
 ): StationId | null {
-  if (savedStations.length === 0) return null;
-  if (savedStation && savedStations.includes(savedStation)) return savedStation;
+  if (selectedStation && (!isValidStation || isValidStation(selectedStation))) {
+    return selectedStation;
+  }
   return savedStations[0] ?? null;
 }
 
