@@ -1083,17 +1083,24 @@
         <li>
           <strong>Root causes identified</strong> from live BART riding (~15–20 s marker lag on
           padded corridors like <code>COLM &rarr; DALY</code> vs curved
-          <code>BALB &rarr; DALY</code>): 10 s backward <code>prev &rarr; next</code> tweening
-          (<code>MapCanvas.tsx</code>), linear constant-speed interpolation
-          (<code>positions.ts</code>), zero modeled dwell on intermediate stops where
-          <code>arrivalSec === departureSec</code>, and asymmetric timetable padding.
+          <code>BALB &rarr; DALY</code>, plus a 5–9 min Fruitvale platform hold where ETD stayed
+          &ldquo;Leaving&rdquo; while the map drifted toward Coliseum): 10 s backward
+          <code>prev &rarr; next</code> tweening (<code>MapCanvas.tsx</code>) and 300 mph tab-wake
+          catch-up zooms, linear constant-speed interpolation (<code>positions.ts</code>), zero
+          modeled dwell on intermediate stops (<code>arrivalSec === departureSec</code>) + ignored ETD
+          &ldquo;Leaving&rdquo; platform pins, and asymmetric timetable padding.
         </li>
         <li>
           <strong>Layer 1 (<code>T-40</code>, zero data):</strong> precomputed GTFS curvature +
-          ATO accel/decel speed profiles (effective underground too), default 20 s intermediate rail
-          dwell capped by span, optional <code>speedMps</code>/<code>computedAtMs</code> on
-          <code>TrainPosition</code>, <code>MapCanvas</code> forward dead-reckoning with ~1.5 s
-          correction blending, and folded micro-location labels
+          ATO speed profiles (wayside MUX limits, PL2 70 mph cruise, tapered <code>3.0 mph/s</code>
+          accel; 1:1 geographic scaling), station-tier intermediate dwells (<code>22 s</code>
+          standard / <code>32 s</code> downtown hubs) + <strong>inverted ETD &ldquo;Leaving&rdquo;
+          platform-pin</strong> (hold at <code>AT_STATION</code> while &ldquo;Leaving&rdquo; stays
+          active, release when &ldquo;Leaving&rdquo; clears, plus stuck-&ldquo;Leaving&rdquo;
+          <code>Held</code> fix for <code>T-32</code>), optional
+          <code>speedMps</code>/<code>computedAtMs</code> on <code>TrainPosition</code>,
+          <code>MapCanvas</code> forward dead-reckoning with ~1.5 s correction blending + instant
+          snap &amp; <code>0.3–0.4 s</code> fade on tab wake, and folded micro-location labels
           (<code>At &lt;Station&gt; Platform</code>, <code>In Transbay Tube</code>,
           <code>Approaching &lt;Station&gt;</code>) in <code>MapView</code>.
         </li>

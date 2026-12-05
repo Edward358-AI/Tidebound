@@ -89,12 +89,15 @@ These have a date attached, so do them first.
     layovers (e.g. `R60-1`, `K30-2`, or terminals).
   - Pass if a train stalled ≥4 min at the same `nextStationId` gets the `Held (+Nm)` pill,
     critical ring, and `held-train` disruption mark while scheduled layovers show no held badge.
+    *(2026-12-05 note: live Fruitvale/Coliseum field check confirmed `Held (+8m)` and `Held (+9m)`
+    fired on held trains once downstream slip accumulated; layovers still to verify.)*
 - [ ] **Train crossing timing & station dwell alignment (`T-40` / `T-56`, `TRAIN-TRACKING.md`)** 🚆
   - Ride both a padded straight corridor (e.g., Colma → Daly City) and a curved corridor (e.g.,
-    Balboa Park → Daly City) with `/map` following your train (`Follow train`).
+    Balboa Park → Daly City), plus observe a delayed departure where BART ETD shows `"Leaving"`.
   - Pass if physical opposing-train crossings match map crossings within ~5 s (down from ~15–20 s
-    before Layer 1/2), intermediate stops pause visibly during ~20 s dwells instead of sliding
-    through, and 10 s updates converge smoothly without backward jump jitter.
+    before Layer 1/2), intermediate stops pause visibly during ~22–32 s dwells instead of sliding
+    through, trains stuck on `"Leaving"` stay pinned at `AT_STATION` until `"Leaving"` clears, and
+    tab-wake updates snap cleanly with a quick fade instead of zooming.
 
 ## Alerts
 

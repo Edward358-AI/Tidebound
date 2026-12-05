@@ -9,18 +9,23 @@ Canonical specification for improving `/map` and `bart-math` train positioning a
 
 ## 1. Problem Statement & Measured Field Baseline
 
-Live ride verification on BART showed train crossings on straight/padded corridors (e.g., **Colma → Daly City**) physically occurring **~15–20 seconds ahead** of the rendered map arrows, while curved corridors (e.g., **Balboa Park → Daly City**) appeared nearly on time.
+Live ride verification on BART surfaced two concrete accuracy issues and a tab-sleep visual quirk:
 
-Four compounding causes in the current pipeline explain the ~15–20 s discrepancy:
+- **Corridor lag (~15–20 s):** Straight/padded corridors (e.g., **Colma → Daly City**) physically crossed **~15–20 seconds ahead** of rendered map arrows, while curved corridors (e.g., **Balboa Park → Daly City**) appeared nearly on time.
+- **False departure during live platform holds (`Fruitvale 15:43–15:53`):** BART's ETD feed reported `Leaving` (`minutes === 0`) for 5–9+ continuous minutes while a Blue-line train sat held on Fruitvale Platform 1. Because `deriveTrainPositions` reads only GTFS-RT `TripUpdates` (ignoring ETD) and `resolveTripSchedule` carried the downstream Coliseum delay forward, `/map` drifted the train halfway toward Coliseum instead of holding it at Fruitvale. (`T-32` caught `Held (+8m)` / `Held (+9m)` via ETA slip once downstream slip crossed 4 min, though `AT_STATION → IN_TRANSIT` flips restart `deriveHeldTrains`'s station timer.)
+- **Tab-wake "300 mph" catch-up zoom:** `live-data.tsx` pauses polling when backgrounded (`document.hidden`). Returning from another app feeds `MapCanvas` a snapshot 30–90 s newer; any train that moved `< SNAP_DISTANCE_METERS` (`2,000 m`) is interpolated across 10 s instead of snapping cleanly.
+
+Four root causes in the current pipeline drive the systematic error:
 
 1. **Built-in ~10 s backward tweening (`apps/web/src/components/transit/MapCanvas.tsx`):**
    - Each 10-second poll/socket update at time $T$ tweens markers from `prev` ($T - 10\text{ s}$) → `next` ($T$) over the *following* 10 seconds ($T \to T + 10\text{ s}$).
-   - Every arrow is therefore systematically ~10 seconds behind the server's latest snapshot, plus BART's ~5–10 s upstream GTFS-RT prediction publish latency (~15–20 s total lag).
+   - Every arrow is therefore systematically ~10 seconds behind the server's latest snapshot, plus BART's ~10–30 s upstream track-circuit → GTFS-RT propagation latency.
 2. **Flat constant-speed linear interpolation (`packages/bart-math/src/positions.ts`):**
    - `progress = (timeSec - fromStop.departureSec) / (toStop.arrivalSec - fromStop.departureSec)` maps linearly onto track distance along GTFS `shapes`.
-   - It ignores BART's **ATO (Automatic Train Operation)** physics: ~1.0 m/s² acceleration, ~1.2 m/s² braking, speed-coded ceilings through tight curves/junctions (e.g., I-280/Broad St curve entering Daly City), and ~70–80 mph straightaways.
-3. **Zero modeled platform dwell on intermediate stops:**
-   - Many intermediate GTFS stops publish `arrivalSec === departureSec` (no explicit dwell window), causing rendered arrows to fly past platforms instead of pausing during ~15–30 s boardings.
+   - It ignores BART's **ATO (Automatic Train Operation)** physics: snappy **3.0 mph/s ($1.34\text{ m/s}^2$)** low-speed acceleration tapering at high speed, ~1.2 m/s² service braking, discrete speed-coded ceilings through curves/junctions (e.g., I-280/Broad St curve entering Daly City), and Performance Level 2 (~70 mph) straightaways.
+3. **Zero modeled platform dwell on intermediate stops & missing ETD platform-pin:**
+   - Many intermediate GTFS stops publish `arrivalSec === departureSec` (no explicit dwell window), causing rendered arrows to fly past platforms instead of pausing during ~20–45 s dwells.
+   - Worse, BART sets ETD to `"Leaving"` upon platform berth and leaves `"Leaving"` active until physical departure — while `positions.ts` never consults ETD to hold delayed platform trains at `AT_STATION`.
 4. **Asymmetric timetable padding:**
    - Merge/terminus approaches (e.g., `COLM → DALY`, airport approaches, junction approaches) carry hidden schedule buffer, making real ATO runs noticeably faster than linear segment time — whereas tight curves slow trains down and partially mask the 10–20 s lag.
 
@@ -35,7 +40,7 @@ flowchart TD
     subgraph L1["Layer 1 — Zero-Data Kinematics & Forward Dead-Reckoning (T-40)"]
         S["GTFS shapes (bart-data)"] --> PHYS["Curvature & ATO Physics Solver<br/>(v_max, curve radius R, accel/decel)"]
         PHYS --> PROF["Normalized d(t) Curve<br/>21 samples / directed pair"]
-        DWELL["Modeled Station Dwell (~20s)<br/>+ Live ETD 'Leaving' anchor"] --> POS["bart-math deriveTrainPositions<br/>(curve lookup + speedMps / computedAtMs)"]
+        DWELL["Station-Tier Dwell +<br/>Inverted ETD 'Leaving' Pin"] --> POS["bart-math deriveTrainPositions<br/>(curve lookup + speedMps / computedAtMs)"]
         PROF --> POS
         POS --> DR["MapCanvas Forward Dead-Reckoning<br/>(extrapolate T -> T+10s, 1.5s correction blend)"]
     end
@@ -61,27 +66,42 @@ Ships immediately with zero user data, improving both above-ground and undergrou
 
 ### 3.1 Curvature & ATO Physics Profile Generator (`bart-math`)
 
+> [!NOTE]
+> **True 1:1 map scaling (`generate-network.mjs`):** `/map` renders real WGS-84 `(lng, lat)` coordinates simplified from GTFS `shapes.json` to `0.00004°` (~4 m) over MapLibre/Protomaps street tiles. Because all physics curves and `track-snap.ts` distances (`alongM`) operate in real meters, train positions scale accurately across every zoom level automatically (no viewport rescaling needed; `shared-track.mjs` only offsets parallel lines visually by a few pixels). OpenRailwayMap `maxspeed` tags may serve as an optional offline sanity check, not a primary runtime source.
+
 Using the existing `[lat, lng, distTraveled]` polylines in GTFS `shapes`:
 
 1. **Segment resampling:** Extract the projected sub-polyline between each directed station pair `(fromStationId, toStationId)` and resample at ~30 m intervals (smoothing vertex jitter so tiny GPS digitization wiggles do not create false tight curves).
 2. **Local curve radius $R(s)$:** Compute 3-point Menger curvature radius at each interior sample point $s_i$:
    $$R_i = \frac{|p_{i-1} p_i| \cdot |p_i p_{i+1}| \cdot |p_{i-1} p_{i+1}|}{4 \cdot \text{Area}(\triangle p_{i-1} p_i p_{i+1})}$$
-3. **Static speed ceiling $v_{\max}(s)$:** Clamp speed at each sample by BART ATO defaults:
-   - Cruise ceiling: $v_{\text{cruise}} = 33.5\text{ m/s}$ (~75 mph rail cruise)
-   - Lateral curve ceiling: $v_{\text{curve}}(s) = \sqrt{a_{\text{lat}} \cdot R(s)}$ with comfort lateral acceleration limit $a_{\text{lat}} = 1.0\text{ m/s}^2$
-   - Boundary & approach limits: $v(0) = 0$, $v(L) = 0$, capped over the final ~120 m platform berth entry (~15 m/s)
-4. **Two-pass kinematic envelope:**
-   - **Forward pass (acceleration $a = 1.0\text{ m/s}^2$):** $v_i = \min\big(v_{\max}(s_i), \sqrt{v_{i-1}^2 + 2 a \Delta s}\big)$
-   - **Backward pass (service braking $d = 1.2\text{ m/s}^2$):** $v_i = \min\big(v_i, \sqrt{v_{i+1}^2 + 2 d \Delta s}\big)$
+3. **Static speed ceiling $v_{\max}(s)$:** Clamp speed at each sample using documented **BART ATO & Fleet of the Future engineering limits** (wayside discrete MUX speed codes: `0, 6, 18, 27, 36, 50, 70, 80 mph`):
+   - **Operational cruise ceiling (Performance Level 2 default):** **$v_{\text{cruise}} \approx 31.3\text{ m/s}$ (70 mph)** (normal BART PL2 mainline cap, reserving 80 mph / $35.8\text{ m/s}$ for PL1 headroom).
+   - **Lateral curve ceiling:** $v_{\text{curve}}(s) = \sqrt{a_{\text{lat}} \cdot R(s)}$ with comfort lateral acceleration limit $a_{\text{lat}} = 1.0\text{ m/s}^2$, optionally quantized/sanity-checked toward BART MUX code tiers.
+   - **Boundary & berth approach:** $v(0) = 0$, $v(L) = 0$, capped over the final ~120 m platform berth entry (~15 m/s) so approaching arrows decelerate smoothly right into the station circle.
+4. **Two-pass tapered kinematic envelope:**
+   - **Forward pass (tractive-effort tapered acceleration):** Starting acceleration **$a_0 = 1.34\text{ m/s}^2$ (`3.0 mph/s`)** held up to ~31 mph ($13.9\text{ m/s}$), tapering smoothly toward ~0.78 mph/s ($0.35\text{ m/s}^2$) near 70–80 mph:
+     $$a(v) = \begin{cases} 1.34 & v \le 13.9\text{ m/s} \\ \max\big(0.35,\; 1.34 \cdot \frac{13.9}{v}\big) & v > 13.9\text{ m/s} \end{cases}$$
+   - **Backward pass (service braking $d = 1.2\text{ m/s}^2$ / ~2.7 mph/s):** $v_i = \min\big(v_i, \sqrt{v_{i+1}^2 + 2 d \Delta s}\big)$
 5. **Time integration & normalization:** Integrate $\Delta t_i = \frac{2 \Delta s}{v_{i-1} + v_i}$ to cumulative time $T(s)$, normalize both $u = T(s) / T(L) \in [0, 1]$ and $d = s / L \in [0, 1]$, and sample $f_{A \to B}(u)$ at 21 uniform 5% time steps ($u \in \{0.00, 0.05, \dots, 1.00\}$).
    - Purely deterministic per `(fromStationId, toStationId)` (or segment geometry hash) and cached inside `TransitIndex` (`WeakMap<BartStaticData, TransitIndex>`).
    - Evaluate instantaneous normalized velocity $f'_{A\to B}(u)$ to report realistic speed right out of stations, around curves, and into braking zones.
 
-### 3.2 Modeled Station Dwell & Live `"Leaving"` Anchor
+### 3.2 Station-Tier Dwell, Inverted ETD `"Leaving"` Pin & Stuck-Platform Hold Fix (`T-32`)
 
-- **Synthetic rail dwell fallback (`bart-math`):** When a non-terminal rail stop has `stop.arrivalSec === stop.departureSec` (zero published dwell in GTFS), split a default **`20 s` dwell** (`DEFAULT_MODELED_DWELL_SEC = 20`) cleanly centered/carved out of the segment boundary, capped at `<= 25%` of adjacent segment duration (`Math.min(20, Math.floor(segSpan * 0.25))`) so short downtown hops (e.g., `MONT ↔ EMBR`) never eat half a run.
-- **Explicit GTFS/GTFS-RT dwell priority:** Whenever `stop.departureSec > stop.arrivalSec`, preserve the published/live dwell verbatim. Layer 2 calibrated `originDwellSec` overrides `DEFAULT_MODELED_DWELL_SEC` once populated.
-- **Optional live `"Leaving"` departure anchor (`apps/backend` + `bart-math`):** When BART ETD at `fromStation` reports `isLeaving` (`minutes === 0`) for the matched `tripId` while GTFS-RT hasn't updated that stop's departure timestamp yet, treat departure as `<= now` rather than pinning `AT_STATION` past physical pull-out.
+- **Station-tier modeled dwell fallback (`bart-math`):**
+  - Always honor explicit GTFS / GTFS-RT dwell when `stop.departureSec > stop.arrivalSec` (capturing real 1–3+ min holds at turnbacks/junctions such as `DALY`).
+  - When a non-terminal rail stop has `stop.arrivalSec === stop.departureSec`, split a realistic dwell centered/carved out of the segment boundary using operational tiers (capped at `<= 25%` of adjacent segment span so downtown hops stay proportional):
+    - **Standard stations:** **`22 s`** (reflecting typical 20–30 s dwells).
+    - **Busy downtown / major transfer hubs** (`EMBR`, `MONT`, `POWL`, `CIVC`, `12TH`, `19TH`, `WOAK`, `MCAR`): **`32 s`** (reflecting typical 30–45 s dwells).
+  - Layer 2 calibrated `originDwellSec` overrides tier defaults once populated.
+- **Inverted ETD `"Leaving"` platform-pin rule (critical reality fix):**
+  - BART sets legacy ETD to **`Leaving`** (`isLeaving: true` / `minutes === 0`) **as soon as a train berths at the platform** and keeps it on `Leaving` throughout the entire stay (even during 5–9 min unplanned holds like Fruitvale `15:43–15:53`). `"Leaving"` therefore means **"currently sitting at this station"**, NOT **"in motion between stations"**.
+  - **Pin while `Leaving`:** While `etdByStation[previousStationId]` resolves `tripId` with `isLeaving: true` (or `minutes <= 1` without RT departure progression past `nextStation`), **hold the train at `AT_STATION` on `previousStationId`** (`progress = 0`, `speedMps = 0`) instead of drifting it halfway down the block.
+  - **Release when `Leaving` clears:** The moment **`"Leaving"` disappears** from `previousStationId` ETD (or RT clears `previousStation`), start the `3.0 mph/s` acceleration curve toward `nextStationId` (acknowledging BART's ~10–30 s internal track-circuit lag as the public-data floor).
+- **Stuck-`"Leaving"` & transition-safe `Held` detection (`T-32`):**
+  - Fix two blind spots uncovered during the Fruitvale hold:
+    1. Do not wipe `deriveHeldTrains`'s dwell history when a train flips from `status: "AT_STATION"` (`nextStationId = FTVL`) into synthetic `IN_TRANSIT` (`nextStationId = COLS`) at the same origin station.
+    2. Track continuous ETD `"Leaving"` persistence per `(tripId, stationId)`: if a resolved train stays pinned on `"Leaving"` for **≥ 2–3 min**, mark it held immediately rather than waiting 4+ minutes for downstream ETA creep to accumulate.
 
 ### 3.3 Additive `TrainPosition` Kinematics Metadata
 
@@ -109,6 +129,11 @@ Replace the current ~10 s lagging `prev → next` tween with **forward extrapola
    - When a fresh 10 s poll/push arrives with a new `(lat, lng)` / `alongM`, compute correction residual $\delta = \text{renderedAlongM} - \text{targetAlongM}$.
    - Rather than teleporting (`SNAP`) or chasing from $T - 10\text{ s}$, decay $\delta \to 0$ exponentially / ease-out over `CORRECTION_BLEND_MS = 1500` ms while continuing forward motion at `speedMps`.
    - Snap immediately if $|\delta| > \text{SNAP\_DISTANCE\_METERS}$, direction reverses at a terminus, `document.hidden === true`, or `prefers-reduced-motion` is enabled.
+3. **Tab-wake snap + micro-fade (no 300 mph catch-up zoom):**
+   - Because mobile Safari / Chrome suspend background timers, `requestAnimationFrame`, and WebGL canvases (Service Workers cannot touch the DOM either), background DOM polling is not viable on mobile web.
+   - Instead, on `visibilitychange` back to visible (and whenever consecutive snapshots are `> 15 s` apart):
+     1. Immediately jump cached trains forward locally to `serverNowMs()` on Frame 1 before the fresh network response returns.
+     2. When the fresh server snapshot arrives after a background pause (`> 15 s` gap), **snap directly to the fresh coordinates with a quick `0.3–0.4 s` opacity fade** instead of running a 10 s catch-up tween across up to `2,000 m`.
 
 ### 3.5 Micro-Location Copy (`MapView.tsx` + pure helper in `bart-math`)
 
@@ -203,8 +228,8 @@ Live crowdsourced train tracking (similar to Transit App's GO) solves what histo
 ## 6. Chunked Implementation Roadmap & Field Verification
 
 ### Implementation Chunks (Future Work)
-1. **Layer 1A — Kinematics & Dwell (`T-40`, `bart-math`):** Curvature + ATO $d(t)$ solver, default 20 s intermediate rail dwell, micro-location copy helper, and optional `speedMps`/`computedAtMs` on `TrainPosition`.
-2. **Layer 1B — Dead-Reckoning & Card UI (`T-40`, `apps/web`):** `MapCanvas.tsx` + `track-snap.ts` forward dead-reckoning with ~1.5 s smooth poll-correction blending and `MapView.tsx` micro-location strings.
+1. **Layer 1A — Kinematics, Dwell & Inverted `"Leaving"` Pin (`T-40`, `bart-math` + `backend`):** Curvature + ATO $d(t)$ solver (PL2 70 mph cruise, 3.0 mph/s tapered accel), station-tier intermediate dwells, inverted ETD `"Leaving"` platform-pin + stuck-`"Leaving"` `Held` fix, micro-location copy helper, and optional `speedMps`/`computedAtMs` on `TrainPosition`.
+2. **Layer 1B — Dead-Reckoning, Wake Snap & Card UI (`T-40`, `apps/web`):** `MapCanvas.tsx` + `track-snap.ts` forward dead-reckoning with ~1.5 s smooth poll-correction blending, instant snap + 0.35 s fade on tab wake (`> 15 s` gap), and `MapView.tsx` micro-location strings.
 3. **Layer 2A — Schema & Log Calibration (`T-56`, `bart-data` + `bart-math`):** `segmentProfilesSchema`, `segment-profiles.json`, Pass A raw NDJSON log calibrator CLI, and bounded padding compensation in `positions.ts`.
 4. **Layer 2B — GPS Trace Compiler (`T-56`, `bart-data`):** Pass B `.gpx`/`.json` trace ingestion once the maintainer finalizes trace capture UX.
 5. **Layer 3 — Crowdsourced Mobile Assist (`T-57`, Phase 3/4):** On-device snapping telemetry + ephemeral 60 s consensus buffer after native app launch.
