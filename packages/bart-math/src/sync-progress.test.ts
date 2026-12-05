@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getTransitIndex } from "./index-data";
+import { getTransitIndex, getTripDestinationName } from "./index-data";
 import { planSync } from "./sync";
 import {
   buildLockedTripsForRiders,
@@ -722,6 +722,10 @@ describe("sync-progress state machine & recovery helpers", () => {
       const raw = idx.tripById.get(c.tripId)!;
       const lastStn = idx.platformByIndex[raw.stopTimes[raw.stopTimes.length - 1]![0]]?.stationId;
       expect(lastStn).not.toBe("ROCK");
+      // Uses clean terminal station name instead of raw GTFS corridor string
+      expect(c.headsign).toBe(getTripDestinationName(raw, idx));
+      expect(c.headsign).not.toContain("OAK Airport / ");
+      expect(c.headsign).not.toContain("SF / OAK Airport");
       if (i > 0) {
         expect(Math.abs(c.deltaSec)).toBeGreaterThanOrEqual(Math.abs(rockTrips[i - 1]!.deltaSec));
       }

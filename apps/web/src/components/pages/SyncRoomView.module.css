@@ -158,31 +158,6 @@
   }
 }
 
-.sheetScrimMobile {
-  align-items: flex-end;
-  padding: 0;
-}
-
-.sheetDialogMobile {
-  max-width: 100%;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-  max-height: 85dvh;
-  overflow-y: auto;
-}
-
-@media (min-width: 640px) {
-  .sheetScrimMobile {
-    align-items: center;
-    padding: 16px;
-  }
-
-  .sheetDialogMobile {
-    max-width: 440px;
-    border-radius: var(--radius-panel);
-  }
-}
-
 .planCardSection + .planCardSection {
   border-top: 1px solid var(--border);
   padding-top: 16px;
@@ -411,9 +386,50 @@
 
 .modalHeader {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
+}
+
+.modalHeaderCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sheetScrimMobile {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.sheetDialogMobile {
+  max-width: 100%;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  border-bottom: none;
+  max-height: 82dvh;
+  padding: 18px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+
+@media (min-width: 640px) {
+  .sheetScrimMobile {
+    align-items: center;
+    padding: 16px;
+  }
+
+  .sheetDialogMobile {
+    max-width: 440px;
+    border-radius: var(--radius-panel);
+    border-bottom: 1px solid var(--border-strong);
+    padding: 20px;
+  }
+}
+
+.overrideSheetDialog {
+  overflow: hidden;
+  gap: 14px;
 }
 
 .bufferInputsGrid {
@@ -434,16 +450,21 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 55dvh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .overrideTrainRow {
   width: 100%;
-  min-height: 56px;
-  padding: 10px 12px;
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 60px;
+  padding: 12px 14px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border);
   background-color: var(--surface-2);
   color: var(--text-1);
   display: flex;
@@ -475,13 +496,34 @@
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .overrideTrainTitle {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.overrideTrainDest {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overrideTrainSub {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .overrideTrainMeta {

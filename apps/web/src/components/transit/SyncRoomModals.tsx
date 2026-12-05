@@ -11,7 +11,7 @@ import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { TextInput } from "@/components/ui/TextInput";
-import { getStationName } from "@/lib/bart-static";
+import { getStationName, lineById } from "@/lib/bart-static";
 import { formatClockTime } from "@/lib/format";
 import { useClockNowMs } from "@/lib/preferences";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
@@ -622,15 +622,15 @@ export function OverrideTrainModal({ room, open }: { room: UseSyncRoomResult; op
         role="dialog"
         aria-modal="true"
         aria-labelledby="sync-override-modal-title"
-        className={`${styles.modalDialog} ${styles.sheetDialogMobile}`}
+        className={`${styles.modalDialog} ${styles.sheetDialogMobile} ${styles.overrideSheetDialog}`}
       >
         <div className={styles.modalHeader}>
-          <div>
+          <div className={styles.modalHeaderCopy}>
             <h2 id="sync-override-modal-title" className="type-heading">
-              Which train are you on?
+              Switch train
             </h2>
             <p className="type-small" style={{ color: "var(--text-2)" }}>
-              From {stationName} · ±15 min · 3 min to revert
+              {stationName} · ±15 min · 3 min to revert
             </p>
           </div>
           <IconButton aria-label="Close train picker" disabled={busy} onClick={closeOverrideModal}>
@@ -660,6 +660,7 @@ export function OverrideTrainModal({ room, open }: { room: UseSyncRoomResult; op
           <div className={styles.overrideTrainList} role="list">
             {room.overrideTrains.map((train) => {
               const selecting = overrideBusyTripId === train.tripId;
+              const lineName = lineById.get(train.lineId)?.name ?? train.lineId;
               return (
                 <button
                   key={train.tripId}
@@ -671,12 +672,12 @@ export function OverrideTrainModal({ room, open }: { room: UseSyncRoomResult; op
                 >
                   <div className={styles.overrideTrainMain}>
                     <div className={styles.overrideTrainTitle}>
-                      <LineTag lineId={train.lineId} />
-                      <span className="type-small-strong">{train.headsign}</span>
+                      <LineTag lineId={train.lineId} variant="bar" />
+                      <span className={styles.overrideTrainDest}>{train.headsign}</span>
                       {train.isPlannedLeg && <span className={styles.overrideBadge}>Planned</span>}
                     </div>
-                    <span className="type-small" style={{ color: "var(--text-2)" }}>
-                      Pl. {train.platformCode}
+                    <span className={styles.overrideTrainSub}>
+                      {lineName} · Pl. {train.platformCode}
                       {train.delaySec >= 60 ? ` · +${Math.round(train.delaySec / 60)}m late` : ""}
                     </span>
                   </div>

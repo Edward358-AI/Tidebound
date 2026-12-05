@@ -596,7 +596,7 @@ export function findOverrideTrainCandidates(
     results.push({
       tripId: rt.trip.id,
       lineId: rt.route.lineId,
-      headsign: rt.trip.headsign,
+      headsign: rt.destinationName,
       platformCode: stop.platformCode,
       departureSec: stop.departureSec,
       scheduledDepartureSec,
