@@ -305,7 +305,7 @@
     <div class="eyebrow">Tidebound · Plan of Record</div>
     <h1>Tidebound Implementation Plan</h1>
     <p class="meta">
-      Last updated December 4, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
+      Last updated December 5, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
       this page renders the same content from <code>docs/plan.html</code>. The original August 10
       plan is preserved in git history.
     </p>
@@ -747,9 +747,12 @@
       <code>deriveTrainPositions(data, overlay, now)</code> and
       <code>deriveTrainPosition(data, overlay, tripId, now)</code>. Positions are never stored;
       they're recomputed from timetable + overlay + clock, and the full active set is derived on
-      every snapshot. Between stations, position is the elapsed fraction of the travel time along
+      every snapshot. Currently between stations, position uses elapsed fraction of travel time along
       the GTFS shape (with a 500m linear fallback for bus bridges and out-of-shape legs), so it's
-      approximate. <code>trip_id</code> is the train's identity for riders.
+      approximate; <code>docs/TRAIN-TRACKING.md</code> specifies the upgrade path (<code>T-40</code>
+      Layer 1 curvature/ATO speed profiles, modeled intermediate dwell, client forward dead-reckoning,
+      and micro-location labels; <code>T-56</code> Layer 2 offline-compiled calibration profiles).
+      <code>trip_id</code> is the train's identity for riders.
       <code>deriveScheduledDepartures(data, overlay, { stationId, now, lineIds? })</code> lists a
       station's upcoming departures from the timetable with delays applied. It fills the OAK
       connector's board, which BART's ETD countdowns leave empty, and will back offline mode.
@@ -795,8 +798,10 @@
     The static timetable is a skeleton, not the truth. Near-term truth is BART's GTFS-RT per-stop
     predictions, which also match the platform signs. A trip's last known delay carries forward
     through its remaining stops. <strong>BART's predictions are the primary source</strong>; learned
-    corrections (median run times, dwell times, transfer-reliability scores) belong to Phase 4,
-    built from logged data.
+    corrections (<code>T-56</code> offline-compiled <code>segment-profiles.json</code> for median
+    run times, dwell times, curve speeds, and timetable-padding compensation in
+    <code>docs/TRAIN-TRACKING.md</code>, plus Phase 4 transfer-reliability scores) build on logged
+    data without runtime DBs or PII.
   </p>
 
   <h2>7. Phase 1c — backend</h2>
@@ -1006,9 +1011,16 @@
       user-tap <code>tidebound://</code> button back into the native app).
     </li>
     <li>
-      <strong>Phase 4:</strong> tune the boarding-detection heuristics and geofence radii from field
-      data; profile battery use; refine geofences at tricky stations; add the learned-data layer
-      from the raw logs. No accounts.
+      <strong>Phase 4 &amp; Layer 3 tracking (<code>T-57</code>, <code>docs/TRAIN-TRACKING.md</code>):</strong>
+      tune the boarding-detection heuristics and geofence radii from field data; profile battery use;
+      refine geofences at tricky stations; add the learned-data layer from raw logs
+      (<code>T-56</code>); and add optional <strong>Layer 3 crowdsourced live GPS assist</strong> in
+      the native mobile app once active rider volume exists: explicit opt-in only while
+      <code>Boarded</code>, on-device track snapping sending solely
+      <code>(tripId, trackDistM, speedMps, accuracyM)</code> (zero raw <code>lat</code>/<code>lng</code>,
+      zero device/account IDs), ephemeral 60 s in-memory backend consensus + anti-spoofing
+      plausibility gate (<code>&gt; 38 m/s</code> / jump rejection), Privacy &amp; Terms updates,
+      and automatic fallback to Layers 1+2 underground or when no opt-in riders are aboard. No accounts.
     </li>
   </ul>
 
@@ -1062,6 +1074,48 @@
   </ul>
 
   <h2>12. Decision log</h2>
+  <div class="log-date">Dec 5, 2026</div>
+  <ul>
+    <li>
+      Drafted 3-layer high-accuracy train tracking specification (<code>docs/TRAIN-TRACKING.md</code>)
+      and updated Phase 2/3/4 roadmap (<code>T-40</code>, <code>T-56</code>, <code>T-57</code>):
+      <ul>
+        <li>
+          <strong>Root causes identified</strong> from live BART riding (~15–20 s marker lag on
+          padded corridors like <code>COLM &rarr; DALY</code> vs curved
+          <code>BALB &rarr; DALY</code>): 10 s backward <code>prev &rarr; next</code> tweening
+          (<code>MapCanvas.tsx</code>), linear constant-speed interpolation
+          (<code>positions.ts</code>), zero modeled dwell on intermediate stops where
+          <code>arrivalSec === departureSec</code>, and asymmetric timetable padding.
+        </li>
+        <li>
+          <strong>Layer 1 (<code>T-40</code>, zero data):</strong> precomputed GTFS curvature +
+          ATO accel/decel speed profiles (effective underground too), default 20 s intermediate rail
+          dwell capped by span, optional <code>speedMps</code>/<code>computedAtMs</code> on
+          <code>TrainPosition</code>, <code>MapCanvas</code> forward dead-reckoning with ~1.5 s
+          correction blending, and folded micro-location labels
+          (<code>At &lt;Station&gt; Platform</code>, <code>In Transbay Tube</code>,
+          <code>Approaching &lt;Station&gt;</code>) in <code>MapView</code>.
+        </li>
+        <li>
+          <strong>Layer 2 (<code>T-56</code>, offline calibration):</strong> Zod-validated
+          <code>packages/bart-data/generated/segment-profiles.json</code> (~15–20 KB) compiled
+          offline via raw NDJSON log mining (<code>Pass A</code>, all 50 stations including tunnels)
+          + external <code>.gpx</code>/<code>.json</code> trace aggregation (<code>Pass B</code>)
+          with bounded timetable-padding compensation; GPS trace collection UX explicitly
+          <strong>postponed / TBD</strong> while <code>apps/web</code> stays location-free.
+        </li>
+        <li>
+          <strong>Layer 3 (<code>T-57</code>, future Phase 3/4 roadmap):</strong> opt-in
+          crowdsourced live GPS assist from active <code>Boarded</code> riders in the native mobile
+          app using on-device track snapping (only
+          <code>(tripId, trackDistM, speedMps, accuracyM)</code> &mdash; zero raw lat/lng, zero DB,
+          60 s in-memory TTL, median/anti-spoofing plausibility gate) and automatic fallback to
+          Layers 1+2 underground.
+        </li>
+      </ul>
+    </li>
+  </ul>
   <div class="log-date">Dec 4, 2026</div>
   <ul>
     <li>

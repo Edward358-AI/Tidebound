@@ -89,6 +89,12 @@ These have a date attached, so do them first.
     layovers (e.g. `R60-1`, `K30-2`, or terminals).
   - Pass if a train stalled ≥4 min at the same `nextStationId` gets the `Held (+Nm)` pill,
     critical ring, and `held-train` disruption mark while scheduled layovers show no held badge.
+- [ ] **Train crossing timing & station dwell alignment (`T-40` / `T-56`, `TRAIN-TRACKING.md`)** 🚆
+  - Ride both a padded straight corridor (e.g., Colma → Daly City) and a curved corridor (e.g.,
+    Balboa Park → Daly City) with `/map` following your train (`Follow train`).
+  - Pass if physical opposing-train crossings match map crossings within ~5 s (down from ~15–20 s
+    before Layer 1/2), intermediate stops pause visibly during ~20 s dwells instead of sliding
+    through, and 10 s updates converge smoothly without backward jump jitter.
 
 ## Alerts
 

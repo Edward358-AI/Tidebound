@@ -41,8 +41,9 @@ Web Push registrations survive routine backend restarts.
 | `docs/DESIGN.md`       | Web design spec: tokens, motion, components, page layouts, copy. Build UI to this; there is no Figma                                                                                      |
 | `docs/OFFLINE.md`      | Offline mode spec: what works with no signal, the estimates computed on the device, and the saved street map                                                                              |
 | `docs/REAL-WORLD.md`   | Checklist of what only real BART, phones, or riders can confirm; add a check whenever you build something that depends on them                                                            |
-| `docs/DISRUPTIONS.md`  | Map disruptions spec (T-29): closed and delayed stretches, minutes badges, elevator badges, and the backend watcher                                                                       |
-| `docs/sync-rework.md`  | Train Sync v2 spec (T-50–T-53): pre-flight checks, 4-rider Host controls, live check-ins, went-dark recovery, readiness chips, car picker, and return sync                                |
+| `docs/DISRUPTIONS.md`    | Map disruptions spec (T-29): closed and delayed stretches, minutes badges, elevator badges, and the backend watcher                                                                       |
+| `docs/TRAIN-TRACKING.md` | 3-layer train tracking spec (`T-40`, `T-56`, `T-57`): ATO/curvature speed profiles, dwell modeling, forward dead-reckoning, offline empirical calibration, and future Phase 3/4 GPS assist  |
+| `docs/sync-rework.md`    | Train Sync v2 spec (T-50–T-53): pre-flight checks, 4-rider Host controls, live check-ins, went-dark recovery, readiness chips, car picker, and return sync                                |
 | `docs/design/`         | Locked logo vector masters (`tidebound-mark.svg` transparent, `tidebound-app-icon.svg` on `#090B0E`). Shipped/optimized copies go in `bart-ui/assets/`                                    |
 
 ## Two agents, two worktrees
