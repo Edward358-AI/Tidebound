@@ -6,7 +6,6 @@ import {
   DEFAULT_SYNC_PADDING,
   diagnoseSyncAvailability,
   formatCarPosition,
-  planSync,
   READY_TOGGLE_COOLDOWN_MS,
   type SyncPadding,
 } from "@tidebound/bart-math";
@@ -150,7 +149,8 @@ export function createSyncRouter(ctx: V1Context): Router {
       }
 
       res.json({
-        ...availability,
+        canProceed: availability.canProceed,
+        issues: availability.issues,
         snapshot: buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs),
       });
     } catch (err) {
@@ -308,30 +308,32 @@ export function createSyncRouter(ctx: V1Context): Router {
     const snapshot = snapshotStore.get();
     const clock = resolveClockInput(now);
     const lockedExisting = buildAvailabilityRiders(session, snapshot, new Date(now));
-    if (
-      !guardSyncAvailability(
-        res,
-        {
-          origin,
-          destination: session.destination,
-          nexusHint: session.nexusHint,
-          serviceDate: clock.serviceDate,
-          timeSec: clock.timeSec,
-          earliestDepartureSec: parsed.data.earliestDepartureSec,
-          padding: session.padding,
-          existingRiders: lockedExisting,
-        },
-        "No service available to join this sync right now.",
-      )
-    ) {
-      return;
-    }
-
     const seq = Math.max(
       session.nextRiderSeq ?? session.riders.length + 1,
       session.riders.length + 1,
     );
     const riderId = `rider-${seq}`;
+    const joinAvail = guardSyncAvailability(
+      res,
+      {
+        origin,
+        destination: session.destination,
+        nexusHint: session.nexusHint,
+        priority: session.priority,
+        serviceDate: clock.serviceDate,
+        timeSec: clock.timeSec,
+        earliestDepartureSec: parsed.data.earliestDepartureSec,
+        padding: session.padding,
+        existingRiders: lockedExisting,
+        candidateRiderId: riderId,
+        skipWarnings: true,
+      },
+      "No service available to join this sync right now.",
+    );
+    if (!joinAvail) {
+      return;
+    }
+
     const riderToken = randomUUID();
     const label = parsed.data.label ?? `Rider ${seq}`;
     const withNewRider: SyncSession = {
@@ -352,7 +354,11 @@ export function createSyncRouter(ctx: V1Context): Router {
       ],
     };
 
-    const recomputed = recomputeSyncFields(withNewRider, snapshot, clock);
+    const recomputed = recomputeSyncFields(withNewRider, snapshot, clock, {
+      ...(joinAvail.plannedItinerary !== undefined
+        ? { precomputedItinerary: joinAvail.plannedItinerary }
+        : {}),
+    });
     if ((session.status === "SYNC_OK" || session.status === "ADJUSTED") && !recomputed.itinerary) {
       res.status(409).json({
         error: "Joining from that station cannot connect with riders already on board.",
@@ -492,26 +498,31 @@ export function createSyncRouter(ctx: V1Context): Router {
       nextPriority !== (session.priority ?? "meet-asap") ||
       body.padding !== undefined;
 
+    let patchAvail: ReturnType<typeof guardSyncAvailability> = null;
     if (transitChanged) {
       const lockedRiders = buildAvailabilityRiders(session, snapshot, new Date(now));
       const leadLocked = lockedRiders[0]!;
-      if (
-        !guardSyncAvailability(
-          res,
-          {
-            origin: leadLocked.origin,
-            destination: nextDest,
-            nexusHint: nextNexus,
-            serviceDate: clock.serviceDate,
-            timeSec: clock.timeSec,
-            earliestDepartureSec: leadLocked.earliestDepartureSec,
-            lockedTrip: leadLocked.lockedTrip,
-            padding: nextPadding,
-            existingRiders: lockedRiders.slice(1),
-          },
-          "Cannot apply that destination/meeting setting right now.",
-        )
-      ) {
+      patchAvail = guardSyncAvailability(
+        res,
+        {
+          origin: leadLocked.origin,
+          destination: nextDest,
+          nexusHint: nextNexus,
+          priority: nextPriority,
+          serviceDate: clock.serviceDate,
+          timeSec: clock.timeSec,
+          earliestDepartureSec: leadLocked.earliestDepartureSec,
+          lockedTrip: leadLocked.lockedTrip,
+          padding: nextPadding,
+          existingRiders: lockedRiders.slice(1),
+          candidateRiderId: leadLocked.id,
+          candidateInsertIndex: 0,
+          candidateExcludedTripIds: leadLocked.excludedTripIds,
+          skipWarnings: true,
+        },
+        "Cannot apply that destination/meeting setting right now.",
+      );
+      if (!patchAvail) {
         return;
       }
     }
@@ -552,7 +563,13 @@ export function createSyncRouter(ctx: V1Context): Router {
       lastChangeSummary: changeSummary,
     };
 
-    const recomputed = transitChanged ? recomputeSyncFields(baseUpdated, snapshot, clock) : null;
+    const recomputed = transitChanged
+      ? recomputeSyncFields(baseUpdated, snapshot, clock, {
+          ...(patchAvail?.plannedItinerary !== undefined
+            ? { precomputedItinerary: patchAvail.plannedItinerary }
+            : {}),
+        })
+      : null;
     if (
       recomputed &&
       (session.status === "SYNC_OK" || session.status === "ADJUSTED") &&
@@ -840,6 +857,8 @@ export function createSyncRouter(ctx: V1Context): Router {
       nextDepSec !== existingRider.earliestDepartureSec ||
       requestedReadyMode !== undefined;
 
+    const explicitOriginChange = Boolean(parsed.data.origin) && nextOrigin !== existingRider.origin;
+    let riderAvail: ReturnType<typeof guardSyncAvailability> = null;
     if (transitChanged) {
       const otherLocked = buildLockedTripsForRiders(
         staticData,
@@ -851,27 +870,32 @@ export function createSyncRouter(ctx: V1Context): Router {
         ),
         new Date(now),
       );
-      if (
-        !guardSyncAvailability(
-          res,
-          {
-            origin: nextOrigin,
-            destination: session.destination,
-            nexusHint: session.nexusHint,
-            serviceDate: clock.serviceDate,
-            timeSec: clock.timeSec,
-            earliestDepartureSec: nextDepSec,
-            padding: session.padding,
-            existingRiders: otherLocked,
-          },
-          "No service available for your updated station or departure time.",
-        )
-      ) {
+      const targetIdx = session.riders.findIndex((r) => r.id === targetRiderId);
+      riderAvail = guardSyncAvailability(
+        res,
+        {
+          origin: nextOrigin,
+          destination: session.destination,
+          nexusHint: session.nexusHint,
+          priority: session.priority,
+          serviceDate: clock.serviceDate,
+          timeSec: clock.timeSec,
+          earliestDepartureSec: nextDepSec,
+          padding: session.padding,
+          existingRiders: otherLocked,
+          candidateRiderId: targetRiderId,
+          candidateInsertIndex: targetIdx >= 0 ? targetIdx : undefined,
+          candidateExcludedTripIds:
+            !explicitOriginChange && nextSkippedTripId ? [nextSkippedTripId] : undefined,
+          skipWarnings: true,
+        },
+        "No service available for your updated station or departure time.",
+      );
+      if (!riderAvail) {
         return;
       }
     }
 
-    const explicitOriginChange = Boolean(parsed.data.origin) && nextOrigin !== existingRider.origin;
     const carChanged = parsed.data.carPosition !== undefined;
     if (carChanged && parsed.data.carPosition !== null) {
       const canSetCar =
@@ -947,7 +971,13 @@ export function createSyncRouter(ctx: V1Context): Router {
       lastChangeSummary: summary,
     };
 
-    const recomputed = transitChanged ? recomputeSyncFields(baseUpdated, snapshot, clock) : null;
+    const recomputed = transitChanged
+      ? recomputeSyncFields(baseUpdated, snapshot, clock, {
+          ...(riderAvail?.plannedItinerary !== undefined
+            ? { precomputedItinerary: riderAvail.plannedItinerary }
+            : {}),
+        })
+      : null;
     if (
       requestedReadyMode === "CATCH_NEXT" &&
       session.riders.length >= 2 &&
@@ -1127,38 +1157,31 @@ export function createSyncRouter(ctx: V1Context): Router {
     const clock = resolveClockInput(now);
     const lockedRiders = buildAvailabilityRiders(session, snapshot, new Date(now));
     const leadLocked = lockedRiders[0]!;
-    if (
-      !guardSyncAvailability(
-        res,
-        {
-          origin: leadLocked.origin,
-          destination: nextDest,
-          nexusHint: session.nexusHint,
-          serviceDate: clock.serviceDate,
-          timeSec: clock.timeSec,
-          earliestDepartureSec: leadLocked.earliestDepartureSec,
-          lockedTrip: leadLocked.lockedTrip,
-          padding: session.padding,
-          existingRiders: lockedRiders.slice(1),
-        },
-        "Suggested destination has no active route right now.",
-      )
-    ) {
+    const reqAvail = guardSyncAvailability(
+      res,
+      {
+        origin: leadLocked.origin,
+        destination: nextDest,
+        nexusHint: session.nexusHint,
+        priority: session.priority,
+        serviceDate: clock.serviceDate,
+        timeSec: clock.timeSec,
+        earliestDepartureSec: leadLocked.earliestDepartureSec,
+        lockedTrip: leadLocked.lockedTrip,
+        padding: session.padding,
+        existingRiders: lockedRiders.slice(1),
+        candidateRiderId: leadLocked.id,
+        candidateInsertIndex: 0,
+        candidateExcludedTripIds: leadLocked.excludedTripIds,
+        skipWarnings: true,
+      },
+      "Suggested destination has no active route right now.",
+    );
+    if (!reqAvail) {
       return;
     }
 
-    const dryRun =
-      session.riders.length >= 2
-        ? planSync(staticData, snapshot.overlay, {
-            riders: lockedRiders,
-            destination: nextDest,
-            nexusHint: session.nexusHint,
-            priority: session.priority,
-            serviceDate: clock.serviceDate,
-            timeSec: clock.timeSec,
-            padding: session.padding,
-          })
-        : null;
+    const dryRun = session.riders.length >= 2 ? (reqAvail.plannedItinerary ?? null) : null;
     const { compatible, impactSummary } = describeImpactPreview(session.itinerary, dryRun);
 
     const requestObj: SyncDestinationRequest = {

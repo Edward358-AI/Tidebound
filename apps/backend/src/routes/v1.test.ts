@@ -747,9 +747,11 @@ describe("REST /v1 routes", () => {
       const checkBody = (await checkRes.json()) as {
         canProceed: boolean;
         issues: Array<{ code: string; message: string }>;
+        plannedItinerary?: unknown;
       };
       expect(checkBody.canProceed).toBe(false);
       expect(checkBody.issues[0]?.code).toBe("STATION_CLOSED");
+      expect("plannedItinerary" in checkBody).toBe(false);
 
       // Invalid calendar date returns 400 (never 500)
       const badDateCheck = await fetch(
@@ -2284,6 +2286,42 @@ describe("REST /v1 routes", () => {
         },
       );
       expect(expiredUndoBoarded.status).toBe(409);
+
+      // 3. Priority = "fastest" is preserved when join reuses diagnoseSyncAvailability's precomputed itinerary,
+      //    and GET /v1/sync/check never exposes internal plannedItinerary in HTTP JSON
+      const fastestCheckRes = await fetch(
+        `${baseUrl}/v1/sync/check?origin=BERY&destination=EMBR&code=${solo.session.code}`,
+      );
+      expect(fastestCheckRes.status).toBe(200);
+      const fastestCheckJson = (await fastestCheckRes.json()) as Record<string, unknown>;
+      expect("plannedItinerary" in fastestCheckJson).toBe(false);
+
+      const fastCreateRes = await fetch(`${baseUrl}/v1/sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          origin: "ROCK",
+          label: "SpeedHost",
+          destination: "EMBR",
+          priority: "fastest",
+        }),
+      });
+      expect(fastCreateRes.status).toBe(201);
+      const fastCreated = (await fastCreateRes.json()) as { session: { code: string } };
+      const fastJoinRes = await fetch(`${baseUrl}/v1/sync/${fastCreated.session.code}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "BERY", label: "SpeedGuest" }),
+      });
+      expect(fastJoinRes.status).toBe(200);
+      const fastJoined = (await fastJoinRes.json()) as {
+        session: {
+          priority?: string;
+          itinerary: { request?: { priority?: string } } | null;
+        };
+      };
+      expect(fastJoined.session.priority).toBe("fastest");
+      expect(fastJoined.session.itinerary?.request?.priority).toBe("fastest");
     } finally {
       await server.close();
     }

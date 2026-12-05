@@ -1153,7 +1153,13 @@ export function useSyncRoom(code: string) {
       commitSessionResponse(joined, { trigger: true });
       showToast("Joined");
     } catch (err) {
-      setJoinError(err instanceof ApiError ? err.message : "Could not join sync session.");
+      setJoinError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error && err.message === "Request timed out"
+            ? "Server took too long to respond — check your connection and try again."
+            : "Could not join sync session.",
+      );
     } finally {
       setJoinBusy(false);
     }

@@ -54,7 +54,9 @@ export function getApiBaseUrl(): string {
   return "http://localhost:4000";
 }
 
-const DEFAULT_TIMEOUT_MS = 5_500;
+export const DEFAULT_TIMEOUT_MS = 5_500;
+export const SYNC_CHECK_TIMEOUT_MS = 12_000;
+export const SYNC_MUTATION_TIMEOUT_MS = 20_000;
 
 async function requestJson<T>(
   path: string,
@@ -317,6 +319,7 @@ export async function checkSyncAvailability(params: {
   return requestJson<SyncAvailabilityResult & { snapshot: SnapshotMeta }>(
     `/v1/sync/check?${qs.toString()}`,
     { signal: params.signal },
+    SYNC_CHECK_TIMEOUT_MS,
   );
 }
 
@@ -341,10 +344,14 @@ export async function createSyncSession(params: {
     riderId: string;
     riderToken: string;
     snapshot: SnapshotMeta;
-  }>("/v1/sync", {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
+  }>(
+    "/v1/sync",
+    {
+      method: "POST",
+      body: JSON.stringify(params),
+    },
+    SYNC_MUTATION_TIMEOUT_MS,
+  );
 }
 
 export async function getSyncSession(
@@ -366,10 +373,14 @@ export async function joinSyncSession(
     riderId: string;
     riderToken: string;
     snapshot: SnapshotMeta;
-  }>(`/v1/sync/${encodeCode(code)}/join`, {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
+  }>(
+    `/v1/sync/${encodeCode(code)}/join`,
+    {
+      method: "POST",
+      body: JSON.stringify(params),
+    },
+    SYNC_MUTATION_TIMEOUT_MS,
+  );
 }
 
 export async function updateSyncSession(
@@ -390,6 +401,7 @@ export async function updateSyncSession(
       headers: tokenHeaders(riderToken),
       body: JSON.stringify(params),
     },
+    SYNC_MUTATION_TIMEOUT_MS,
   );
 }
 
@@ -437,6 +449,7 @@ export async function updateSyncRider(
       headers: tokenHeaders(riderToken),
       body: JSON.stringify(params),
     },
+    SYNC_MUTATION_TIMEOUT_MS,
   );
 }
 
@@ -463,11 +476,15 @@ export async function createSyncChangeRequest(
     request: SyncDestinationRequest;
     session: SyncSession;
     snapshot: SnapshotMeta;
-  }>(`/v1/sync/${encodeCode(code)}/requests`, {
-    method: "POST",
-    headers: tokenHeaders(riderToken),
-    body: JSON.stringify({ destination }),
-  });
+  }>(
+    `/v1/sync/${encodeCode(code)}/requests`,
+    {
+      method: "POST",
+      headers: tokenHeaders(riderToken),
+      body: JSON.stringify({ destination }),
+    },
+    SYNC_MUTATION_TIMEOUT_MS,
+  );
 }
 
 export async function resolveSyncChangeRequest(
@@ -483,6 +500,7 @@ export async function resolveSyncChangeRequest(
       headers: tokenHeaders(riderToken),
       body: JSON.stringify({ decision }),
     },
+    SYNC_MUTATION_TIMEOUT_MS,
   );
 }
 
@@ -549,6 +567,7 @@ export async function submitSyncRiderProgress(
       headers: tokenHeaders(riderToken),
       body: JSON.stringify(payload),
     },
+    SYNC_MUTATION_TIMEOUT_MS,
   );
 }
 
@@ -585,9 +604,13 @@ export async function planSyncSession(
     session: SyncSession;
     itinerary: SyncItinerary | null;
     snapshot: SnapshotMeta;
-  }>(`/v1/sync/${encodeCode(code)}/plan`, {
-    method: "POST",
-    headers: tokenHeaders(riderToken),
-    body: JSON.stringify(params ?? {}),
-  });
+  }>(
+    `/v1/sync/${encodeCode(code)}/plan`,
+    {
+      method: "POST",
+      headers: tokenHeaders(riderToken),
+      body: JSON.stringify(params ?? {}),
+    },
+    SYNC_MUTATION_TIMEOUT_MS,
+  );
 }

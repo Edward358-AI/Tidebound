@@ -122,7 +122,11 @@ describe("sync-availability & bus-bridge guardrails", () => {
     // while EMBR -> DUBL via Blue remains open.
     const wcrkSouthboundSkip: Record<
       string,
-      { tripId: string; serviceDate: string; stopTimeUpdates: Array<{ stopId: string; skipped: true }> }
+      {
+        tripId: string;
+        serviceDate: string;
+        stopTimeUpdates: Array<{ stopId: string; skipped: true }>;
+      }
     > = {};
     for (const t of staticData.timetable.trips) {
       const hasWcrk = t.stopTimes.some(([pi]) => index.platformByIndex[pi]?.stationId === "WCRK");
@@ -134,18 +138,13 @@ describe("sync-availability & bus-bridge guardrails", () => {
         };
       }
     }
-    const blocked = diagnoseSyncAvailability(
-      staticData,
-      { trips: wcrkSouthboundSkip },
-      [],
-      {
-        origin: "EMBR",
-        destination: "DUBL",
-        nexusHint: "WCRK",
-        serviceDate: weekdayDate,
-        timeSec: 9 * 3600,
-      },
-    );
+    const blocked = diagnoseSyncAvailability(staticData, { trips: wcrkSouthboundSkip }, [], {
+      origin: "EMBR",
+      destination: "DUBL",
+      nexusHint: "WCRK",
+      serviceDate: weekdayDate,
+      timeSec: 9 * 3600,
+    });
     expect(blocked.canProceed).toBe(false);
     expect(blocked.issues[0]?.code).toBe("NEXUS_NO_DIRECT_TO_DEST");
   });
@@ -401,5 +400,55 @@ describe("sync-availability & bus-bridge guardrails", () => {
     expect(r2Closed.canProceed).toBe(false);
     expect(r2Closed.issues[0]?.code).toBe("STATION_CLOSED");
     expect(r2Closed.issues[0]?.stationId).toBe("FRMT");
+  });
+
+  it("returns plannedItinerary matching planSync and skips non-blocking backtracking warnings when skipWarnings is true", () => {
+    const t0 = 9 * 3600;
+    const direct = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "rider-1", origin: "ANTC", earliestDepartureSec: t0 },
+        { id: "rider-2", origin: "EMBR", earliestDepartureSec: t0 },
+      ],
+      destination: "SFIA",
+      nexusHint: "WCRK",
+      priority: "fastest",
+      serviceDate: weekdayDate,
+      timeSec: t0,
+    });
+    expect(direct).not.toBeNull();
+
+    const guarded = diagnoseSyncAvailability(staticData, EMPTY_OVERLAY, [], {
+      origin: "EMBR",
+      destination: "SFIA",
+      nexusHint: "WCRK",
+      priority: "fastest",
+      serviceDate: weekdayDate,
+      timeSec: t0,
+      candidateRiderId: "rider-2",
+      candidateInsertIndex: 1,
+      skipWarnings: true,
+      existingRiders: [{ id: "rider-1", origin: "ANTC", earliestDepartureSec: t0 }],
+    });
+    expect(guarded.canProceed).toBe(true);
+    expect(guarded.issues.some((i) => i.code === "NEXUS_BACKTRACKING")).toBe(false);
+    expect(guarded.plannedItinerary).toEqual(direct);
+
+    // Also respects candidateInsertIndex = 0 and candidateExcludedTripIds
+    const excludedTrip = direct!.riders[0]!.legs[0]!.tripId;
+    const insertedFirst = diagnoseSyncAvailability(staticData, EMPTY_OVERLAY, [], {
+      origin: "ANTC",
+      destination: "SFIA",
+      priority: "fastest",
+      serviceDate: weekdayDate,
+      timeSec: t0,
+      candidateRiderId: "rider-1",
+      candidateInsertIndex: 0,
+      candidateExcludedTripIds: [excludedTrip],
+      skipWarnings: true,
+      existingRiders: [{ id: "rider-2", origin: "EMBR", earliestDepartureSec: t0 }],
+    });
+    expect(insertedFirst.canProceed).toBe(true);
+    expect(insertedFirst.plannedItinerary?.riders[0]?.riderId).toBe("rider-1");
+    expect(insertedFirst.plannedItinerary?.riders[0]?.legs[0]?.tripId).not.toBe(excludedTrip);
   });
 });

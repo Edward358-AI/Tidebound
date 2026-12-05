@@ -17,12 +17,7 @@ import type { Request, Response } from "express";
 import { SlidingWindowLimiter } from "../rate-limit";
 import type { WebPushService } from "../push/push-service";
 import type { SyncBroadcastMeta } from "../realtime/socket";
-import type {
-  RealtimeSnapshot,
-  SessionStore,
-  SnapshotStore,
-  SyncSession,
-} from "../stores/types";
+import type { RealtimeSnapshot, SessionStore, SnapshotStore, SyncSession } from "../stores/types";
 import { reconcileRidersWithPlan, withLockOrigins } from "../sync-reconcile";
 
 export const MAX_ACTIVE_SYNC_SESSIONS = 1_000;
@@ -197,6 +192,7 @@ export function createV1Context(deps: V1RouterDeps) {
       includeBus?: boolean;
       clockMs?: number;
       keepUndoRiderId?: string;
+      precomputedItinerary?: SyncItinerary | null;
     },
   ): Pick<
     SyncSession,
@@ -216,10 +212,7 @@ export function createV1Context(deps: V1RouterDeps) {
     if (session.riders.length < 2) {
       return {
         riders: session.riders.map((r) => {
-          if (
-            (r.progress === "BOARDED" || r.progress === "ARRIVAL_PROMPT") &&
-            r.boardedTripId
-          ) {
+          if ((r.progress === "BOARDED" || r.progress === "ARRIVAL_PROMPT") && r.boardedTripId) {
             return r;
           }
           return {
@@ -248,21 +241,22 @@ export function createV1Context(deps: V1RouterDeps) {
       };
     }
 
-    const lockedInputs = buildAvailabilityRiders(session, snapshot, evalDate);
-
-    const itinerary = planSync(staticData, snapshot.overlay, {
-      riders: lockedInputs,
-      destination: session.destination,
-      nexusHint: session.nexusHint,
-      priority: session.priority,
-      serviceDate: clock.serviceDate,
-      timeSec: clock.timeSec,
-      padding: session.padding,
-      maxTransfersPerRider: opts?.maxTransfersPerRider,
-      searchWindowSec: opts?.searchWindowSec,
-      fareCategory: opts?.fareCategory,
-      includeBus: opts?.includeBus,
-    });
+    const itinerary =
+      opts?.precomputedItinerary !== undefined
+        ? opts.precomputedItinerary
+        : planSync(staticData, snapshot.overlay, {
+            riders: buildAvailabilityRiders(session, snapshot, evalDate),
+            destination: session.destination,
+            nexusHint: session.nexusHint,
+            priority: session.priority,
+            serviceDate: clock.serviceDate,
+            timeSec: clock.timeSec,
+            padding: session.padding,
+            maxTransfersPerRider: opts?.maxTransfersPerRider,
+            searchWindowSec: opts?.searchWindowSec,
+            fareCategory: opts?.fareCategory,
+            includeBus: opts?.includeBus,
+          });
 
     const nextRiders = reconcileRidersWithPlan(session.riders, itinerary, clock, evalMs, {
       keepUndoRiderIds: keepUndoIds,
@@ -370,7 +364,7 @@ export function createV1Context(deps: V1RouterDeps) {
     res: Response,
     params: Parameters<typeof diagnoseSyncAvailability>[3],
     fallbackMessage: string,
-  ): boolean => {
+  ): ReturnType<typeof diagnoseSyncAvailability> | null => {
     const snapshot = snapshotStore.get();
     const availability = diagnoseSyncAvailability(
       staticData,
@@ -383,11 +377,11 @@ export function createV1Context(deps: V1RouterDeps) {
       res.status(400).json({
         error: block?.message ?? fallbackMessage,
         code: block?.code ?? "NO_CORRIDOR_SERVICE",
-        availability,
+        availability: { canProceed: availability.canProceed, issues: availability.issues },
       });
-      return false;
+      return null;
     }
-    return true;
+    return availability;
   };
 
   return {

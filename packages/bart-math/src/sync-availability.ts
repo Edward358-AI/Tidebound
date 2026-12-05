@@ -12,7 +12,9 @@ import { planTrip } from "./planner";
 import {
   DEFAULT_SYNC_SEARCH_WINDOW_SEC,
   planSync,
+  type SyncItinerary,
   type SyncLockedTrip,
+  type SyncPriority,
   type SyncRiderInput,
 } from "./sync";
 import { DEFAULT_SYNC_PADDING, shiftGtfsDate } from "./time";
@@ -52,12 +54,15 @@ export interface SyncAvailabilityIssue {
 export interface SyncAvailabilityResult {
   canProceed: boolean;
   issues: SyncAvailabilityIssue[];
+  /** Internal optimization: multi-rider itinerary computed during step 4 so callers can avoid running planSync twice. */
+  plannedItinerary?: SyncItinerary;
 }
 
 export interface DiagnoseSyncAvailabilityParams {
   origin: StationId;
   destination?: StationId;
   nexusHint?: StationId;
+  priority?: SyncPriority;
   serviceDate: string;
   timeSec: number;
   earliestDepartureSec?: number;
@@ -66,6 +71,11 @@ export interface DiagnoseSyncAvailabilityParams {
   includeBus?: boolean;
   lockedTrip?: SyncLockedTrip;
   existingRiders?: SyncRiderInput[];
+  candidateRiderId?: string;
+  candidateInsertIndex?: number;
+  candidateExcludedTripIds?: string[];
+  /** Skip non-blocking warning-only replans (e.g. NEXUS_BACKTRACKING) on mutation guards. */
+  skipWarnings?: boolean;
 }
 
 const BACKTRACK_WARN_THRESHOLD_SEC = 20 * 60;
@@ -424,6 +434,7 @@ export function diagnoseSyncAvailability(
   const padding = params.padding ?? DEFAULT_SYNC_PADDING;
   const windowEndSec = fromSec + searchWindowSec;
   const issues: SyncAvailabilityIssue[] = [];
+  let plannedItinerary: SyncItinerary | undefined;
   const activeTrips = getActiveResolvedTrips(index, overlay, params.serviceDate, { includeBus });
 
   const originName = stationLabel(index, params.origin);
@@ -619,15 +630,21 @@ export function diagnoseSyncAvailability(
 
   // 4. Multi-rider convergence + nexusHint impossibility/backtracking checks
   if (params.existingRiders && params.existingRiders.length > 0) {
-    const allRiders: SyncRiderInput[] = [
-      ...params.existingRiders,
-      {
-        id: "__candidate__",
-        origin: params.origin,
-        earliestDepartureSec: fromSec,
-        ...(params.lockedTrip ? { lockedTrip: params.lockedTrip } : {}),
-      },
-    ];
+    const candidateRider: SyncRiderInput = {
+      id: params.candidateRiderId ?? "__candidate__",
+      origin: params.origin,
+      earliestDepartureSec: fromSec,
+      ...(params.lockedTrip ? { lockedTrip: params.lockedTrip } : {}),
+      ...(params.candidateExcludedTripIds?.length
+        ? { excludedTripIds: params.candidateExcludedTripIds }
+        : {}),
+    };
+    const allRiders: SyncRiderInput[] = [...params.existingRiders];
+    const insertAt =
+      params.candidateInsertIndex !== undefined
+        ? Math.min(Math.max(0, params.candidateInsertIndex), allRiders.length)
+        : allRiders.length;
+    allRiders.splice(insertAt, 0, candidateRider);
     const uniqueOrigins = new Set(allRiders.map((r) => r.origin));
     if (uniqueOrigins.size === 1 && !params.destination && !params.nexusHint) {
       issues.push({
@@ -692,6 +709,7 @@ export function diagnoseSyncAvailability(
       riders: allRiders,
       destination: params.destination,
       nexusHint: params.nexusHint,
+      priority: params.priority,
       serviceDate: params.serviceDate,
       timeSec: params.timeSec,
       padding,
@@ -699,10 +717,12 @@ export function diagnoseSyncAvailability(
       includeBus,
     });
 
-    const optimal = params.nexusHint
+    const needOptimal = Boolean(params.nexusHint && (!withCurrentParams || !params.skipWarnings));
+    const optimal = needOptimal
       ? planSync(data, overlay, {
           riders: allRiders,
           destination: params.destination,
+          priority: params.priority,
           serviceDate: params.serviceDate,
           timeSec: params.timeSec,
           padding,
@@ -732,7 +752,14 @@ export function diagnoseSyncAvailability(
       return { canProceed: false, issues };
     }
 
-    if (params.nexusHint && optimal && optimal.meetStationId !== params.nexusHint) {
+    plannedItinerary = withCurrentParams;
+
+    if (
+      params.nexusHint &&
+      !params.skipWarnings &&
+      optimal &&
+      optimal.meetStationId !== params.nexusHint
+    ) {
       let maxDeltaSec = 0;
       for (let i = 0; i < withCurrentParams.riders.length; i++) {
         const rWith = withCurrentParams.riders[i]!;
@@ -761,5 +788,9 @@ export function diagnoseSyncAvailability(
     }
   }
 
-  return { canProceed: true, issues };
+  return {
+    canProceed: true,
+    issues,
+    ...(plannedItinerary ? { plannedItinerary } : {}),
+  };
 }

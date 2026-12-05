@@ -276,7 +276,13 @@ export function SyncHomeView() {
       router.push(`/sync/${res.session.code}`);
     } catch (err) {
       setStartBusy(false);
-      setStartError(err instanceof ApiError ? err.message : "Could not start sync session.");
+      setStartError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error && err.message === "Request timed out"
+            ? "Server took too long to respond — check your connection and try again."
+            : "Could not start sync session.",
+      );
     }
   };
 
@@ -331,7 +337,13 @@ export function SyncHomeView() {
       router.push(`/sync/${normalizedCode}`);
     } catch (err) {
       setJoinBusy(false);
-      setJoinError(err instanceof ApiError ? err.message : "Could not join sync session.");
+      setJoinError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error && err.message === "Request timed out"
+            ? "Server took too long to respond — check your connection and try again."
+            : "Could not join sync session.",
+      );
     }
   };
 
@@ -482,7 +494,6 @@ export function SyncHomeView() {
 
             {moreOpen && (
               <div className={styles.moreOptions}>
-
                 <div className={styles.bufferField}>
                   <span className="type-small" style={{ color: "var(--text-2)" }}>
                     Buffer at meeting station (min)
