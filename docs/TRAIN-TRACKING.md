@@ -29,6 +29,22 @@ Four root causes in the current pipeline drive the systematic error:
 4. **Asymmetric timetable padding:**
    - Merge/terminus approaches (e.g., `COLM → DALY`, airport approaches, junction approaches) carry hidden schedule buffer, making real ATO runs noticeably faster than linear segment time — whereas tight curves slow trains down and partially mask the 10–20 s lag.
 
+### 1.1 Empirical Baseline from Local `2026-12-05` Logs & GTFS Geometry
+
+Read-only replay of ~3.3 hours of local NDJSON feeds (`apps/backend/logs/2026-12-05-{etd,tripUpdates}.ndjson`) paired with `packages/bart-data/generated/shapes.json` confirmed our field observations quantitatively:
+
+- **Oakland Wye curvature matches real BART speed limits:** 3-point Menger curvature on GTFS `shapes.json` (`a_lat = 1.0 m/s²`) derives the real Oakland Wye slowdowns automatically without hard-coding:
+  - `WOAK ↔ 12TH`: min curve radius **`151–155 m`** → **`27.5–27.9 mph`** cap
+  - `WOAK ↔ LAKE`: min curve radius **`132–154 m`** → **`25.7–27.8 mph`** cap (`WOAK → LAKE` averaged ~18.7 mph across `350 s` real run+dwell)
+  - `12TH ↔ LAKE`: min curve radius **`112–122 m`** → **`23.7–24.7 mph`** cap (`12TH → LAKE` `197 s` vs `LAKE → 12TH` `177 s`)
+- **Corridor run-time skew vs 60 s-rounded GTFS timetable (observed stop-clear medians including 1 dwell):**
+  - `COLM → DALY`: **`223 s`** observed vs `240 s` scheduled (**-17 s faster**, matching the observed ~15–20 s physical crossing lead).
+  - `DALY → COLM`: **`229 s`** observed vs `300 s` scheduled (**-71 s faster**, heavy terminal padding).
+  - `BALB → DALY`: **`256 s`** observed vs `240 s` scheduled (**+16 s slower**, canceling client lag so crossings appeared on time).
+  - `WOAK → 12TH`: **`254 s`** observed vs `300 s` scheduled (**-46 s faster**); `LAKE → 12TH`: **`177 s`** observed vs `120 s` scheduled (**+57 s slower**); `EMBR → WOAK`: **`416 s`** observed vs `420 s` scheduled (-4 s, steady Transbay Tube).
+- **GTFS-RT transport lag is negligible:** `receivedAtMs - FeedHeader.timestamp` across 1,201 ticks measured **`p50 = 0.8 s`** (`p90 = 1.6 s`, `max = 2.2 s`) — so API polling lag is almost entirely upstream inside BART's track-circuit pipeline rather than network fetch delay.
+- **ETD `"Leaving"` spans ~53–63 s (498 departures):** Median continuous `"Leaving"` duration is **`62–63 s`** at `WOAK`/`12TH`/`LAKE`/`FTVL`/`COLS`/`BALB` (`p25 = 52–53 s`, `p75 = 69–83 s`, `p90 = 74–96 s`) and **`53 s`** at `COLM`/`EMBR` (up to `p90 = 124 s` at `DALY`). Because `"Leaving"` activates roughly **30–40 s *before*** stopping (while braking in) and stays active through the dwell, `"Leaving"` alone is too coarse to mark arrival or departure on its own.
+
 ---
 
 ## 2. Architecture Overview (3-Layer Design)
@@ -95,22 +111,17 @@ Using the existing `[lat, lng, distTraveled]` polylines in GTFS `shapes`:
     - **Standard stations:** **`22 s`** (reflecting typical 20–30 s dwells).
     - **Busy downtown / major transfer hubs** (`EMBR`, `MONT`, `POWL`, `CIVC`, `12TH`, `19TH`, `WOAK`, `MCAR`): **`32 s`** (reflecting typical 30–45 s dwells).
   - Layer 2 calibrated `originDwellSec` overrides tier defaults once populated.
-- **Inverted ETD `"Leaving"` platform-pin rule (Bug 1 contract):**
-  - BART sets legacy ETD to **`Leaving`** (`isLeaving: true` / `minutes === 0`) **as soon as a train berths at the platform** and keeps it on `Leaving` throughout the entire stay (even during 5–9 min unplanned holds like Fruitvale `15:43–15:53`). `"Leaving"` therefore means **"currently sitting at this station"**, NOT **"in motion between stations"**.
-  - **API contract (`packages/bart-math/src/positions.ts` + `apps/backend/src/routes/transit.ts` & `watcher.ts`):**
-    - Add optional `etdPinnedStations?: ReadonlyMap<string, StationId>` on `DeriveTrainPositionsOptions`.
-    - Backend builds `etdPinnedStations` once per snapshot via `resolveDepartures` strict `tripId` matching across active ETD stations (with `originStopIndex === 0` ±300 s terminal fallback when `resolved === null`).
-    - **Pin while `Leaving`:** Inside `deriveSingleTripPosition`, if `etdPinnedStations?.get(tripId) === previousStationId` (and GTFS-RT has not confirmed passage past `nextStationId`), return `status: "AT_STATION"`, `nextStationId: previousStationId`, `progress: 0`, `speedMps: 0`, anchored at `previousStationId`'s platform instead of drifting mid-block.
-    - **Sync cross-reference ([`docs/SYNC-MAP.md`](SYNC-MAP.md)):** Pinning the held train arrow at `AT_STATION` also keeps Train Sync riders whose badge moved onto that train during a platform hold visually anchored at the station instead of drifting halfway down the corridor.
-  - **Release on `Leaving` clear + `observedDepartureMs` anchor:**
-    - When `tripId` transitions from pinned `"Leaving"` at `stationId` → cleared (absent from `stationId` ETD), backend watcher/snapshot state records **`observedDepartureMs`** (`Map<string, { stationId: StationId; departedAtMs: number }>` passed via `DeriveTrainPositionsOptions.observedDepartures`).
-    - Start the `3.0 mph/s` acceleration curve from `observedDepartureMs` (minus any measured platform-clearance offset) instead of stale/rounded `fromStop.departureSec`, locking the departure side within ±5–10 s.
-  - **700-foot (~215 m) platform nose/tail offset (`departureClearOffsetSec`):**
-    - A 6–10 car BART train spans ~130–215 m (~5–8 s of travel at platform speeds). Compare paired 1 Hz GPS/Strava traces against local NDJSON ETD logs to measure whether `"Leaving"` clears on **train nose exit** (`0 s`) vs **tail track-circuit clearance** (`+5–8 s`) and apply that calibrated offset cleanly.
+- **3-Phase ETD `"Leaving"` rule (Bug 1 contract):**
+  - Because BART's ETD flips to **`Leaving`** (`isLeaving: true` / `minutes === 0`) ~30–40 s *before* a train stops (`~53–63 s` median total duration across 498 observed departures) and stays on `Leaving` throughout holds like Fruitvale (`15:43–15:53`), treat `"Leaving"` by phase:
+    1. **Approaching (`nextStationId === S` while still decelerating into `S`):** When `"Leaving"` turns on at `S`, **do NOT pin early** — keep smoothly decelerating along the braking curve toward `S` so the arrow doesn't teleport onto the station dot 35 s ahead of the real train.
+    2. **Berthed / Held (train has reached `previousStationId === S` / `arrivalSec`, and `"Leaving"` is still active at `S`):** **Pin at `AT_STATION` on `S`** (`nextStationId: S`, `progress: 0`, `speedMps: 0`) for as long as `etdPinnedStations?.get(tripId) === S` persists (preventing Fruitvale-style mid-block drift during platform delays unless GTFS-RT confirms passage past `nextStationId`).
+    3. **Departing (`"Leaving"` clears at `S`):** Record **`observedDepartureMs`** (`Map<string, { stationId: StationId; departedAtMs: number }>` passed via `DeriveTrainPositionsOptions.observedDepartures`) and launch along the `3.0 mph/s` acceleration curve from `observedDepartureMs` (adjusted by any calibrated `departureClearOffsetSec`) instead of stale/rounded `fromStop.departureSec`.
+  - **Backend wiring (`packages/bart-math/src/positions.ts` + `apps/backend/src/routes/transit.ts` & `watcher.ts`):** Add optional `etdPinnedStations?: ReadonlyMap<string, StationId>` and `observedDepartures` on `DeriveTrainPositionsOptions`, built once per snapshot via `resolveDepartures` strict `tripId` matching (with `originStopIndex === 0` ±300 s terminal fallback when `resolved === null`).
+  - **Sync cross-reference ([`docs/SYNC-MAP.md`](SYNC-MAP.md)):** Pinning held trains at `AT_STATION` also keeps Train Sync riders whose badge moved onto that train during a platform hold visually anchored at the station instead of drifting mid-block.
 - **Stuck-`"Leaving"` & transition-safe `Held` detection (Bug 2 contract, `T-32`):**
   - Fix two blind spots uncovered during the Fruitvale hold in [`packages/bart-math/src/disruptions.ts`](../packages/bart-math/src/disruptions.ts) and [`apps/backend/src/disruptions/watcher.ts`](../apps/backend/src/disruptions/watcher.ts):
     1. **Transition-safe lookback suffix:** Do not break `deriveHeldTrains`'s history scan (`disruptions.ts:L168-172`) when `s.nextStationId === train.previousStationId` across an `AT_STATION → IN_TRANSIT` flip at the same station, and retain delay samples while `status === "AT_STATION"` so the first ~2 minutes spent at a platform are never discarded.
-    2. **Direct stuck-`"Leaving"` hold signal:** Track `leavingSinceByTrip: Map<string, { stationId: StationId; firstSeenMs: number }>` inside `DisruptionWatcher`. When a resolved `tripId` remains continuously pinned on `"Leaving"` at the same `stationId` for `>= 180_000 ms` (3 min) — or `>= 120_000 ms` (2 min) while `delaySec >= 120` — emit `HeldTrainInfo` (`heldSec`, `heldSinceMs: firstSeenMs`) directly without waiting for `+240 s` of downstream ETA creep. Preserve the scheduled-layover guard (never flag a train as held when GTFS explicitly schedules `departureSec - arrivalSec >= 180` and `now <= scheduledDepartureSec + 120`).
+    2. **Direct stuck-`"Leaving"` hold signal:** Track `leavingSinceByTrip: Map<string, { stationId: StationId; firstSeenMs: number }>` inside `DisruptionWatcher`. Because normal `"Leaving"` windows have `p50 = 53–63 s` and `p90 ≈ 74–96 s`, emit `HeldTrainInfo` (`heldSec`, `heldSinceMs: firstSeenMs`) only once a resolved `tripId` remains continuously pinned on `"Leaving"` at the same `stationId` for `>= 180_000 ms` (3 min) — or `>= 120_000 ms` (2 min) while `delaySec >= 120` — so normal ~60 s dwells never false-trigger `Held` while real holds surface before `+240 s` of downstream ETA creep. Preserve the scheduled-layover guard (never flag a train as held when GTFS explicitly schedules `departureSec - arrivalSec >= 180` and `now <= scheduledDepartureSec + 120`).
 
 ### 3.3 Additive `TrainPosition` Kinematics Metadata
 
@@ -207,8 +218,12 @@ Run locally by the maintainer (`pnpm --filter @tidebound/bart-data calibrate-pro
   - **Filtering & track snapping:** Drop fixes with `accuracyM > 30`, snap onto `shapes` rejecting off-track fixes (`> 100 m`, e.g., highway/Uber detours or tunnel multipath), drop tunnel signal blackouts (`gap > 15 s`), and discard held/stalled segment traversals (`duration > 1.35 * medianRunSec`).
   - **Aggregation:** Slice each valid ride by directed station passage (`<FROM>-><TO>`). Once `samples >= 3` for a segment, compute point-wise median `d(t)` at the 21 5%-time buckets and enforce monotonicity (`source: "gps-calibrated"`).
   - **Underground segment rule:** Underground segments (`EMBR->WOAK`, downtown SF, Berkeley Hills tunnel, Colma–SFO portals) retain Pass A run times + Layer 1 ATO physics curves since surface GPS drops out inside tubes.
-- **GTFS-RT / ETD propagation lag measurement (`feedLatencyOffsetSec`):**
-  - Cross-align GTFS-RT `FeedHeader.timestamp` + `receivedAtMs` + ETD `"Leaving"` transitions inside `apps/backend/logs/<YYYY-MM-DD>-{etd,tripUpdates}.ndjson` against paired 1 Hz `.gpx` timestamps to empirically measure BART's upstream API propagation lag (~5–20 s) and validate `departureClearOffsetSec`.
+- **GTFS-RT / ETD dwell & `"Leaving"` sync calibration (`departureClearOffsetSec` + `originDwellSec`):**
+  - Cross-align 1 Hz `.gpx` / Strava ride traces against local `apps/backend/logs/<YYYY-MM-DD>-{etd,tripUpdates}.ndjson` (`receivedAtMs` + `FeedHeader.timestamp`, already verified at `p50 = 0.8 s` fetch lag) to measure:
+    1. True motionless platform dwell durations (`v < 0.5 m/s`) at standard vs hub stations (`originDwellSec`).
+    2. `"Leaving"` onset lead time before physical wheel stop (`v -> 0`).
+    3. `"Leaving"` clear lag after physical pull-out (resolving 700-ft train nose exit `0 s` vs tail track-circuit clearance `+5–8 s` for `departureClearOffsetSec`, plus any upstream `feedLatencyOffsetSec`).
+  - Combining those three measurements determines the cleanest handoff between braking approach, `AT_STATION` dwell, and `observedDepartureMs` launch despite `"Leaving"`'s ~53–63 s window.
 - **Timetable-padding compensation (`bart-math/src/positions.ts`):**
   - When `medianRunSec` is systematically shorter than the live segment span `scheduledSpan` (e.g., `COLM → DALY` merge padding), compute elapsed fraction against `effectiveSpan = lerp(scheduledSpan, medianRunSec, confidence)` — **strictly clamping `progress <= 0.98`** so a train never renders as having passed `toStop` until its arrival timestamp / GTFS-RT update clears it.
 
@@ -253,8 +268,8 @@ Live crowdsourced train tracking (similar to Transit App's GO) solves what histo
 5. **Layer 3 — Crowdsourced Mobile Assist (`T-57`, Phase 3/4):** On-device snapping telemetry + ephemeral 60 s consensus buffer after native app launch.
 
 ### Required Regression Tests (Bug 1–3 & Core Layer 1 Rules)
-- **Bug 1 (ETD `"Leaving"` platform pin + `observedDepartureMs`):** `deriveTrainPositions` holds `status: "AT_STATION"` on `FTVL` (`progress: 0`, `speedMps: 0`) when `etdPinnedStations` maps `tripId -> "FTVL"`, and releases smoothly along the ATO curve anchored to `observedDepartureMs` once `"Leaving"` clears.
-- **Bug 2 (Stuck-`"Leaving"` + flip-safe `Held`):** `deriveHeldTrains` / `DisruptionWatcher` preserves hold continuity across an `FTVL -> COLS` station flip and emits `HeldTrainInfo` once stuck on `"Leaving"` for `>= 180 s` (or `>= 120 s` when `delaySec >= 120`), while still ignoring scheduled layovers (`departureSec - arrivalSec >= 180`).
+- **Bug 1 (3-phase ETD `"Leaving"` platform pin + `observedDepartureMs`):** `deriveTrainPositions` does NOT snap early during approaching `"Leaving"` (`progress < 0.95` into `FTVL`), holds `status: "AT_STATION"` on `FTVL` (`progress: 0`, `speedMps: 0`) once berthed when `etdPinnedStations` maps `tripId -> "FTVL"`, and releases smoothly along the ATO curve anchored to `observedDepartureMs` once `"Leaving"` clears.
+- **Bug 2 (Stuck-`"Leaving"` + flip-safe `Held`):** `deriveHeldTrains` / `DisruptionWatcher` preserves hold continuity across an `FTVL -> COLS` station flip, ignores normal ~53–63 s `"Leaving"` cycles, and emits `HeldTrainInfo` once stuck on `"Leaving"` for `>= 180 s` (or `>= 120 s` when `delaySec >= 120`), while still ignoring scheduled layovers (`departureSec - arrivalSec >= 180`).
 - **Bug 3 (Tab-wake snap & micro-fade):** `MapCanvas` / `track-snap` bypasses the 10 s catch-up tween and snaps directly when snapshot gap `> 15_000 ms` or `wasHidden` is set, triggering the `350 ms` fade cleanly without under-`prefers-reduced-motion` animation.
 - **Same-track non-overtaking:** Trailing same-direction train on a single inter-station segment is clamped behind a held leading train (`>= ~200 m` headway) instead of overtaking it.
 
