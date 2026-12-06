@@ -15,6 +15,10 @@ export const allStations: readonly Station[] = [...stations].sort((a, b) =>
 
 export const stationById: ReadonlyMap<StationId, Station> = new Map(stations.map((s) => [s.id, s]));
 
+export const stationNameById: ReadonlyMap<StationId, string> = new Map(
+  stations.map((s) => [s.id, s.name]),
+);
+
 export const lineById: ReadonlyMap<string, Line> = new Map(lines.map((l) => [l.id, l]));
 
 export const railLines: readonly Line[] = lines

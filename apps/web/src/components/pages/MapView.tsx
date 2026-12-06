@@ -2,7 +2,7 @@
 
 import type { StationId } from "@tidebound/bart-data";
 import { APPROXIMATE_POSITION_EXPLANATION, APPROXIMATE_POSITION_TITLE } from "@tidebound/bart-ui";
-import { formatCarPosition } from "@tidebound/bart-math";
+import { formatCarPosition, formatTrainMicroLocation } from "@tidebound/bart-math";
 import {
   Bookmark,
   Check,
@@ -33,7 +33,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
 import { ApiError, getSyncSession } from "@/lib/api";
-import { getStationName, lineById, railLines, stationById } from "@/lib/bart-static";
+import { getStationName, lineById, railLines, stationById, stationNameById } from "@/lib/bart-static";
 import { formatClockTime, formatDelay, formatEpochClockTime, formatShareCode } from "@/lib/format";
 import { useLiveData, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
 import { deriveMapSyncHighlight, resolveMapTrains, SYNC_HIGHLIGHT_COLORS } from "@/lib/map-style";
@@ -808,10 +808,7 @@ export function MapView() {
             .filter((r): r is NonNullable<typeof r> => Boolean(r))
         : [];
 
-    const positionText =
-      selectedTrain.status === "AT_STATION"
-        ? `At ${getStationName(selectedTrain.previousStationId)}`
-        : `Between ${getStationName(selectedTrain.previousStationId)} and ${getStationName(selectedTrain.nextStationId)}`;
+    const positionText = formatTrainMicroLocation(selectedTrain, stationNameById);
 
     return (
       <div className={styles.trainCard}>

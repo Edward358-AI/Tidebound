@@ -1,4 +1,4 @@
-import { MAP_LINES } from "../generated/map-geo";
+import { MAP_LINES, MAP_STATIONS } from "../generated/map-geo";
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -7,6 +7,10 @@ const M_PER_DEG_LNG = M_PER_DEG_LAT * Math.cos(37.75 * DEG_TO_RAD);
 const STITCH_TOLERANCE_M = 10;
 
 export const MAX_TRACK_SNAP_M = 150;
+export const MAX_EXTRAPOLATION_SEC = 12;
+export const CORRECTION_BLEND_MS = 1_500;
+export const HELD_STOP_SEC = 240;
+const REVERSAL_DELTA_DEG = 135;
 
 export interface StitchedTrack {
   /** `[lng, lat]` coordinates matching GeoJSON `LineString` vertex order. */
@@ -261,112 +265,297 @@ export function snapTrainToTrack<T extends { lineId: string; lat: number; lng: n
   return { ...train, lat: proj.lat, lng: proj.lng };
 }
 
-export interface PreparedTrainTween<
-  T extends { lineId: string; lat: number; lng: number; bearingDeg: number },
-> {
-  prev: T;
-  next: T;
-  track?: StitchedTrack;
-  prevAlongM: number;
-  deltaAlongM: number;
-  trackDistM: number;
+let cachedStationCoords: ReadonlyMap<string, readonly [number, number]> | null = null;
+
+/** Lazily cached `[lng, lat]` coordinates by station ID from `MAP_STATIONS`. */
+export function getStationCoords(): ReadonlyMap<string, readonly [number, number]> {
+  if (cachedStationCoords) return cachedStationCoords;
+  cachedStationCoords = new Map(
+    MAP_STATIONS.features.map((f) => [f.properties.id, f.geometry.coordinates] as const),
+  );
+  return cachedStationCoords;
 }
 
-/** Precomputes a train's curve tween once per poll so `requestAnimationFrame` only samples the curve. */
-export function prepareTrainTween<
-  T extends { lineId: string; lat: number; lng: number; bearingDeg: number },
->(
-  prev: T,
-  next: T,
-  maxSnapDistanceM: number,
+export type DeadReckonTrain = {
+  lineId: string;
+  lat: number;
+  lng: number;
+  bearingDeg: number;
+  status?: string;
+  nextStationId?: string;
+  speedMps?: number;
+  computedAtMs?: number;
+  heldSec?: number;
+};
+
+/** Clamped seconds elapsed since `computedAtMs`, zeroed when berthed or held >= 240 s. */
+export function extrapolationDtSec(
+  nowMs: number,
+  computedAtMs?: number,
+  status?: string,
+  heldSec?: number,
+): number {
+  if (status === "AT_STATION" || (heldSec ?? 0) >= HELD_STOP_SEC) return 0;
+  if (computedAtMs === undefined || !Number.isFinite(computedAtMs)) return 0;
+  const raw = (nowMs - computedAtMs) / 1000;
+  return Math.min(MAX_EXTRAPOLATION_SEC, Math.max(0, raw));
+}
+
+export interface ExtrapolatedTrainState<T> {
+  train: T;
+  track?: StitchedTrack;
+  alongM: number;
+  clampedAtNextStation: boolean;
+  isMoving: boolean;
+}
+
+/**
+ * Evaluate a train's forward dead-reckoned position along `StitchedTrack` at `nowMs`,
+ * clamping so it never overshoots `nextStationId`.
+ */
+export function evaluateTrainDeadReckoning<T extends DeadReckonTrain>(
+  train: T,
+  nowMs: number,
   tracks: ReadonlyMap<string, StitchedTrack> = getStitchedTracks(),
-): PreparedTrainTween<T> {
-  const straightDistM = approxDistM(prev.lng, prev.lat, next.lng, next.lat);
-  if (straightDistM > maxSnapDistanceM) {
-    return { prev: next, next, prevAlongM: 0, deltaAlongM: 0, trackDistM: 0 };
+  stationCoords: ReadonlyMap<string, readonly [number, number]> = getStationCoords(),
+): ExtrapolatedTrainState<T> {
+  const track = tracks.get(train.lineId);
+  if (!track) {
+    return { train, alongM: 0, clampedAtNextStation: false, isMoving: false };
+  }
+  const proj = projectOntoTrack(track, train.lat, train.lng);
+  if (!proj || proj.perpDistM > MAX_TRACK_SNAP_M) {
+    return { train, alongM: 0, clampedAtNextStation: false, isMoving: false };
   }
 
-  if (straightDistM >= 20 && Math.abs(bearingDeltaDegrees(prev.bearingDeg, next.bearingDeg)) <= 60) {
-    const moveBearing = bearingDegrees(prev.lat, prev.lng, next.lat, next.lng);
-    if (Math.abs(bearingDeltaDegrees(moveBearing, next.bearingDeg)) >= 135) {
-      return { prev: next, next, prevAlongM: 0, deltaAlongM: 0, trackDistM: 0 };
-    }
+  const rawElapsedSec =
+    train.computedAtMs !== undefined && Number.isFinite(train.computedAtMs)
+      ? (nowMs - train.computedAtMs) / 1000
+      : null;
+  const dt = extrapolationDtSec(nowMs, train.computedAtMs, train.status, train.heldSec);
+  const speedMps =
+    train.status === "AT_STATION" || (train.heldSec ?? 0) >= HELD_STOP_SEC
+      ? 0
+      : Math.max(0, train.speedMps ?? 0);
+
+  if (speedMps <= 0 || rawElapsedSec === null) {
+    return {
+      train: { ...train, lat: proj.lat, lng: proj.lng },
+      track,
+      alongM: proj.alongM,
+      clampedAtNextStation: false,
+      isMoving: false,
+    };
   }
 
-  const track = tracks.get(next.lineId);
-  if (track && prev.lineId === next.lineId) {
-    const projPrev = projectOntoTrack(track, prev.lat, prev.lng);
-    const projNext = projectOntoTrack(track, next.lat, next.lng);
-    if (
-      projPrev &&
-      projNext &&
-      projPrev.perpDistM <= MAX_TRACK_SNAP_M &&
-      projNext.perpDistM <= MAX_TRACK_SNAP_M
-    ) {
-      const deltaAlongM = projNext.alongM - projPrev.alongM;
-      const trackDistM = Math.abs(deltaAlongM);
-      if (trackDistM <= maxSnapDistanceM && trackDistM <= 2.5 * Math.max(straightDistM, 40)) {
-        return { prev, next, track, prevAlongM: projPrev.alongM, deltaAlongM, trackDistM };
+  const dirSign = Math.abs(bearingDeltaDegrees(train.bearingDeg, proj.segBearingFwd)) <= 90 ? 1 : -1;
+  const minTrackM = track.alongM[0]!;
+  const maxTrackM = track.alongM[track.alongM.length - 1]!;
+  const rawAlongM = proj.alongM + dirSign * speedMps * dt;
+  let targetAlongM = Math.min(maxTrackM, Math.max(minTrackM, rawAlongM));
+  let clampedAtNextStation =
+    targetAlongM !== rawAlongM ||
+    (dt === 0 &&
+      ((dirSign > 0 && proj.alongM >= maxTrackM) || (dirSign < 0 && proj.alongM <= minTrackM)));
+
+  const nextCoord = train.nextStationId ? stationCoords.get(train.nextStationId) : undefined;
+  if (nextCoord) {
+    if (approxDistM(train.lng, train.lat, nextCoord[0], nextCoord[1]) <= 15) {
+      targetAlongM = proj.alongM;
+      clampedAtNextStation = true;
+    } else {
+      const nextProj = projectOntoTrack(track, nextCoord[1], nextCoord[0]);
+      if (
+        nextProj &&
+        nextProj.perpDistM <= MAX_TRACK_SNAP_M &&
+        (nextProj.alongM - proj.alongM) * dirSign >= 0
+      ) {
+        if (dirSign > 0 && targetAlongM >= nextProj.alongM) {
+          targetAlongM = nextProj.alongM;
+          clampedAtNextStation = true;
+        } else if (dirSign < 0 && targetAlongM <= nextProj.alongM) {
+          targetAlongM = nextProj.alongM;
+          clampedAtNextStation = true;
+        }
       }
     }
   }
 
-  return { prev, next, prevAlongM: 0, deltaAlongM: 0, trackDistM: 0 };
-}
-
-/** Evaluates a precomputed train tween at fraction `alpha` in `[0, 1]`. */
-export function evalTrainTween<
-  T extends { lineId: string; lat: number; lng: number; bearingDeg: number },
->(prepared: PreparedTrainTween<T>, alpha: number): T {
-  const { prev, next, track, prevAlongM, deltaAlongM, trackDistM } = prepared;
-  if (prev === next) return next;
-  const t = Math.min(1, Math.max(0, alpha));
-  if (track) {
-    const sampled = sampleTrackAtDistance(track, prevAlongM + deltaAlongM * t);
-    if (t >= 1) {
-      return {
-        ...next,
-        lat: sampled.lat,
-        lng: sampled.lng,
-        bearingDeg: next.bearingDeg,
-      };
-    }
-    const refBearing =
-      Math.abs(bearingDeltaDegrees(prev.bearingDeg, next.bearingDeg)) <= 120
-        ? interpolateBearing(prev.bearingDeg, next.bearingDeg, t)
-        : next.bearingDeg;
-    const bearingDeg =
-      trackDistM >= 5 ? alignBearingToReference(sampled.segBearingFwd, refBearing) : refBearing;
+  if (dt <= 0) {
     return {
-      ...next,
-      lat: sampled.lat,
-      lng: sampled.lng,
-      bearingDeg,
+      train: { ...train, lat: proj.lat, lng: proj.lng },
+      track,
+      alongM: proj.alongM,
+      clampedAtNextStation,
+      isMoving: !clampedAtNextStation && rawElapsedSec < MAX_EXTRAPOLATION_SEC,
     };
   }
 
-  if (t >= 1) return next;
+  const sampled = sampleTrackAtDistance(track, targetAlongM);
+  const bearingDeg = alignBearingToReference(sampled.segBearingFwd, train.bearingDeg);
   return {
-    ...next,
-    lat: prev.lat + (next.lat - prev.lat) * t,
-    lng: prev.lng + (next.lng - prev.lng) * t,
-    bearingDeg: interpolateBearing(prev.bearingDeg, next.bearingDeg, t),
+    train: { ...train, lat: sampled.lat, lng: sampled.lng, bearingDeg },
+    track,
+    alongM: targetAlongM,
+    clampedAtNextStation,
+    isMoving: !clampedAtNextStation && rawElapsedSec < MAX_EXTRAPOLATION_SEC,
+  };
+}
+
+/** Pure forward track-extrapolation helper returning the updated train coordinates. */
+export function extrapolateTrainAlongTrack<T extends DeadReckonTrain>(
+  train: T,
+  nowMs: number,
+  tracks: ReadonlyMap<string, StitchedTrack> = getStitchedTracks(),
+  stationCoords: ReadonlyMap<string, readonly [number, number]> = getStationCoords(),
+): T {
+  return evaluateTrainDeadReckoning(train, nowMs, tracks, stationCoords).train;
+}
+
+export interface PreparedTrainCorrection<T extends DeadReckonTrain> {
+  next: T;
+  track?: StitchedTrack;
+  /** Signed residual along `track` (`renderedAlongM - targetAlongM` at arrival), 0 when snapped. */
+  residualAlongM: number;
+  residualLat: number;
+  residualLng: number;
+  prevBearingDeg: number;
+  snapped: boolean;
+}
+
+/**
+ * Compute the initial poll-correction residual between a train's previously rendered position
+ * and its current forward-extrapolated target. Snaps immediately on large jumps, reversals,
+ * line changes, or when `forceSnap` is set.
+ */
+export function prepareTrainCorrection<
+  T extends DeadReckonTrain,
+  P extends { lineId: string; lat: number; lng: number; bearingDeg: number } = T,
+>(
+  prev: P | undefined,
+  next: T,
+  nowMs: number,
+  maxSnapDistanceM: number,
+  options?: { forceSnap?: boolean },
+  tracks: ReadonlyMap<string, StitchedTrack> = getStitchedTracks(),
+  stationCoords: ReadonlyMap<string, readonly [number, number]> = getStationCoords(),
+): PreparedTrainCorrection<T> {
+  const target = evaluateTrainDeadReckoning(next, nowMs, tracks, stationCoords);
+  const snap = (): PreparedTrainCorrection<T> => ({
+    next,
+    track: target.track,
+    residualAlongM: 0,
+    residualLat: 0,
+    residualLng: 0,
+    prevBearingDeg: target.train.bearingDeg,
+    snapped: true,
+  });
+
+  if (!prev || options?.forceSnap || prev.lineId !== next.lineId) {
+    return snap();
+  }
+
+  const straightDistM = approxDistM(prev.lng, prev.lat, target.train.lng, target.train.lat);
+  if (straightDistM > maxSnapDistanceM) {
+    return snap();
+  }
+
+  if (Math.abs(bearingDeltaDegrees(prev.bearingDeg, target.train.bearingDeg)) >= REVERSAL_DELTA_DEG) {
+    return snap();
+  }
+
+  if (
+    straightDistM >= 20 &&
+    Math.abs(bearingDeltaDegrees(prev.bearingDeg, target.train.bearingDeg)) <= 60
+  ) {
+    const moveBearing = bearingDegrees(prev.lat, prev.lng, target.train.lat, target.train.lng);
+    if (Math.abs(bearingDeltaDegrees(moveBearing, target.train.bearingDeg)) >= REVERSAL_DELTA_DEG) {
+      return snap();
+    }
+  }
+
+  if (target.track) {
+    const projPrev = projectOntoTrack(target.track, prev.lat, prev.lng);
+    if (projPrev && projPrev.perpDistM <= MAX_TRACK_SNAP_M) {
+      const deltaAlongM = projPrev.alongM - target.alongM;
+      const trackDistM = Math.abs(deltaAlongM);
+      if (trackDistM > maxSnapDistanceM || trackDistM > 2.5 * Math.max(straightDistM, 40)) {
+        return snap();
+      }
+      return {
+        next,
+        track: target.track,
+        residualAlongM: deltaAlongM,
+        residualLat: 0,
+        residualLng: 0,
+        prevBearingDeg: prev.bearingDeg,
+        snapped: deltaAlongM === 0,
+      };
+    }
+  }
+
+  const residualLat = prev.lat - target.train.lat;
+  const residualLng = prev.lng - target.train.lng;
+  return {
+    next,
+    residualAlongM: 0,
+    residualLat,
+    residualLng,
+    prevBearingDeg: prev.bearingDeg,
+    snapped: residualLat === 0 && residualLng === 0,
   };
 }
 
 /**
- * Interpolate a train between `prev` and `next` along its rendered track curve so 10-second
- * tweens stay on bends instead of cutting chords. Falls back to linear `(lat, lng)` if endpoints
- * are disconnected, off-track, or wrap around a turnaround branch (e.g. SFIA wye).
+ * Evaluate a train's live dead-reckoned position at `nowMs` combined with ease-out decay
+ * of any poll-correction residual over `blendDurationMs`.
  */
-export function tweenTrainAlongTrack<
-  T extends { lineId: string; lat: number; lng: number; bearingDeg: number },
->(
-  prev: T,
-  next: T,
-  alpha: number,
-  maxSnapDistanceM: number,
+export function evalTrainDeadReckoning<T extends DeadReckonTrain>(
+  prepared: PreparedTrainCorrection<T>,
+  nowMs: number,
+  blendElapsedMs: number,
+  blendDurationMs: number = CORRECTION_BLEND_MS,
   tracks: ReadonlyMap<string, StitchedTrack> = getStitchedTracks(),
-): T {
-  return evalTrainTween(prepareTrainTween(prev, next, maxSnapDistanceM, tracks), alpha);
+  stationCoords: ReadonlyMap<string, readonly [number, number]> = getStationCoords(),
+): { train: T; active: boolean } {
+  const target = evaluateTrainDeadReckoning(prepared.next, nowMs, tracks, stationCoords);
+  const t = blendDurationMs > 0 ? Math.min(1, Math.max(0, blendElapsedMs / blendDurationMs)) : 1;
+  const remainingFrac = (1 - t) * (1 - t);
+
+  if (prepared.snapped || remainingFrac <= 0) {
+    return { train: target.train, active: target.isMoving };
+  }
+
+  if (prepared.track && prepared.residualAlongM !== 0) {
+    const minTrackM = prepared.track.alongM[0]!;
+    const maxTrackM = prepared.track.alongM[prepared.track.alongM.length - 1]!;
+    const blendedAlongM = Math.min(
+      maxTrackM,
+      Math.max(minTrackM, target.alongM + prepared.residualAlongM * remainingFrac),
+    );
+    const sampled = sampleTrackAtDistance(prepared.track, blendedAlongM);
+    const bearingDeg = alignBearingToReference(sampled.segBearingFwd, target.train.bearingDeg);
+    return {
+      train: { ...prepared.next, lat: sampled.lat, lng: sampled.lng, bearingDeg },
+      active: true,
+    };
+  }
+
+  if (prepared.residualLat !== 0 || prepared.residualLng !== 0) {
+    return {
+      train: {
+        ...prepared.next,
+        lat: target.train.lat + prepared.residualLat * remainingFrac,
+        lng: target.train.lng + prepared.residualLng * remainingFrac,
+        bearingDeg: interpolateBearing(
+          prepared.prevBearingDeg,
+          target.train.bearingDeg,
+          1 - remainingFrac,
+        ),
+      },
+      active: true,
+    };
+  }
+
+  return { train: target.train, active: target.isMoving };
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   estimateDeparturesOffline,
+  estimateTrainDetailOffline,
   estimateTrainsOffline,
   planTripsOffline,
 } from "./offline-engine";
@@ -56,6 +57,13 @@ describe("offline estimation engine", () => {
     const withOverlay = estimateTrainsOffline(overlay, nowMs);
     expect(withOverlay.length).toBeGreaterThan(1);
     expect(withOverlay.find((t) => t.tripId === sample.tripId)?.delaySec).toBe(240);
+    expect(sample.computedAtMs).toBe(nowMs);
+    expect(typeof sample.speedMps).toBe("number");
+
+    const detail = estimateTrainDetailOffline(sample.tripId, EMPTY_OVERLAY, nowMs);
+    expect(detail).not.toBeNull();
+    expect(detail!.computedAtMs).toBe(nowMs);
+    expect(typeof detail!.speedMps).toBe("number");
   });
 
   it("plans offline trips with exact fares", () => {

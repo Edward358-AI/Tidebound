@@ -6,7 +6,7 @@ import type { Disruption } from "@tidebound/bart-math";
 import { OSM_ATTRIBUTION } from "@tidebound/bart-ui";
 import { Minus, Plus } from "lucide-react";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { IconButton } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
@@ -32,7 +32,14 @@ import { useHydratedReducedMotion } from "@/lib/motion";
 import { createFallbackPmtilesHandler, onOfflineMapChange } from "@/lib/offline-map";
 import { readSpaSlice, subscribeSpaStateReset, type MapViewportState } from "@/lib/page-state";
 import { usePreferences } from "@/lib/preferences";
-import { approxDistM, evalTrainTween, prepareTrainTween, snapTrainToTrack } from "@/lib/track-snap";
+import { serverNowMs } from "@/lib/server-clock";
+import {
+  CORRECTION_BLEND_MS,
+  evalTrainDeadReckoning,
+  extrapolateTrainAlongTrack,
+  prepareTrainCorrection,
+  snapTrainToTrack,
+} from "@/lib/track-snap";
 import { TRAIN_ARROW_PATH, TRAIN_ARROW_RING } from "@/lib/train-arrow";
 import type { TrackedTrain } from "@/lib/types";
 
@@ -393,8 +400,20 @@ export function MapAttribution({ className }: { className?: string }) {
   );
 }
 
-const TWEEN_DURATION_MS = 10_000;
 const SNAP_DISTANCE_METERS = 2_000;
+const WAKE_SNAP_GAP_MS = 15_000;
+const WAKE_FADE_MS = 350;
+const WAKE_FADE_START_OPACITY = 0.25;
+const TRAIN_SYMBOL_LAYERS = ["bart-trains", "bart-trains-top"] as const;
+
+function setTrainLayerOpacity(m: MapLibreMap | null, opacity: number): void {
+  if (!m) return;
+  for (const layerId of TRAIN_SYMBOL_LAYERS) {
+    if (m.getLayer(layerId)) {
+      m.setPaintProperty(layerId, "icon-opacity", opacity);
+    }
+  }
+}
 
 /**
  * The live map (DESIGN.md §11.5): our self-hosted OpenStreetMap basemap read from one PMTiles
@@ -436,6 +455,10 @@ export function MapCanvas({
   const prevCollapsedRef = useRef(desktopPanelWidth === 0);
   const prevOfflineRef = useRef(offline);
   const [map, setMap] = useState<MapLibreMap | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  mapRef.current = map;
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
   const [offlineMapRev, setOfflineMapRev] = useState(0);
 
   useEffect(() => {
@@ -449,6 +472,10 @@ export function MapCanvas({
   const chooserRef = useRef<Chooser | null>(null);
   const chooserEl = useRef<HTMLDivElement>(null);
   const renderedTrainsRef = useRef<readonly TrackedTrain[]>(trains.map((t) => snapTrainToTrack(t)));
+  const baseTrainsRef = useRef<readonly TrackedTrain[]>(trains);
+  const lastSnapshotMsRef = useRef<number>(0);
+  const wasHiddenRef = useRef<boolean>(typeof document !== "undefined" ? document.hidden : false);
+  const trainFadeRafRef = useRef<number>(0);
   const overlayRef = useRef({
     resolvedTheme,
     activeLineIds,
@@ -742,68 +769,148 @@ export function MapCanvas({
     offlineMapRev,
   ]);
 
-  // Smoothly tween train markers along rendered track curves over 10s between polls/pushes.
-  useEffect(() => {
-    const snappedTrains = trains.map((t) => snapTrainToTrack(t));
-    const applyPositions = (list: readonly TrackedTrain[]) => {
-      renderedTrainsRef.current = list;
-      const overlay = overlayRef.current;
-      shownRef.current = visibleTrains(
-        list,
-        overlay.activeLineIds,
-        overlay.syncHighlight?.trains.map((t) => t.tripId),
-      );
-      const source = map?.getSource("bart-trains") as GeoJSONSource | undefined;
-      source?.setData(
-        buildTrainsGeoJson(overlay.resolvedTheme, {
-          trains: list,
-          activeLineIds: overlay.activeLineIds,
-          selectedTripId: overlay.selectedTripId,
-          followedTripId: overlay.followedTripId,
-          syncHighlight: overlay.syncHighlight,
-        }),
-      );
-    };
+  const applyPositions = useCallback((list: readonly TrackedTrain[]) => {
+    renderedTrainsRef.current = list;
+    const overlay = overlayRef.current;
+    shownRef.current = visibleTrains(
+      list,
+      overlay.activeLineIds,
+      overlay.syncHighlight?.trains.map((t) => t.tripId),
+    );
+    const source = mapRef.current?.getSource("bart-trains") as GeoJSONSource | undefined;
+    source?.setData(
+      buildTrainsGeoJson(overlay.resolvedTheme, {
+        trains: list,
+        activeLineIds: overlay.activeLineIds,
+        selectedTripId: overlay.selectedTripId,
+        followedTripId: overlay.followedTripId,
+        syncHighlight: overlay.syncHighlight,
+      }),
+    );
+  }, []);
 
-    if (!map || reduced || document.hidden || renderedTrainsRef.current.length === 0) {
-      applyPositions(snappedTrains);
+  const stopWakeFade = useCallback((restoreOpacity: boolean) => {
+    if (trainFadeRafRef.current) {
+      window.cancelAnimationFrame(trainFadeRafRef.current);
+      trainFadeRafRef.current = 0;
+    }
+    if (restoreOpacity) {
+      setTrainLayerOpacity(mapRef.current, 1);
+    }
+  }, []);
+
+  const runWakeFade = useCallback(
+    (m: MapLibreMap) => {
+      stopWakeFade(false);
+      if (reducedRef.current) {
+        setTrainLayerOpacity(m, 1);
+        return;
+      }
+      setTrainLayerOpacity(m, WAKE_FADE_START_OPACITY);
+      const fadeStart = performance.now();
+      const fadeStep = (now: number) => {
+        if (reducedRef.current || document.hidden || mapRef.current !== m) {
+          trainFadeRafRef.current = 0;
+          setTrainLayerOpacity(m, 1);
+          return;
+        }
+        const t = Math.min(1, Math.max(0, (now - fadeStart) / WAKE_FADE_MS));
+        const opacity = WAKE_FADE_START_OPACITY + (1 - WAKE_FADE_START_OPACITY) * t;
+        setTrainLayerOpacity(m, opacity);
+        if (t < 1) {
+          trainFadeRafRef.current = window.requestAnimationFrame(fadeStep);
+        } else {
+          trainFadeRafRef.current = 0;
+        }
+      };
+      trainFadeRafRef.current = window.requestAnimationFrame(fadeStep);
+    },
+    [stopWakeFade],
+  );
+
+  // Track background sleep state and advance cached trains locally on Frame 1 of tab wake (Bug 3).
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        wasHiddenRef.current = true;
+        return;
+      }
+      const nowServerMs = serverNowMs();
+      const sourceList =
+        baseTrainsRef.current.length > 0 ? baseTrainsRef.current : renderedTrainsRef.current;
+      if (sourceList.length > 0) {
+        applyPositions(
+          sourceList.map((t) => extrapolateTrainAlongTrack(snapTrainToTrack(t), nowServerMs)),
+        );
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopWakeFade(true);
+    };
+  }, [applyPositions, stopWakeFade]);
+
+  useEffect(() => {
+    if (reduced) stopWakeFade(true);
+  }, [reduced, stopWakeFade]);
+
+  // Forward dead-reckon train markers along track curves with a 1.5 s poll-correction blend,
+  // or snap + 350 ms micro-fade on tab wake / > 15 s snapshot gap.
+  useEffect(() => {
+    baseTrainsRef.current = trains;
+    const snappedTrains = trains.map((t) => snapTrainToTrack(t));
+    const nowWallMs = Date.now();
+    const nowServerMs = serverNowMs(nowWallMs);
+    const prevSnapshotMs = lastSnapshotMsRef.current;
+    const isStaleGap = prevSnapshotMs > 0 && nowWallMs - prevSnapshotMs > WAKE_SNAP_GAP_MS;
+    const isWakeSnap = !document.hidden && (wasHiddenRef.current || isStaleGap);
+
+    if (trains.length > 0 && !document.hidden) {
+      lastSnapshotMsRef.current = nowWallMs;
+      wasHiddenRef.current = false;
+    }
+
+    if (!map || reduced || document.hidden) {
+      applyPositions(snappedTrains.map((t) => extrapolateTrainAlongTrack(t, nowServerMs)));
       return;
     }
 
     const startMap = new Map(renderedTrainsRef.current.map((t) => [t.tripId, t]));
-    const hasMovablePair = snappedTrains.some((next) => {
-      const prev = startMap.get(next.tripId);
-      if (!prev) return false;
-      const moved = prev.lat !== next.lat || prev.lng !== next.lng;
-      return moved && approxDistM(prev.lng, prev.lat, next.lng, next.lat) <= SNAP_DISTANCE_METERS;
-    });
+    const forceSnap = renderedTrainsRef.current.length === 0 || isWakeSnap;
+    const prepared = snappedTrains.map((next) =>
+      prepareTrainCorrection(startMap.get(next.tripId), next, nowServerMs, SNAP_DISTANCE_METERS, {
+        forceSnap,
+      }),
+    );
 
-    if (!hasMovablePair) {
-      applyPositions(snappedTrains);
-      return;
+    const frame0 = prepared.map((entry) =>
+      evalTrainDeadReckoning(entry, nowServerMs, 0, CORRECTION_BLEND_MS),
+    );
+    applyPositions(frame0.map((r) => r.train));
+
+    if (isWakeSnap && snappedTrains.length > 0) {
+      runWakeFade(map);
     }
 
-    // Precompute each train's start/end along-track distances once per poll (#13).
-    const prepared = snappedTrains.map((next) => {
-      const prev = startMap.get(next.tripId);
-      return prev
-        ? prepareTrainTween(prev, next, SNAP_DISTANCE_METERS)
-        : prepareTrainTween(next, next, SNAP_DISTANCE_METERS);
-    });
+    if (!frame0.some((r) => r.active)) {
+      return;
+    }
 
     const startTime = performance.now();
     let rafId = 0;
 
     const step = (now: number) => {
       if (document.hidden) {
-        applyPositions(snappedTrains);
         return;
       }
-      const alpha = Math.min(1, (now - startTime) / TWEEN_DURATION_MS);
-      const interpolated = prepared.map((entry) => evalTrainTween(entry, alpha));
-
-      applyPositions(interpolated);
-      if (alpha < 1) {
+      const elapsedMs = now - startTime;
+      const frameServerMs = serverNowMs();
+      const results = prepared.map((entry) =>
+        evalTrainDeadReckoning(entry, frameServerMs, elapsedMs, CORRECTION_BLEND_MS),
+      );
+      applyPositions(results.map((r) => r.train));
+      if (results.some((r) => r.active)) {
         rafId = window.requestAnimationFrame(step);
       }
     };
@@ -812,7 +919,7 @@ export function MapCanvas({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [map, trains, reduced]);
+  }, [map, trains, reduced, applyPositions, runWakeFade]);
 
   // Recompute minimum zoom on panel resize/collapse and re-center overview when toggling collapsed.
   useEffect(() => {

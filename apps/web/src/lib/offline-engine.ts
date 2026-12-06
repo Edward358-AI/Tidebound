@@ -72,9 +72,14 @@ export function estimateDeparturesOffline(
 }
 
 export function estimateTrainsOffline(overlay: RealtimeOverlay, nowMs: number): TrackedTrain[] {
-  return deriveTrainPositions(staticData, overlay, new Date(nowMs), {
+  const now = new Date(nowMs);
+  return deriveTrainPositions(staticData, overlay, now, {
     includeBus: false,
-  }).map((t) => ({ ...t, upcomingStops: [] }));
+  }).map((t) => ({
+    ...t,
+    computedAtMs: t.computedAtMs ?? now.getTime(),
+    upcomingStops: [],
+  }));
 }
 
 export function estimateTrainDetailOffline(
@@ -88,6 +93,7 @@ export function estimateTrainDetailOffline(
   const stops = deriveUpcomingStops(staticData, overlay, tripId, now) ?? [];
   return {
     ...pos,
+    computedAtMs: pos.computedAtMs ?? now.getTime(),
     upcomingStops: stops,
   };
 }

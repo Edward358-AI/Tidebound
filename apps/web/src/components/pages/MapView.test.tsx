@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MapView } from "@/components/pages/MapView";
+import type { TrackedTrain } from "@/lib/types";
+
+let mockTrain: TrackedTrain | null = null;
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams("train=T-MICRO"),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("@/components/transit/MapCanvas", () => ({
+  MapCanvas: () => <div data-testid="map-canvas" />,
+  MapAttribution: () => <span>OSM</span>,
+  SHEET_HALF: 0.4,
+}));
+
+vi.mock("@/components/transit/DepartureBoard", () => ({
+  DepartureBoard: () => null,
+}));
+
+vi.mock("@/components/transit/StopAlarmCard", () => ({
+  StopAlarmCard: () => null,
+}));
+
+vi.mock("@/components/transit/AlertCard", () => ({
+  AlertCard: () => null,
+}));
+
+vi.mock("@/lib/live-data", () => ({
+  useLiveData: () => ({
+    alerts: [],
+    planned: [],
+    alertsUpdatedAtMs: null,
+    snapshot: { version: 1, updatedAtMs: Date.now(), ageMs: 0, stale: false },
+    offline: false,
+    storedOverlay: null,
+    reportSnapshot: vi.fn(),
+    setOffline: vi.fn(),
+  }),
+  useLiveTrains: () => ({
+    trains: mockTrain ? [mockTrain] : [],
+    disruptions: [],
+    loading: false,
+    estimated: false,
+  }),
+  useLiveTrainDetail: () => ({
+    train: mockTrain,
+    loading: false,
+    estimated: false,
+  }),
+}));
+
+vi.mock("@/lib/preferences", () => ({
+  usePreferences: () => ({
+    hydrated: true,
+    resolvedTheme: "dark",
+    isStationSaved: () => false,
+    toggleSavedStation: vi.fn(),
+  }),
+  useActiveSync: () => null,
+}));
+
+vi.mock("@/lib/offline-map", () => ({
+  DEFAULT_OFFLINE_MAP_BYTES: 0,
+  formatOfflineMapStatusLabel: () => "",
+  getOfflineMapDownloadState: () => ({ phase: "idle", receivedBytes: 0, totalBytes: 0 }),
+  getOfflineMapStatus: async () => ({ saved: false, bytes: null, backend: null }),
+  onOfflineMapChange: () => () => {},
+  subscribeOfflineMapDownload: () => () => {},
+}));
+
+vi.mock("@/lib/realtime", () => ({
+  subscribeSyncSession: () => () => {},
+}));
+
+function makeTrain(overrides?: Partial<TrackedTrain>): TrackedTrain {
+  return {
+    tripId: "T-MICRO",
+    routeId: "R-1",
+    lineId: "yellow",
+    headsign: "Antioch",
+    directionId: 0,
+    lat: 37.8,
+    lng: -122.35,
+    bearingDeg: 60,
+    status: "IN_TRANSIT",
+    previousStationId: "EMBR",
+    nextStationId: "WOAK",
+    nextPlatformStopId: "WOAK_1",
+    nextPlatformCode: "2",
+    progress: 0.5,
+    delaySec: 0,
+    etaNextSec: 180,
+    realtime: true,
+    approximate: true,
+    upcomingStops: [],
+    ...overrides,
+  };
+}
+
+describe("MapView micro-location card copy", () => {
+  beforeEach(() => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    mockTrain = null;
+  });
+
+  it("renders AT_STATION micro-location with platform code", () => {
+    mockTrain = makeTrain({
+      status: "AT_STATION",
+      previousStationId: "EMBR",
+      nextStationId: "EMBR",
+      nextPlatformCode: "2",
+      progress: 0,
+      etaNextSec: 0,
+    });
+    render(<MapView />);
+    expect(screen.getAllByText("At Embarcadero Platform 2").length).toBeGreaterThan(0);
+  });
+
+  it("renders Transbay Tube micro-location when mid-tube between EMBR and WOAK", () => {
+    mockTrain = makeTrain({
+      status: "IN_TRANSIT",
+      previousStationId: "EMBR",
+      nextStationId: "WOAK",
+      progress: 0.5,
+      etaNextSec: 210,
+    });
+    render(<MapView />);
+    expect(screen.getAllByText("In Transbay Tube").length).toBeGreaterThan(0);
+  });
+
+  it("renders Approaching micro-location on final approach", () => {
+    mockTrain = makeTrain({
+      status: "IN_TRANSIT",
+      previousStationId: "ROCK",
+      nextStationId: "MCAR",
+      progress: 0.85,
+      etaNextSec: 30,
+    });
+    render(<MapView />);
+    expect(screen.getAllByText("Approaching MacArthur").length).toBeGreaterThan(0);
+  });
+
+  it("renders Between micro-location for mid-segment non-tube travel", () => {
+    mockTrain = makeTrain({
+      status: "IN_TRANSIT",
+      previousStationId: "ROCK",
+      nextStationId: "MCAR",
+      progress: 0.45,
+      etaNextSec: 110,
+    });
+    render(<MapView />);
+    expect(screen.getAllByText("Between Rockridge and MacArthur").length).toBeGreaterThan(0);
+  });
+});

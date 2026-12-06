@@ -404,7 +404,7 @@ describe("LiveDataProvider and live hooks", () => {
 
   it("enforces 10s vs 60s polling, skips hidden-tab polls, streams socket detail without extra HTTP polls, and cleans up on unmount", async () => {
     mockFetchTrains.mockImplementation(async () => ({
-      trains: [makeTrain("T1")],
+      trains: [makeTrain("T1", { speedMps: 27.5, computedAtMs: 1_700_000_001_000 })],
       disruptions: [],
       snapshot: makeSnapshot(1, 2_000),
     }));
@@ -419,9 +419,15 @@ describe("LiveDataProvider and live hooks", () => {
     }));
 
     function PollingAndDetailProbe() {
-      useLiveTrains(10_000);
+      const { trains } = useLiveTrains(10_000);
       const { train } = useLiveTrainDetail("T1", { liveSocket: true });
-      return <div data-testid="detail-delay">{train?.delaySec ?? -1}</div>;
+      return (
+        <div>
+          <span data-testid="list-kinematics">{`${trains[0]?.speedMps ?? ""}:${trains[0]?.computedAtMs ?? ""}`}</span>
+          <span data-testid="detail-delay">{train?.delaySec ?? -1}</span>
+          <span data-testid="detail-kinematics">{`${train?.speedMps ?? ""}:${train?.computedAtMs ?? ""}`}</span>
+        </div>
+      );
     }
 
     const { unmount } = render(
@@ -455,12 +461,18 @@ describe("LiveDataProvider and live hooks", () => {
       for (const cb of trainSubscribers.get("T1") ?? []) {
         cb({
           tripId: "T1",
-          train: makeTrain("T1", { delaySec: 240 }),
+          train: makeTrain("T1", {
+            delaySec: 240,
+            speedMps: 30.2,
+            computedAtMs: 1_700_000_005_000,
+          }),
           snapshot: makeSnapshot(5, 1_000),
         });
       }
     });
+    expect(screen.getByTestId("list-kinematics").textContent).toBe("27.5:1700000001000");
     expect(screen.getByTestId("detail-delay").textContent).toBe("240");
+    expect(screen.getByTestId("detail-kinematics").textContent).toBe("30.2:1700000005000");
     expect(mockFetchTrainDetail).toHaveBeenCalledTimes(1);
 
     // Hidden tab skips scheduled polls.

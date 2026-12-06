@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_TIMEOUT_MS,
+  fetchTrainDetail,
+  fetchTrains,
   getSyncSession,
   joinSyncSession,
   SYNC_MUTATION_TIMEOUT_MS,
@@ -69,5 +71,61 @@ describe("API timeouts", () => {
     const rejection = expect(promise).rejects.toThrow("Request timed out");
     await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS + 50);
     await rejection;
+  });
+
+  it("preserves optional speedMps and computedAtMs on fetchTrains and fetchTrainDetail", async () => {
+    const trainPayload = {
+      tripId: "T-1",
+      routeId: "R-1",
+      lineId: "yellow",
+      headsign: "SFO",
+      directionId: 0,
+      lat: 37.79,
+      lng: -122.39,
+      bearingDeg: 180,
+      status: "IN_TRANSIT",
+      previousStationId: "WOAK",
+      nextStationId: "EMBR",
+      nextPlatformStopId: "EMBR_2",
+      nextPlatformCode: "2",
+      progress: 0.5,
+      speedMps: 28.4,
+      computedAtMs: 1_700_000_000_000,
+      delaySec: 0,
+      etaNextSec: 120,
+      realtime: true,
+      approximate: true,
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            trains: [trainPayload],
+            disruptions: [],
+            snapshot: { version: 1, updatedAtMs: 1_700_000_000_000, ageMs: 0, stale: false },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            train: { ...trainPayload, upcomingStops: [] },
+            snapshot: { version: 1, updatedAtMs: 1_700_000_000_000, ageMs: 0, stale: false },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const listRes = await fetchTrains();
+    expect(listRes.trains[0]?.speedMps).toBe(28.4);
+    expect(listRes.trains[0]?.computedAtMs).toBe(1_700_000_000_000);
+
+    const detailRes = await fetchTrainDetail("T-1");
+    expect(detailRes.train.speedMps).toBe(28.4);
+    expect(detailRes.train.computedAtMs).toBe(1_700_000_000_000);
   });
 });

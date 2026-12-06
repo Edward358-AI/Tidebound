@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  evalTrainTween,
+  CORRECTION_BLEND_MS,
+  evalTrainDeadReckoning,
+  evaluateTrainDeadReckoning,
+  extrapolateTrainAlongTrack,
+  extrapolationDtSec,
   getStitchedTracks,
-  prepareTrainTween,
+  MAX_EXTRAPOLATION_SEC,
+  prepareTrainCorrection,
   projectOntoTrack,
   snapTrainToTrack,
-  tweenTrainAlongTrack,
   type StitchedTrack,
 } from "./track-snap";
 
@@ -43,9 +47,10 @@ describe("track-snap", () => {
     expect(snapTrainToTrack(unknownLine)).toEqual(unknownLine);
   });
 
-  it("tweens along the Oakland Wye curve rather than cutting across the chord", () => {
+  it("blends along the Oakland Wye curve rather than cutting across the chord", () => {
     const tracks = getStitchedTracks();
     const yellowTrack = tracks.get("yellow")!;
+    const baseMs = 500_000;
 
     // 12TH entrance (~37.8031, -122.2719) -> curved 7th St leg (~37.7990, -122.2791)
     const prev = snapTrainToTrack({
@@ -59,9 +64,21 @@ describe("track-snap", () => {
       lat: 37.799,
       lng: -122.2791,
       bearingDeg: 295,
+      status: "IN_TRANSIT" as const,
+      speedMps: 0,
+      computedAtMs: baseMs,
     });
 
-    const mid = tweenTrainAlongTrack(prev, next, 0.5, 2_000);
+    const prepared = prepareTrainCorrection(prev, next, baseMs, 2_000, undefined, tracks);
+    expect(prepared.snapped).toBe(false);
+    // At ~30% remaining blend (t ~ 0.45 -> remainingFrac ~ 0.30) or mid-blend, position stays on curve
+    const mid = evalTrainDeadReckoning(
+      prepared,
+      baseMs,
+      CORRECTION_BLEND_MS * 0.3,
+      CORRECTION_BLEND_MS,
+      tracks,
+    ).train;
     const midProj = projectOntoTrack(yellowTrack, mid.lat, mid.lng)!;
     expect(midProj.perpDistM).toBeLessThan(0.5);
 
@@ -70,7 +87,7 @@ describe("track-snap", () => {
     expect(mid.lat).toBeLessThan(straightMidLat - 0.001);
   });
 
-  it("falls back to linear tweening when track distance vastly exceeds straight distance", () => {
+  it("falls back to linear blending when track distance vastly exceeds straight distance", () => {
     // Synthetic U-turn loop where two nearby points on opposite arms are far apart along the chain.
     const uTurnTrack: StitchedTrack = {
       coords: [
@@ -83,10 +100,26 @@ describe("track-snap", () => {
       segBearings: [0, 90, 180],
     };
     const tracks = new Map<string, StitchedTrack>([["yellow", uTurnTrack]]);
+    const baseMs = 500_000;
 
     const prev = { lineId: "yellow", lat: 37.7005, lng: -122.4, bearingDeg: 0 };
-    const next = { lineId: "yellow", lat: 37.7005, lng: -122.3999, bearingDeg: 180 };
-    const mid = tweenTrainAlongTrack(prev, next, 0.5, 2_000, tracks);
+    const next = {
+      lineId: "yellow",
+      lat: 37.7005,
+      lng: -122.3999,
+      bearingDeg: 180,
+      status: "IN_TRANSIT" as const,
+      speedMps: 0,
+      computedAtMs: baseMs,
+    };
+    const prepared = prepareTrainCorrection(prev, next, baseMs, 2_000, undefined, tracks);
+    const mid = evalTrainDeadReckoning(
+      prepared,
+      baseMs,
+      CORRECTION_BLEND_MS * 0.5,
+      CORRECTION_BLEND_MS,
+      tracks,
+    ).train;
 
     // Should stay near lat 37.7005 instead of jumping to the apex at 37.71
     expect(mid.lat).toBeCloseTo(37.7005, 4);
@@ -95,6 +128,7 @@ describe("track-snap", () => {
   it("never flips bearing 180 deg backwards when a train's target position regresses along the track", () => {
     const tracks = getStitchedTracks();
     const orangeTrack = tracks.get("orange")!;
+    const baseMs = 500_000;
     // Between Hayward (37.6697, -122.087) and Bay Fair (37.697, -122.1265), Richmond-bound travels ~317 deg NW.
     const fwdBearing = 317;
     const prev = snapTrainToTrack(
@@ -105,30 +139,62 @@ describe("track-snap", () => {
 
     // Tiny 10m backward slip (e.g. GTFS-RT ETA revision)
     const tinyBack = snapTrainToTrack(
-      { lineId: "orange", lat: prev.lat - 0.00007, lng: prev.lng + 0.00007, bearingDeg: fwdBearing },
+      {
+        lineId: "orange",
+        lat: prev.lat - 0.00007,
+        lng: prev.lng + 0.00007,
+        bearingDeg: fwdBearing,
+        status: "IN_TRANSIT" as const,
+        speedMps: 0,
+        computedAtMs: baseMs,
+      },
       tracks,
     );
-    const tinyPrepared = prepareTrainTween(prev, tinyBack, 2_000, tracks);
-    for (const alpha of [0, 0.5, 1]) {
-      const frame = evalTrainTween(tinyPrepared, alpha);
+    const tinyPrepared = prepareTrainCorrection(prev, tinyBack, baseMs, 2_000, undefined, tracks);
+    for (const frac of [0, 0.5, 1]) {
+      const frame = evalTrainDeadReckoning(
+        tinyPrepared,
+        baseMs,
+        CORRECTION_BLEND_MS * frac,
+        CORRECTION_BLEND_MS,
+        tracks,
+      ).train;
       const diff = Math.abs((((frame.bearingDeg - fwdBearing) % 360) + 540) % 360 - 180);
-      expect(diff, `alpha=${alpha}`).toBeLessThan(30);
+      expect(diff, `frac=${frac}`).toBeLessThan(30);
     }
-    expect(evalTrainTween(tinyPrepared, 1).bearingDeg).toBe(fwdBearing);
+    expect(
+      evalTrainDeadReckoning(tinyPrepared, baseMs, CORRECTION_BLEND_MS, CORRECTION_BLEND_MS, tracks)
+        .train.bearingDeg,
+    ).toBe(fwdBearing);
 
     // Larger 300m backward jump (e.g. falling back from socket/detail to an older poll snapshot)
     const staleNext = snapTrainToTrack(
-      { lineId: "orange", lat: 37.6838, lng: -122.1072, bearingDeg: fwdBearing },
+      {
+        lineId: "orange",
+        lat: 37.6838,
+        lng: -122.1072,
+        bearingDeg: fwdBearing,
+        status: "IN_TRANSIT" as const,
+        speedMps: 0,
+        computedAtMs: baseMs,
+      },
       tracks,
     );
     const nextProj = projectOntoTrack(orangeTrack, staleNext.lat, staleNext.lng)!;
     expect(nextProj.alongM).not.toBe(prevProj.alongM);
 
-    const regressed = prepareTrainTween(prev, staleNext, 2_000, tracks);
-    const mid = evalTrainTween(regressed, 0.5);
+    const regressed = prepareTrainCorrection(prev, staleNext, baseMs, 2_000, undefined, tracks);
+    expect(regressed.snapped).toBe(true);
+    const mid = evalTrainDeadReckoning(
+      regressed,
+      baseMs,
+      CORRECTION_BLEND_MS * 0.5,
+      CORRECTION_BLEND_MS,
+      tracks,
+    ).train;
     const midDiff = Math.abs((((mid.bearingDeg - fwdBearing) % 360) + 540) % 360 - 180);
     expect(midDiff).toBeLessThan(30);
-    // Should snap cleanly to staleNext rather than sliding backwards in reverse for 10s
+    // Should snap cleanly to staleNext rather than sliding backwards in reverse for 1.5s
     expect(mid.lat).toBeCloseTo(staleNext.lat, 5);
     expect(mid.lng).toBeCloseTo(staleNext.lng, 5);
   });
@@ -143,12 +209,227 @@ describe("track-snap", () => {
       segBearings: [0],
     };
     const tracks = new Map<string, StitchedTrack>([["orange", northTrack]]);
+    const baseMs = 500_000;
 
     const prev = { lineId: "orange", lat: 37.7, lng: -122.1, bearingDeg: 180 };
-    const next = { lineId: "orange", lat: 37.698, lng: -122.1, bearingDeg: 180 };
-    const mid = tweenTrainAlongTrack(prev, next, 0.5, 2_000, tracks);
+    const next = {
+      lineId: "orange",
+      lat: 37.698,
+      lng: -122.1,
+      bearingDeg: 180,
+      status: "IN_TRANSIT" as const,
+      speedMps: 0,
+      computedAtMs: baseMs,
+    };
+    const prepared = prepareTrainCorrection(prev, next, baseMs, 2_000, undefined, tracks);
+    const mid = evalTrainDeadReckoning(
+      prepared,
+      baseMs,
+      CORRECTION_BLEND_MS * 0.5,
+      CORRECTION_BLEND_MS,
+      tracks,
+    ).train;
 
-    expect(mid.lat).toBeCloseTo(37.699, 4);
+    expect(mid.lat).toBeCloseTo(37.6985, 4);
     expect(mid.bearingDeg).toBe(180);
+  });
+
+  describe("forward dead-reckoning and 1.5 s correction blend", () => {
+    const northTrack: StitchedTrack = {
+      coords: [
+        [-122.1, 37.65],
+        [-122.1, 37.75],
+      ],
+      alongM: [0, 11_132],
+      segBearings: [0],
+    };
+    const tracks = new Map<string, StitchedTrack>([["orange", northTrack]]);
+    const stationCoords = new Map<string, readonly [number, number]>([
+      ["STN_A", [-122.1, 37.67]],
+      ["STN_B", [-122.1, 37.7]],
+    ]);
+
+    it("computes clamped extrapolation dt and zeroes AT_STATION or held >= 240s trains", () => {
+      expect(extrapolationDtSec(10_000, undefined, "IN_TRANSIT")).toBe(0);
+      expect(extrapolationDtSec(9_000, 10_000, "IN_TRANSIT")).toBe(0);
+      expect(extrapolationDtSec(15_000, 10_000, "IN_TRANSIT")).toBe(5);
+      expect(extrapolationDtSec(30_000, 10_000, "IN_TRANSIT")).toBe(MAX_EXTRAPOLATION_SEC);
+      expect(extrapolationDtSec(15_000, 10_000, "AT_STATION")).toBe(0);
+      expect(extrapolationDtSec(15_000, 10_000, "IN_TRANSIT", 240)).toBe(0);
+    });
+
+    it("keeps isMoving true when computedAtMs >= nowMs unless already at nextStationId or end of track", () => {
+      const baseMs = 1_000_000;
+      const movingSkewed = {
+        lineId: "orange",
+        lat: 37.68,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 25,
+        computedAtMs: baseMs + 100,
+      };
+      const res = evaluateTrainDeadReckoning(movingSkewed, baseMs, tracks, stationCoords);
+      expect(res.isMoving).toBe(true);
+      expect(res.train.lat).toBeCloseTo(37.68, 6);
+
+      const atNext = { ...movingSkewed, lat: 37.7, computedAtMs: baseMs };
+      expect(evaluateTrainDeadReckoning(atNext, baseMs, tracks, stationCoords).isMoving).toBe(
+        false,
+      );
+    });
+
+    it("extrapolates forward along StitchedTrack signed by direction and clamps at nextStationId", () => {
+      const baseMs = 1_000_000;
+      // Moving northbound (+alongM) at 25 m/s toward STN_B (lat 37.7)
+      const nb = {
+        lineId: "orange",
+        lat: 37.68,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 25,
+        computedAtMs: baseMs,
+      };
+      const after4s = extrapolateTrainAlongTrack(nb, baseMs + 4_000, tracks, stationCoords);
+      const proj0 = projectOntoTrack(northTrack, nb.lat, nb.lng)!;
+      const proj4 = projectOntoTrack(northTrack, after4s.lat, after4s.lng)!;
+      expect(proj4.alongM - proj0.alongM).toBeCloseTo(100, 1);
+      expect(after4s.bearingDeg).toBe(0);
+
+      // Moving southbound (-alongM) at 25 m/s toward STN_A (lat 37.67)
+      const sb = {
+        lineId: "orange",
+        lat: 37.672,
+        lng: -122.1,
+        bearingDeg: 180,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_A",
+        speedMps: 30,
+        computedAtMs: baseMs,
+      };
+      // 10s * 30 m/s = 300 m south, which exceeds distance to STN_A (~222.6 m) -> clamped at STN_A!
+      const sbClamped = extrapolateTrainAlongTrack(sb, baseMs + 10_000, tracks, stationCoords);
+      expect(sbClamped.lat).toBeCloseTo(37.67, 5);
+      expect(sbClamped.bearingDeg).toBe(180);
+
+      // AT_STATION or held >= 240s stays stationary
+      const atStn = extrapolateTrainAlongTrack(
+        { ...nb, status: "AT_STATION" },
+        baseMs + 5_000,
+        tracks,
+        stationCoords,
+      );
+      expect(atStn.lat).toBeCloseTo(nb.lat, 6);
+
+      const held = extrapolateTrainAlongTrack(
+        { ...nb, heldSec: 240 },
+        baseMs + 5_000,
+        tracks,
+        stationCoords,
+      );
+      expect(held.lat).toBeCloseTo(nb.lat, 6);
+    });
+
+    it("blends correction residual smoothly over 1500ms while advancing forward", () => {
+      const baseMs = 2_000_000;
+      const prev = {
+        lineId: "orange",
+        lat: 37.68,
+        lng: -122.1,
+        bearingDeg: 0,
+      };
+      const next = {
+        lineId: "orange",
+        lat: 37.681,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 20,
+        computedAtMs: baseMs,
+      };
+      const prepared = prepareTrainCorrection(prev, next, baseMs, 2_000, undefined, tracks, stationCoords);
+      expect(prepared.snapped).toBe(false);
+      expect(prepared.residualAlongM).toBeLessThan(0);
+
+      // At blend t=0 (frame 0), position starts at prev
+      const at0 = evalTrainDeadReckoning(prepared, baseMs, 0, CORRECTION_BLEND_MS, tracks, stationCoords);
+      expect(at0.train.lat).toBeCloseTo(prev.lat, 5);
+
+      // At t=CORRECTION_BLEND_MS (1500ms), residual is fully decayed and train is at extrapolated next (+30m)
+      const atEnd = evalTrainDeadReckoning(
+        prepared,
+        baseMs + CORRECTION_BLEND_MS,
+        CORRECTION_BLEND_MS,
+        CORRECTION_BLEND_MS,
+        tracks,
+        stationCoords,
+      );
+      const expectedTarget = extrapolateTrainAlongTrack(
+        next,
+        baseMs + CORRECTION_BLEND_MS,
+        tracks,
+        stationCoords,
+      );
+      expect(atEnd.train.lat).toBeCloseTo(expectedTarget.lat, 5);
+    });
+
+    it("snaps immediately on >2000m residual, terminus reversal, or forceSnap", () => {
+      const baseMs = 3_000_000;
+      const prev = { lineId: "orange", lat: 37.66, lng: -122.1, bearingDeg: 0 };
+      const farNext = {
+        lineId: "orange",
+        lat: 37.7,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 20,
+        computedAtMs: baseMs,
+      };
+      expect(
+        prepareTrainCorrection(prev, farNext, baseMs, 2_000, undefined, tracks, stationCoords).snapped,
+      ).toBe(true);
+
+      const reversedNext = {
+        lineId: "orange",
+        lat: 37.661,
+        lng: -122.1,
+        bearingDeg: 180,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_A",
+        speedMps: 20,
+        computedAtMs: baseMs,
+      };
+      expect(
+        prepareTrainCorrection(prev, reversedNext, baseMs, 2_000, undefined, tracks, stationCoords)
+          .snapped,
+      ).toBe(true);
+
+      const closeNext = {
+        lineId: "orange",
+        lat: 37.661,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 20,
+        computedAtMs: baseMs,
+      };
+      expect(
+        prepareTrainCorrection(
+          prev,
+          closeNext,
+          baseMs,
+          2_000,
+          { forceSnap: true },
+          tracks,
+          stationCoords,
+        ).snapped,
+      ).toBe(true);
+    });
   });
 });
