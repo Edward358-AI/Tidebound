@@ -785,4 +785,60 @@ describe("sync-progress state machine & recovery helpers", () => {
       expect(lastStn).not.toBe("ANTC");
     }
   });
+
+  it("does not latch departure on ETD Leaving while GTFS-RT shows the train still approaching the origin station", () => {
+    const itin = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "MCAR" },
+        { id: "r2", origin: "12TH" },
+      ],
+      destination: "ASHB",
+      serviceDate,
+      timeSec: morningSec,
+    })!;
+    const leg = itin.riders[0]!.legs[0]!;
+    const idx = getTransitIndex(staticData);
+    const rawTrip = idx.tripById.get(leg.tripId)!;
+    const lastStop = rawTrip.stopTimes[rawTrip.stopTimes.length - 1]!;
+    const destTermId = idx.platformByIndex[lastStop[0]]!.stationId;
+
+    // Train is still IN_TRANSIT approaching MCAR (~90s before departure, >45s dwell), even though ETD already flashes Leaving.
+    const inboundClock = { serviceDate, timeSec: leg.departureSec - 90 };
+    const overlay = {
+      trips: {
+        [leg.tripId]: {
+          tripId: leg.tripId,
+          serviceDate,
+          stopTimeUpdates: [{ stopIndex: leg.originStopIndex, delaySec: 0 }],
+        },
+      },
+    };
+    const leavingEtd = [
+      {
+        minutes: 0,
+        isLeaving: true,
+        platformCode: leg.originPlatformCode,
+        lineId: leg.lineId,
+        destinationStationId: destTermId,
+      },
+    ];
+    expect(
+      hasLegStartedDeparting(staticData, overlay, leavingEtd, leg, {
+        nowMs: 1_000,
+        clock: inboundClock,
+        hasLiveEtd: true,
+        feedsFresh: true,
+      }),
+    ).toBe(false);
+
+    // Once at/within 10s of MCAR departure, ETD Leaving latches cleanly
+    expect(
+      hasLegStartedDeparting(staticData, overlay, leavingEtd, leg, {
+        nowMs: 36_000,
+        clock: { serviceDate, timeSec: leg.departureSec - 10 },
+        hasLiveEtd: true,
+        feedsFresh: true,
+      }),
+    ).toBe(true);
+  });
 });

@@ -591,6 +591,15 @@ describe("SYNC_AUDIT regressions (web)", () => {
     expect(html).not.toContain("Plan updated");
   });
 
+  it("keeps In sync banner for a boarded rider on timing-only ADJUSTED updates", () => {
+    const itin = makeSampleItinerary(30_600, 30_600);
+    const sess = makeSession("ADJUSTED", "BOARDED", itin);
+    sess.planChanged = false;
+    const html = renderToStaticMarkup(<SyncStatusBanner session={sess} myRiderId="r1" />);
+    expect(html).toContain("In sync");
+    expect(html).not.toContain("Plan updated");
+  });
+
   it("computeMergeDiagramLayout leaves generous clearance between tracks and right-side text", () => {
     for (const count of [2, 3, 4, 5]) {
       for (const mobile of [true, false]) {

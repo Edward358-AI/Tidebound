@@ -1,6 +1,7 @@
 import {
   getTransferTimeSec,
   getTransitIndex,
+  mapStopUpdates,
   resolveTripSchedule,
   type TransitIndex,
 } from "./index-data";
@@ -120,11 +121,13 @@ export function reResolveLeg(
   }
 
   const rawUpdate = overlay.trips[oldLeg.tripId];
-  const hasLiveTuple =
+  const activeUpdate =
     rawUpdate !== undefined &&
-    (rawUpdate.serviceDate === undefined || rawUpdate.serviceDate === serviceDate);
+    (rawUpdate.serviceDate === undefined || rawUpdate.serviceDate === serviceDate)
+      ? rawUpdate
+      : undefined;
   const nextLeg = buildTripLeg(resolved, oldLeg.originStopIndex, oldLeg.destinationStopIndex);
-  if (!hasLiveTuple && (oldLeg.departureDelaySec !== 0 || oldLeg.arrivalDelaySec !== 0)) {
+  if (!activeUpdate && (oldLeg.departureDelaySec !== 0 || oldLeg.arrivalDelaySec !== 0)) {
     return {
       ...nextLeg,
       departureSec: oldLeg.departureSec,
@@ -132,6 +135,28 @@ export function reResolveLeg(
       arrivalSec: oldLeg.arrivalSec,
       arrivalDelaySec: oldLeg.arrivalDelaySec,
     };
+  }
+  if (activeUpdate?.stopTimeUpdates?.length) {
+    const mapped = mapStopUpdates(trip, index, activeUpdate.stopTimeUpdates);
+    let earliestLiveStopIndex = Infinity;
+    for (const [k, stu] of mapped) {
+      if (!stu.skipped && k < earliestLiveStopIndex) earliestLiveStopIndex = k;
+    }
+    if (Number.isFinite(earliestLiveStopIndex)) {
+      const freezeDep = oldLeg.originStopIndex < earliestLiveStopIndex;
+      const freezeArr = oldLeg.destinationStopIndex < earliestLiveStopIndex;
+      if (freezeDep || freezeArr) {
+        return {
+          ...nextLeg,
+          ...(freezeDep
+            ? { departureSec: oldLeg.departureSec, departureDelaySec: oldLeg.departureDelaySec }
+            : {}),
+          ...(freezeArr
+            ? { arrivalSec: oldLeg.arrivalSec, arrivalDelaySec: oldLeg.arrivalDelaySec }
+            : {}),
+        };
+      }
+    }
   }
   return nextLeg;
 }

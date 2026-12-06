@@ -1140,4 +1140,136 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       await h.dispose();
     }
   });
+
+  it("rejects self-edit origin equal to destination and protects a boarded partner from being unboarded", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("19TH", "EMBR", "Alice")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "ROCK", "Bob")).data;
+      const r1Leg0 = r2.session.itinerary!.riders.find((r) => r.riderId === r1.riderId)!.legs[0]!;
+
+      const depClockSec = r1Leg0.departureSec - 30;
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: depClockSec }) * 1000);
+      await h.progress(code, r1.riderId, { action: "BOARDED" }, r1.riderToken);
+
+      const sameDest = await h.reqJson<{ error?: string; code?: string }>(
+        "PATCH",
+        `/v1/sync/${code}/riders/${r2.riderId}`,
+        { origin: "EMBR" },
+        r2.riderToken,
+      );
+      expect(sameDest.status).toBe(400);
+      expect(sameDest.data.code).toBe("SAME_STATIONS");
+
+      const bumpPartner = await h.reqJson<{ error?: string }>(
+        "PATCH",
+        `/v1/sync/${code}/riders/${r2.riderId}`,
+        { origin: "ANTC", earliestDepartureSec: depClockSec + 5400 },
+        r2.riderToken,
+      );
+      expect(bumpPartner.status).toBe(409);
+
+      const latest = (await h.getRoom(code)).data.session;
+      const r1After = latest.riders.find((r) => r.id === r1.riderId)!;
+      expect(r1After.progress).toBe("BOARDED");
+      expect(r1After.boardedTripId).toBe(r1Leg0.tripId);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("clears the new host's pending destination request on host transfer and host succession", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("12TH", "POWL", "Alice")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
+      const r3 = (await h.joinRoom(code, "MCAR", "Cara")).data;
+
+      // r2 suggests CIVC, then r1 transfers host to r2
+      const suggest = await h.reqJson<{
+        request: { id: string };
+        session: SyncSession;
+      }>("POST", `/v1/sync/${code}/requests`, { destination: "CIVC" }, r2.riderToken);
+      expect(suggest.status).toBe(201);
+      expect(suggest.data.session.pendingRequests).toHaveLength(1);
+
+      const xfer = await h.reqJson<{ session: SyncSession }>(
+        "POST",
+        `/v1/sync/${code}/host`,
+        { nextHostRiderId: r2.riderId },
+        r1.riderToken,
+      );
+      expect(xfer.status).toBe(200);
+      expect(xfer.data.session.hostRiderId).toBe(r2.riderId);
+      expect(xfer.data.session.pendingRequests).toEqual([]);
+
+      // Self-resolution of that old request ID is also blocked
+      const selfResolve = await h.reqJson<{ error?: string }>(
+        "POST",
+        `/v1/sync/${code}/requests/${suggest.data.request.id}/resolve`,
+        { decision: "APPROVE" },
+        r2.riderToken,
+      );
+      expect(selfResolve.status).toBeGreaterThanOrEqual(400);
+
+      // Next, r3 (guest) suggests MONT and r2 (host) leaves so r1 or r3 succeeds as host;
+      // verify new host's own pending request is pruned on succession too
+      const s2 = await h.reqJson<{ request: { id: string } }>(
+        "POST",
+        `/v1/sync/${code}/requests`,
+        { destination: "MONT" },
+        r3.riderToken,
+      );
+      expect(s2.status).toBe(201);
+      // Remove r1 so r3 is next in line when r2 leaves
+      await h.reqJson("DELETE", `/v1/sync/${code}/riders/${r1.riderId}`, undefined, r2.riderToken);
+      const leaveHost = await h.reqJson<{ session: SyncSession }>(
+        "DELETE",
+        `/v1/sync/${code}/riders/${r2.riderId}`,
+        undefined,
+        r2.riderToken,
+      );
+      expect(leaveHost.status).toBe(200);
+      expect(leaveHost.data.session.hostRiderId).toBe(r3.riderId);
+      expect(leaveHost.data.session.pendingRequests).toEqual([]);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("preserves rider initialOrigin across transfer arrival and updates it only on explicit station edit", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("FTVL", "ROCK", "C1")).data;
+      const code = r1.session.code;
+      expect((r1.session.riders[0] as { initialOrigin?: string }).initialOrigin).toBe("FTVL");
+
+      const r2 = (await h.joinRoom(code, "EMBR", "C2")).data;
+      const r1Plans = r2.session.itinerary!.riders.find((r) => r.riderId === r1.riderId)!;
+      expect(r1Plans.legs.length).toBeGreaterThanOrEqual(2);
+      const leg0 = r1Plans.legs[0]!;
+
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: leg0.departureSec - 60 }) * 1000);
+      await h.progress(code, r1.riderId, { action: "BOARDED" }, r1.riderToken);
+      const xfer = await h.progress(code, r1.riderId, { action: "ARRIVED" }, r1.riderToken);
+      const r1AfterXfer = xfer.data.session.riders.find((r) => r.id === r1.riderId)!;
+      expect(r1AfterXfer.origin).not.toBe("FTVL");
+      expect((r1AfterXfer as { initialOrigin?: string }).initialOrigin).toBe("FTVL");
+
+      const editRes = await h.reqJson<{ session: SyncSession }>(
+        "PATCH",
+        `/v1/sync/${code}/riders/${r1.riderId}`,
+        { origin: "COLS" },
+        r1.riderToken,
+      );
+      expect(editRes.status).toBe(200);
+      const r1AfterEdit = editRes.data.session.riders.find((r) => r.id === r1.riderId)!;
+      expect(r1AfterEdit.origin).toBe("COLS");
+      expect((r1AfterEdit as { initialOrigin?: string }).initialOrigin).toBe("COLS");
+    } finally {
+      await h.dispose();
+    }
+  });
 });

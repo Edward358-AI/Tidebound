@@ -352,6 +352,45 @@ describe("sync-perspective helpers", () => {
     expect(didLocalTrainChange(prevItin, nextDiffTrip, "rider-2")).toBe(true);
   });
 
+  it("does not report a train change when a completed prior leg is trimmed after transfer", () => {
+    const leg0 = {
+      ...baseItinerary.riders[0]!.legs[0]!,
+      tripId: "T-ORANGE",
+      lineId: "orange",
+      originStationId: "FTVL" as const,
+      destinationStationId: "19TH" as const,
+      originPlatformCode: "2",
+    };
+    const leg1 = {
+      ...baseItinerary.riders[0]!.legs[0]!,
+      tripId: "T-YELLOW",
+      lineId: "yellow",
+      originStationId: "19TH" as const,
+      destinationStationId: "ROCK" as const,
+      originPlatformCode: "3",
+    };
+    const prevMultiLeg: SyncItinerary = {
+      ...baseItinerary,
+      kind: "nexus-board",
+      riders: [{ ...baseItinerary.riders[0]!, legs: [leg0, leg1] }, baseItinerary.riders[1]!],
+    };
+    const nextTrimmedSameYellow: SyncItinerary = {
+      ...prevMultiLeg,
+      kind: "same-train",
+      riders: [{ ...baseItinerary.riders[0]!, legs: [leg1] }, baseItinerary.riders[1]!],
+    };
+    expect(didLocalTrainChange(prevMultiLeg, nextTrimmedSameYellow, "rider-1")).toBe(false);
+
+    const nextTrimmedDiffYellow: SyncItinerary = {
+      ...nextTrimmedSameYellow,
+      riders: [
+        { ...baseItinerary.riders[0]!, legs: [{ ...leg1, tripId: "T-YELLOW-2" }] },
+        baseItinerary.riders[1]!,
+      ],
+    };
+    expect(didLocalTrainChange(prevMultiLeg, nextTrimmedDiffYellow, "rider-1")).toBe(true);
+  });
+
   it("shows active location only and hides origin once boarded, transferred, or arrived", () => {
     const multiLegItinerary = {
       ...baseItinerary,

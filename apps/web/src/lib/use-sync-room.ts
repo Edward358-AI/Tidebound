@@ -883,7 +883,9 @@ export function useSyncRoom(code: string) {
     } else if (session.status === "SYNC_OK" && countdownState) {
       document.title = `In sync · ${countdownState.titleText} | Tidebound`;
     } else if (session.status === "ADJUSTED" && countdownState) {
-      document.title = `Plan updated · ${countdownState.titleText} | Tidebound`;
+      document.title = session.planChanged
+        ? `Plan updated · ${countdownState.titleText} | Tidebound`
+        : `In sync · ${countdownState.titleText} | Tidebound`;
     } else if (session.status === "NO_SERVICE") {
       document.title = "No service right now | Tidebound";
     } else if (session.status === "NO_SERVICE_REMAINING") {
@@ -931,7 +933,7 @@ export function useSyncRoom(code: string) {
       });
       commitSessionResponse(res, { trigger: true });
       setEditingSelf(false);
-      showToast("Updated your station");
+      showToast(editOrigin !== myRider.origin ? "Updated your station" : "Updated your name");
     } catch (err) {
       setEditError(err instanceof ApiError ? err.message : "Could not update your details.");
     } finally {
@@ -953,7 +955,11 @@ export function useSyncRoom(code: string) {
         });
       }
       setTriggerKey((k) => k + 1);
-      showToast("Rider removed");
+      showToast(
+        res.session && !res.session.isLocked
+          ? "Rider removed — lock room to block rejoins"
+          : "Rider removed",
+      );
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Could not remove rider.");
     } finally {
@@ -1295,7 +1301,8 @@ export function useSyncRoom(code: string) {
   const handleReturnSync = async () => {
     if (!session || !myRider || SAMPLE_DATA_ONLY) return;
     const returnOrigin = session.destination ?? session.itinerary?.meetStationId ?? myRider.origin;
-    const returnDest = returnOrigin !== myRider.origin ? myRider.origin : undefined;
+    const homeOrigin = myRider.initialOrigin ?? myRider.origin;
+    const returnDest = returnOrigin !== homeOrigin ? homeOrigin : undefined;
     setReturnBusy(true);
     try {
       const created = await createSyncSession({

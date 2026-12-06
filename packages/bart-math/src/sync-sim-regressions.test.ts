@@ -7,11 +7,14 @@ import {
   ARRIVAL_LEAD_SEC,
   BOARDING_LEAD_SEC,
   buildLockedTripsForRiders,
+  deriveMissedStopRecovery,
   deriveRiderLiveTrainStatus,
   evaluateRiderProgressTick,
   URGENT_AUTO_MISS_GRACE_MS,
 } from "./sync-progress";
-import { hasBacktrackLoop } from "./sync-scoring";
+import { reResolveLeg } from "./sync-replan";
+import { buildLockedAnchorLeg, hasBacktrackLoop } from "./sync-scoring";
+import { type SyncBreakReason } from "./sync-types";
 import { findActiveServiceDate, getRealBartStaticData } from "./test-fixtures";
 import { EMPTY_OVERLAY, type RealtimeOverlay } from "./types";
 
@@ -962,5 +965,185 @@ describe("Ad-hoc E-1..E-3 regressions (bart-math)", () => {
       },
     );
     expect(res.next.progress).toBe("BOARDED");
+  });
+
+  it("preserves a boarded rider's active train leg and boarding station during nexus-meet recovery", () => {
+    const initial = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "FTVL" },
+        { id: "r2", origin: "EMBR" },
+      ],
+      destination: "ORIN",
+      serviceDate,
+      timeSec: 11 * 3600 + 30 * 60,
+    })!;
+    const r1Leg0 = initial.riders[0]!.legs[0]!;
+    const r1Leg1 = initial.riders[0]!.legs[1]!;
+    const r2Leg0 = initial.riders[1]!.legs[0]!;
+    expect(r1Leg0).toBeDefined();
+    expect(r1Leg1).toBeDefined();
+
+    // Orange leg0 is delayed enough to miss r1Leg1 at 19TH while r1 is riding between FTVL and 12TH,
+    // forcing recovery into nexus-meet at ORIN.
+    const delaySec = Math.max(240, r1Leg1.departureSec - r1Leg0.arrivalSec + 240);
+    const delayOverlay: RealtimeOverlay = {
+      trips: {
+        [r1Leg0.tripId]: { tripId: r1Leg0.tripId, serviceDate, delaySec },
+      },
+    };
+    const rawR1Trip = index.tripById.get(r1Leg0.tripId)!;
+    const stop12Idx = rawR1Trip.stopTimes.findIndex(
+      ([pi]) => index.platformByIndex[pi]?.stationId === "12TH",
+    );
+    const stop12Arr = rawR1Trip.stopTimes[stop12Idx]![1] + delaySec;
+    const midClock = {
+      serviceDate,
+      timeSec: stop12Arr - 60,
+    };
+    const lockedInputs = buildLockedTripsForRiders(
+      staticData,
+      delayOverlay,
+      [
+        {
+          id: "r1",
+          origin: "FTVL",
+          boardingStationId: "FTVL",
+          progress: "BOARDED",
+          boardedTripId: r1Leg0.tripId,
+        },
+        {
+          id: "r2",
+          origin: "EMBR",
+          boardingStationId: "EMBR",
+          progress: "BOARDED",
+          boardedTripId: r2Leg0.tripId,
+        },
+      ],
+      midClock,
+    );
+    const recovered = planSync(staticData, delayOverlay, {
+      riders: lockedInputs,
+      destination: "ORIN",
+      serviceDate,
+      timeSec: midClock.timeSec,
+    });
+    expect(recovered).not.toBeNull();
+    const recR1 = recovered!.riders[0]!;
+    const recR2 = recovered!.riders[1]!;
+    expect(recR1.legs.some((l) => l.tripId === r1Leg0.tripId)).toBe(true);
+    expect(recR1.legs[0]!.originStationId).toBe("FTVL");
+    expect(recR2.legs[0]!.originStationId).toBe("EMBR");
+  });
+
+  it("does not fabricate a prior-stop anchor leg when a boarded rider's train is approaching their boarding station", () => {
+    const baseSec = 11 * 3600 + 45 * 60;
+    const initial = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "19TH" },
+        { id: "r2", origin: "ROCK" },
+      ],
+      destination: "EMBR",
+      serviceDate,
+      timeSec: baseSec,
+    })!;
+    const r1Leg = initial.riders[0]!.legs[0]!;
+    const rawTrip = index.tripById.get(r1Leg.tripId)!;
+    const rt = resolveTripSchedule(rawTrip, index, EMPTY_OVERLAY, serviceDate);
+    const stopsFrom19 = rt.stops.filter((s) => !s.skipped && s.stopIndex >= r1Leg.originStopIndex);
+    const anchorAt19 = { rt, stops: stopsFrom19, anchorStop: stopsFrom19[0]! };
+    expect(buildLockedAnchorLeg(anchorAt19, "19TH")).toBeNull();
+
+    const replanned = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        {
+          id: "r1",
+          origin: "19TH",
+          lockedTrip: { tripId: r1Leg.tripId, currentStopIndex: r1Leg.originStopIndex },
+        },
+        {
+          id: "r2",
+          origin: "ANTC",
+          earliestDepartureSec: r1Leg.departureSec + 5400,
+        },
+      ],
+      destination: "EMBR",
+      serviceDate,
+      timeSec: r1Leg.departureSec - 30,
+    });
+    if (replanned) {
+      for (const leg of replanned.riders[0]!.legs) {
+        expect(leg.destinationStationId === "19TH" && leg.originStationId !== "19TH").toBe(false);
+      }
+    }
+  });
+
+  it("picks the first stop after targetStationId rather than an earlier stop in deriveMissedStopRecovery", () => {
+    const tripItin = planTrip(staticData, EMPTY_OVERLAY, {
+      origin: "FTVL",
+      destination: "19TH",
+      serviceDate,
+      timeSec: 11 * 3600 + 45 * 60,
+      maxTransfers: 0,
+      maxResults: 1,
+    })[0]!;
+    const leg = tripItin.legs[0]!;
+    // While between FTVL and LAKE (target 19TH still ahead), must pick MCAR (after 19TH), never LAKE or 12TH
+    const recovery = deriveMissedStopRecovery(staticData, EMPTY_OVERLAY, leg.tripId, "19TH", {
+      serviceDate,
+      timeSec: leg.departureSec + 30,
+    });
+    expect(recovery).not.toBeNull();
+    expect(recovery!.overshootStationId).toBe("MCAR");
+    expect(recovery!.targetStationId).toBe("19TH");
+    expect(recovery!.departureSec).toBeGreaterThan(leg.arrivalSec);
+
+    // Returns null when targetStationId is the trip's terminal station
+    const trip = index.tripById.get(leg.tripId)!;
+    const terminalId = index.platformByIndex[trip.stopTimes[trip.stopTimes.length - 1]![0]]!.stationId;
+    expect(
+      deriveMissedStopRecovery(staticData, EMPTY_OVERLAY, leg.tripId, terminalId, {
+        serviceDate,
+        timeSec: leg.departureSec + 30,
+      }),
+    ).toBeNull();
+  });
+
+  it("freezes passed leg departure and arrival times when GTFS-RT only reports downstream stops", () => {
+    const itin = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "MCAR" },
+        { id: "r2", origin: "12TH" },
+      ],
+      destination: "ASHB",
+      serviceDate,
+      timeSec: 11 * 3600 + 20 * 60,
+    })!;
+    const leg = itin.riders[0]!.legs[0]!;
+    const fullOverlay: RealtimeOverlay = {
+      trips: { [leg.tripId]: { tripId: leg.tripId, serviceDate, delaySec: 165 } },
+    };
+    const reasons: SyncBreakReason[] = [];
+    const observed = reResolveLeg(leg, "r1", serviceDate, index, fullOverlay, reasons);
+
+    // Next poll only sends downstream DBRK stop update with +120s delay (MCAR/ASHB aged out)
+    const trip = index.tripById.get(leg.tripId)!;
+    const dbrkIdx = trip.stopTimes.findIndex(
+      ([pi]) => index.platformByIndex[pi]?.stationId === "DBRK",
+    );
+    expect(dbrkIdx).toBeGreaterThan(leg.destinationStopIndex);
+    const downstreamOverlay: RealtimeOverlay = {
+      trips: {
+        [leg.tripId]: {
+          tripId: leg.tripId,
+          serviceDate,
+          stopTimeUpdates: [
+            { stopIndex: dbrkIdx, arrivalDelaySec: 120, departureDelaySec: 120 },
+          ],
+        },
+      },
+    };
+    const nextLeg = reResolveLeg(observed, "r1", serviceDate, index, downstreamOverlay, reasons);
+    expect(nextLeg.departureSec).toBe(observed.departureSec);
+    expect(nextLeg.arrivalSec).toBe(observed.arrivalSec);
   });
 });

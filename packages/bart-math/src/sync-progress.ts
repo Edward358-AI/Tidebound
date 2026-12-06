@@ -186,9 +186,18 @@ export function hasLegStartedDeparting(
     const lastStop = staticTrip?.stopTimes[staticTrip.stopTimes.length - 1];
     const legTermId = lastStop ? index.platformByIndex[lastStop[0]]?.stationId : undefined;
 
+    const livePos = hasLiveOverlay
+      ? deriveTrainPosition(data, overlay, leg.tripId, ctx.clock)
+      : null;
+    const stillApproachingOrigin =
+      livePos !== null &&
+      livePos.status === "IN_TRANSIT" &&
+      livePos.nextStationId === leg.originStationId &&
+      livePos.etaNextSec > 15;
+
     for (let i = 0; i < etdAtOrigin.length; i++) {
       const entry = etdAtOrigin[i]!;
-      if (!entry.isLeaving) continue;
+      if (!entry.isLeaving || stillApproachingOrigin) continue;
       const match = resolved[i];
       if (match?.tripId === leg.tripId) return true;
       if (
@@ -275,7 +284,9 @@ export function deriveMissedStopRecovery(
 ): MissedStopRecovery | null {
   const upcoming = deriveUpcomingStops(data, overlay, tripId, now);
   if (!upcoming || upcoming.length === 0) return null;
-  const overshoot = upcoming.find((s) => !s.skipped && s.stationId !== targetStationId);
+  const targetIdx = upcoming.findIndex((s) => !s.skipped && s.stationId === targetStationId);
+  const searchStops = targetIdx >= 0 ? upcoming.slice(targetIdx + 1) : upcoming;
+  const overshoot = searchStops.find((s) => !s.skipped && s.stationId !== targetStationId);
   if (!overshoot) return null;
   const clock = toServiceClock(now);
   const trips = planTrip(data, overlay, {

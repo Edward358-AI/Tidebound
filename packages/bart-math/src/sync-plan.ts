@@ -828,6 +828,10 @@ export function planSyncWithTransferCap(
       }
 
       if (locked && locked.anchorStop.stationId === nexusId) {
+        if (locked.anchorStop.stationId === rider.origin) {
+          candidateValid = false;
+          break;
+        }
         const minXfer = getTransferTimeSec(
           index,
           locked.anchorStop.platformStopId,
@@ -1188,7 +1192,21 @@ export function planSyncWithTransferCap(
                 minXfer !== null &&
                 firstSub.departureSec - locked.anchorStop.arrivalSec >= minXfer
               ) {
-                lockedItins.push(sub);
+                const lockedAnchorLeg = buildLockedAnchorLeg(locked, rider.origin);
+                if (lockedAnchorLeg) {
+                  const fullItin = assembleItinerary(
+                    index,
+                    params.serviceDate,
+                    rider.origin,
+                    nexusId,
+                    [lockedAnchorLeg, ...sub.legs],
+                    fareCategory,
+                    BUS_XFER_OPTS,
+                  );
+                  if (fullItin) lockedItins.push(fullItin);
+                } else {
+                  lockedItins.push(sub);
+                }
               }
             }
           }

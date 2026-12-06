@@ -97,6 +97,7 @@ export interface SyncSessionRider {
   id: string;
   label: string;
   origin: StationId;
+  initialOrigin?: StationId;
   earliestDepartureSec?: number;
   skippedTripId?: string | null;
   skippedOriginStationId?: StationId | null;

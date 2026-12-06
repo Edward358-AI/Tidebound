@@ -267,7 +267,7 @@ export function getTransferTimeSec(
   return base + busExtra;
 }
 
-function mapStopUpdates(
+export function mapStopUpdates(
   trip: Trip,
   index: TransitIndex,
   updates: StopTimeUpdate[] | undefined,

@@ -236,6 +236,7 @@ export function createSyncRouter(ctx: V1Context): Router {
           id: riderId,
           label: body.label ?? "Rider 1",
           origin,
+          initialOrigin: origin,
           earliestDepartureSec: body.earliestDepartureSec,
           joinedAtMs: now,
         },
@@ -348,6 +349,7 @@ export function createSyncRouter(ctx: V1Context): Router {
           id: riderId,
           label,
           origin,
+          initialOrigin: origin,
           earliestDepartureSec: parsed.data.earliestDepartureSec,
           joinedAtMs: now,
         },
@@ -675,6 +677,7 @@ export function createSyncRouter(ctx: V1Context): Router {
       updatedAtMs: now,
       revision: (session.revision ?? 1) + 1,
       hostRiderId: nextHost.id,
+      pendingRequests: (session.pendingRequests ?? []).filter((r) => r.riderId !== nextHost.id),
       lastChangeSummary: summary,
     });
     const snapshot = snapshotStore.get();
@@ -848,7 +851,12 @@ export function createSyncRouter(ctx: V1Context): Router {
       }
     }
 
+    const explicitOriginChange = Boolean(parsed.data.origin) && nextOrigin !== existingRider.origin;
     if (!validateSyncStations(res, { origin: nextOrigin })) {
+      return;
+    }
+    if (explicitOriginChange && session.destination && nextOrigin === session.destination) {
+      res.status(400).json({ error: "Pick two different stations.", code: "SAME_STATIONS" });
       return;
     }
 
@@ -857,7 +865,6 @@ export function createSyncRouter(ctx: V1Context): Router {
       nextDepSec !== existingRider.earliestDepartureSec ||
       requestedReadyMode !== undefined;
 
-    const explicitOriginChange = Boolean(parsed.data.origin) && nextOrigin !== existingRider.origin;
     let riderAvail: ReturnType<typeof guardSyncAvailability> = null;
     if (transitChanged) {
       const otherLocked = buildLockedTripsForRiders(
@@ -943,6 +950,7 @@ export function createSyncRouter(ctx: V1Context): Router {
             ...(carChanged || explicitOriginChange ? { carPosition: nextCar } : {}),
             ...(explicitOriginChange
               ? {
+                  initialOrigin: nextOrigin,
                   activeLegIndex: 0,
                   progress: "WAITING" as const,
                   boardedTripId: null,
@@ -978,8 +986,42 @@ export function createSyncRouter(ctx: V1Context): Router {
             : {}),
         })
       : null;
+    const breaksBoardedPartner =
+      transitChanged &&
+      session.riders.length >= 2 &&
+      session.riders.some((prevR) => {
+        if (
+          prevR.id === targetRiderId ||
+          (prevR.progress !== "BOARDED" && prevR.progress !== "ARRIVAL_PROMPT") ||
+          !prevR.boardedTripId
+        ) {
+          return false;
+        }
+        if (!recomputed?.itinerary) return true;
+        const prevPlan = session.itinerary?.riders.find((rp) => rp.riderId === prevR.id);
+        const prevLeg = prevPlan?.legs[prevR.activeLegIndex ?? 0];
+        const nextR = recomputed.riders.find((r) => r.id === prevR.id);
+        const nextPlan = recomputed.itinerary.riders.find((rp) => rp.riderId === prevR.id);
+        const nextLeg = nextPlan?.legs[nextR?.activeLegIndex ?? 0];
+        return (
+          !nextR ||
+          (nextR.progress !== "BOARDED" && nextR.progress !== "ARRIVAL_PROMPT") ||
+          nextR.boardedTripId !== prevR.boardedTripId ||
+          (prevLeg !== undefined && nextLeg?.destinationStationId !== prevLeg.destinationStationId) ||
+          (prevPlan !== undefined &&
+            nextPlan !== undefined &&
+            nextPlan.legs.length > prevPlan.legs.length)
+        );
+      });
+    if (breaksBoardedPartner) {
+      res.status(409).json({
+        error: "Cannot update station or timing while keeping boarded riders on their train.",
+      });
+      return;
+    }
     if (
-      requestedReadyMode === "CATCH_NEXT" &&
+      (requestedReadyMode === "CATCH_NEXT" ||
+        ((session.status === "SYNC_OK" || session.status === "ADJUSTED") && transitChanged)) &&
       session.riders.length >= 2 &&
       !recomputed?.itinerary
     ) {
@@ -1069,7 +1111,9 @@ export function createSyncRouter(ctx: V1Context): Router {
       revision: (session.revision ?? 1) + 1,
       hostRiderId: nextHostRiderId,
       riders: remaining,
-      pendingRequests: (session.pendingRequests ?? []).filter((r) => r.riderId !== targetRiderId),
+      pendingRequests: (session.pendingRequests ?? []).filter(
+        (r) => r.riderId !== targetRiderId && r.riderId !== nextHostRiderId,
+      ),
       lastChangeSummary: summary,
     };
 
@@ -1254,6 +1298,10 @@ export function createSyncRouter(ctx: V1Context): Router {
     const target = (session.pendingRequests ?? []).find((r) => r.id === requestId);
     if (!target) {
       res.status(404).json({ error: `Change request "${requestId}" not found` });
+      return;
+    }
+    if (target.riderId === actorId) {
+      res.status(400).json({ error: "You cannot resolve your own destination suggestion." });
       return;
     }
 

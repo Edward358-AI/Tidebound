@@ -335,7 +335,18 @@ export function SyncRoomView({ code }: { code: string }) {
                 <ReadyModeControl
                   readyValue={readyValue}
                   readyBusy={room.readyBusy}
-                  lastReadyToggleAtMs={myRider.lastReadyToggleAtMs}
+                  lastReadyToggleAtMs={
+                    readyValue === "ON_TIME"
+                      ? session.riders.reduce<number | null>(
+                          (latest, r) =>
+                            r.lastReadyToggleAtMs != null &&
+                            (latest === null || r.lastReadyToggleAtMs > latest)
+                              ? r.lastReadyToggleAtMs
+                              : latest,
+                          null,
+                        )
+                      : myRider.lastReadyToggleAtMs
+                  }
                   onChange={(nextMode) => void room.handleReadyMode(nextMode)}
                 />
               )}
@@ -424,7 +435,13 @@ export function SyncRoomView({ code }: { code: string }) {
             (myRider.progress === "BOARDING_PROMPT" || myRider.progress === "ASSUMED_MISSED") && (
               <div className={`${styles.controlCard} ${styles.attentionCard}`} role="status">
                 <p className="type-small-strong">
-                  {room.incomingNudgeFrom} nudged you — did you make your train?
+                  {myRider.progress === "BOARDING_PROMPT"
+                    ? `${room.incomingNudgeFrom} nudged you — are you catching ${
+                        activeDisplayLeg
+                          ? `the ${formatClockTime(activeDisplayLeg.departureSec)} `
+                          : "your "
+                      }train?`
+                    : `${room.incomingNudgeFrom} nudged you — did you make your train?`}
                 </p>
                 <div className={styles.rightActions}>
                   <Button

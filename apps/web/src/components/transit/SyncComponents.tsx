@@ -134,11 +134,19 @@ export function SyncStatusBanner({
       tone = "attention";
       borderColor = "var(--signal-attention)";
       if (myRider?.progress === "BOARDED" && activeLeg) {
-        headline = "Plan updated";
-        supporting =
-          localPlan && legIdx < localPlan.legs.length - 1
-            ? `On board to ${getStationName(activeLeg.destinationStationId)} · transfer around ${formatClockTime(activeLeg.arrivalSec)}.`
-            : `On board to ${getStationName(activeLeg.destinationStationId)} · arrives ${formatClockTime(activeLeg.arrivalSec)}.`;
+        if (!session.planChanged) {
+          tone = "fine";
+          borderColor = "var(--border-strong)";
+          headline = "In sync";
+          supporting = "";
+          isCompactOk = true;
+        } else {
+          headline = "Plan updated";
+          supporting =
+            localPlan && legIdx < localPlan.legs.length - 1
+              ? `On board to ${getStationName(activeLeg.destinationStationId)} · transfer around ${formatClockTime(activeLeg.arrivalSec)}.`
+              : `On board to ${getStationName(activeLeg.destinationStationId)} · arrives ${formatClockTime(activeLeg.arrivalSec)}.`;
+        }
       } else if (myRider?.progress === "ARRIVAL_PROMPT" && activeLeg) {
         if (!session.planChanged) {
           tone = "fine";

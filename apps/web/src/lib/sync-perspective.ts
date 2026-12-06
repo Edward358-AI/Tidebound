@@ -52,10 +52,12 @@ export function didLocalTrainChange(
   if (!prev || !next) return true;
   const pLocal = pickLocalRiderPlan(prev, myRiderId);
   const nLocal = pickLocalRiderPlan(next, myRiderId);
-  if (!pLocal || !nLocal) return true;
-  if (pLocal.legs.length !== nLocal.legs.length) return true;
+  if (!pLocal || !nLocal || nLocal.legs.length === 0) return true;
+  if (nLocal.legs.length > pLocal.legs.length) return true;
+  // Compare against trailing suffix when completed prior legs were trimmed (e.g. after transfer).
+  const offset = pLocal.legs.length - nLocal.legs.length;
   return nLocal.legs.some((leg, i) => {
-    const prevLeg = pLocal.legs[i]!;
+    const prevLeg = pLocal.legs[offset + i]!;
     return (
       leg.tripId !== prevLeg.tripId ||
       leg.originStationId !== prevLeg.originStationId ||

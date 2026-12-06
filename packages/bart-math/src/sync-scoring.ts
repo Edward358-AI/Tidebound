@@ -411,6 +411,7 @@ export function buildLockedAnchorLeg(
   locked: ResolvedLockedTrip,
   riderOrigin: StationId,
 ): TripLeg | null {
+  if (locked.anchorStop.stationId === riderOrigin) return null;
   const anchorIdx = locked.anchorStop.stopIndex;
   const startStop =
     locked.rt.stops.find(
