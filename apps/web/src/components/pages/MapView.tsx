@@ -490,9 +490,17 @@ export function MapView() {
 
   const selectedTrain = useMemo(() => {
     if (!selectedTripId) return null;
-    if (detailedTrain && detailedTrain.tripId === selectedTripId) return detailedTrain;
-    return allTrains.find((t) => t.tripId === selectedTripId) ?? null;
-  }, [allTrains, detailedTrain, selectedTripId]);
+    const fromAll = allTrains.find((t) => t.tripId === selectedTripId) ?? null;
+    const detail =
+      detailedTrain && detailedTrain.tripId === selectedTripId ? detailedTrain : null;
+    if (detail && fromAll) {
+      if (!liveTrainSocket || (fromAll.computedAtMs ?? 0) > (detail.computedAtMs ?? 0)) {
+        return { ...fromAll, upcomingStops: detail.upcomingStops };
+      }
+      return detail;
+    }
+    return detail ?? fromAll;
+  }, [allTrains, detailedTrain, liveTrainSocket, selectedTripId]);
 
   const selectedDisruption = useMemo(
     () =>
@@ -841,13 +849,13 @@ export function MapView() {
                 .join(", ")}
             </p>
           )}
-          <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
-            Next: {getStationName(selectedTrain.nextStationId)} in{" "}
-            {selectedTrain.status === "AT_STATION" && selectedTrain.etaNextSec === 0
-              ? "now"
-              : `${selectedTrainEstimated ? "~" : ""}${etaMin} min`}
-            , Platform {selectedTrain.nextPlatformCode}
-          </p>
+          {!(selectedTrain.status === "AT_STATION" && selectedTrain.etaNextSec === 0) && (
+            <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
+              Next: {getStationName(selectedTrain.nextStationId)} in{" "}
+              {`${selectedTrainEstimated ? "~" : ""}${etaMin} min`}
+              , Platform {selectedTrain.nextPlatformCode}
+            </p>
+          )}
           {heldLabel && (
             <p className="type-small tnum" style={{ color: "var(--signal-critical)" }}>
               {selectedTrain.heldSinceMs !== undefined

@@ -349,6 +349,9 @@ function deriveSingleTripPosition(
       ? rawUpdate
       : undefined;
   const firstRemainingStu = update?.stopTimeUpdates?.find((s) => !s.skipped);
+  const firstRemainingStopPos = firstRemainingStu
+    ? stops.findIndex((s) => matchesFirstRemainingStu(s, firstRemainingStu))
+    : -1;
 
   const effArr = stops.map((s) => s.arrivalSec);
   const effDep = stops.map((s) => s.departureSec);
@@ -376,12 +379,16 @@ function deriveSingleTripPosition(
       effDep[i] = effArr[i]! + modeledDwell;
     }
 
-    // Phase 3: anchor departure to observed physical pull-out when first-clear fired at or after berth
+    // Phase 3: anchor departure to observed physical pull-out once stop[i] cleared (or arrived)
     if (obsDep && obsDep.stationId === stop.stationId && next.stationId !== stop.stationId) {
       const observedDepSec =
         timeSec - (clockEpochMs - (obsDep.departedAtMs - offsetSec * 1000)) / 1000;
-      if (observedDepSec >= effArr[i]!) {
+      const alreadyPassedInRt = firstRemainingStopPos > i;
+      if (alreadyPassedInRt || observedDepSec >= effArr[i]!) {
         obsClearedStops[i] = true;
+        if (effArr[i]! > observedDepSec) {
+          effArr[i] = observedDepSec;
+        }
         effDep[i] = observedDepSec;
         const schedSpan = Math.max(60, next.scheduledArrivalSec - stop.scheduledDepartureSec);
         const minSpan = Math.min(30, schedSpan * 0.25);

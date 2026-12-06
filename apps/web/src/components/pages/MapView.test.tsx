@@ -6,6 +6,8 @@ import { MapView } from "@/components/pages/MapView";
 import type { TrackedTrain } from "@/lib/types";
 
 let mockTrain: TrackedTrain | null = null;
+let mockAllTrain: TrackedTrain | null = null;
+let mockDetailTrain: TrackedTrain | null = null;
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("train=T-MICRO"),
@@ -49,13 +51,13 @@ vi.mock("@/lib/live-data", () => ({
     setOffline: vi.fn(),
   }),
   useLiveTrains: () => ({
-    trains: mockTrain ? [mockTrain] : [],
+    trains: mockAllTrain ?? mockTrain ? [(mockAllTrain ?? mockTrain)!] : [],
     disruptions: [],
     loading: false,
     estimated: false,
   }),
   useLiveTrainDetail: () => ({
-    train: mockTrain,
+    train: mockDetailTrain ?? mockTrain,
     loading: false,
     estimated: false,
   }),
@@ -130,6 +132,8 @@ describe("MapView micro-location card copy", () => {
   afterEach(() => {
     cleanup();
     mockTrain = null;
+    mockAllTrain = null;
+    mockDetailTrain = null;
   });
 
   it("renders AT_STATION micro-location with platform code", () => {
@@ -179,5 +183,28 @@ describe("MapView micro-location card copy", () => {
     });
     render(<MapView />);
     expect(screen.getAllByText("Between Rockridge and MacArthur").length).toBeGreaterThan(0);
+  });
+
+  it("keeps selected-train card synced with fresher allTrains ticks and omits 'in now' at stations", () => {
+    mockDetailTrain = makeTrain({
+      status: "IN_TRANSIT",
+      previousStationId: "EMBR",
+      nextStationId: "WOAK",
+      progress: 0.9,
+      etaNextSec: 40,
+      computedAtMs: 1_000,
+    });
+    mockAllTrain = makeTrain({
+      status: "AT_STATION",
+      previousStationId: "WOAK",
+      nextStationId: "WOAK",
+      nextPlatformCode: "2",
+      progress: 0,
+      etaNextSec: 0,
+      computedAtMs: 2_000,
+    });
+    render(<MapView />);
+    expect(screen.getAllByText("At West Oakland Platform 2").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/in now/i)).toBeNull();
   });
 });

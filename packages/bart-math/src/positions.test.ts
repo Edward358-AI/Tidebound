@@ -826,4 +826,53 @@ describe("Observed-departure downstream cascade and effective delaySec regressio
     expect(pinnedHeld.nextStationId).toBe("MCAR");
     expect(pinnedHeld.delaySec).toBeGreaterThanOrEqual(480);
   });
+
+  it("keeps observedDepSec anchored when downstream delay back-propagates past already-departed stop", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    // Y-S-04: MCAR (stopIndex 1, sched 29040), 19TH (stopIndex 2, sched 29280).
+    // Train physically departed MCAR at 29110 (observedDepartures cleared stop 1 at 29110 + 11s),
+    // and GTFS-RT already dropped MCAR so firstRemainingStu is 19TH (stopIndex 2).
+    // When 19TH delay bumps from +40s to +95s (effArr[MCAR] back-propagates to 29040+95 = 29135 > 29110),
+    // progress at 29160 MUST stay anchored to 29110 (NOT jump backward toward 0!).
+    const obsAt29110 = new Map([
+      ["Y-S-04", { stationId: "MCAR", departedAtMs: clockMs(29110 + 11).getTime() }],
+    ]);
+    const beforeBump = deriveTrainPosition(
+      data,
+      {
+        trips: {
+          "Y-S-04": {
+            tripId: "Y-S-04",
+            stopTimeUpdates: [{ stopIndex: 2, arrivalDelaySec: 40, departureDelaySec: 40 }],
+          },
+        },
+      },
+      "Y-S-04",
+      clockMs(29150),
+      { observedDepartures: obsAt29110, departureClearOffsetSec: 11 },
+    )!;
+    const afterBump = deriveTrainPosition(
+      data,
+      {
+        trips: {
+          "Y-S-04": {
+            tripId: "Y-S-04",
+            stopTimeUpdates: [{ stopIndex: 2, arrivalDelaySec: 95, departureDelaySec: 95 }],
+          },
+        },
+      },
+      "Y-S-04",
+      clockMs(29160),
+      { observedDepartures: obsAt29110, departureClearOffsetSec: 11 },
+    )!;
+    expect(beforeBump.status).toBe("IN_TRANSIT");
+    expect(afterBump.status).toBe("IN_TRANSIT");
+    expect(afterBump.previousStationId).toBe("MCAR");
+    expect(afterBump.nextStationId).toBe("19TH");
+    // Without anchoring observedDepSec against back-propagation, afterBump snapped back to AT_STATION (0)
+    expect(afterBump.progress).toBeGreaterThan(0.1);
+  });
 });
