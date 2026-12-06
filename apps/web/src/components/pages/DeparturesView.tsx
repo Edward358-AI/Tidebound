@@ -60,7 +60,7 @@ function SavedStationSummary({ stationId }: { stationId: StationId }) {
 }
 
 export function DeparturesView() {
-  const { hydrated, savedStations, addSavedStation } = usePreferences();
+  const { hydrated, savedStations, addSavedStation, toggleSavedStation } = usePreferences();
 
   const [selectedStation, setSelectedStation] = useState<StationId | null>(null);
   const [stateRestored, setStateRestored] = useState(false);
@@ -192,17 +192,21 @@ export function DeparturesView() {
                 <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>Timetable</span>
               </Link>
-              {!isSelectedSaved && (
-                <button
-                  type="button"
-                  className={styles.mobileStationSave}
-                  aria-label={`Save ${getStationName(selectedStation)}`}
-                  onClick={() => addSavedStation(selectedStation)}
-                >
-                  <Bookmark size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Save</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className={`${styles.mobileStationSave} ${isSelectedSaved ? styles.mobileStationSaveSaved : ""}`}
+                aria-pressed={isSelectedSaved}
+                aria-label={`${isSelectedSaved ? "Unsave" : "Save"} ${getStationName(selectedStation)}`}
+                onClick={() => toggleSavedStation(selectedStation)}
+              >
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.75}
+                  fill={isSelectedSaved ? "currentColor" : "none"}
+                  aria-hidden="true"
+                />
+                <span>{isSelectedSaved ? "Unsave" : "Save"}</span>
+              </button>
             </div>
           ) : (
             <span className="type-small" style={{ color: "var(--text-2)" }}>
@@ -267,16 +271,21 @@ export function DeparturesView() {
               <div className={styles.boardHeader}>
                 <h2 className="type-heading">{getStationName(selectedStation)}</h2>
                 <div className={styles.boardActions}>
-                  {!isSelectedSaved && (
-                    <Button
-                      variant="secondary"
-                      className={styles.desktopSaveBtn}
-                      onClick={() => addSavedStation(selectedStation)}
-                    >
-                      <Bookmark size={14} strokeWidth={1.75} aria-hidden="true" />
-                      <span>Save station</span>
-                    </Button>
-                  )}
+                  <Button
+                    variant="secondary"
+                    className={styles.desktopSaveBtn}
+                    aria-pressed={isSelectedSaved}
+                    aria-label={`${isSelectedSaved ? "Unsave" : "Save"} ${getStationName(selectedStation)}`}
+                    onClick={() => toggleSavedStation(selectedStation)}
+                  >
+                    <Bookmark
+                      size={14}
+                      strokeWidth={1.75}
+                      fill={isSelectedSaved ? "currentColor" : "none"}
+                      aria-hidden="true"
+                    />
+                    <span>{isSelectedSaved ? "Unsave" : "Save station"}</span>
+                  </Button>
                   <Link
                     href={`/stations/${selectedStation}#station-timetable`}
                     className={styles.desktopTimetableBtn}
