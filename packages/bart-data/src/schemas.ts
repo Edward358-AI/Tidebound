@@ -143,6 +143,32 @@ export const transferRuleSchema = z.object({
   toRouteId: z.string().optional(),
 });
 
+export const segmentProfileSchema = z.object({
+  /** Empirical median station-to-station run time excluding dwell (seconds). */
+  medianRunSec: z.number().positive(),
+  /** Baseline GTFS scheduled run time at calibration time (seconds), to measure timetable padding. */
+  scheduledRunSec: z.number().positive(),
+  /** Calibrated median platform dwell at the origin station (seconds), if observed. */
+  originDwellSec: z.number().nonnegative().optional(),
+  /** 21 monotonically non-decreasing distance fractions in [0, 1] at 5% time steps (0.00..1.00). */
+  curve: z
+    .array(z.number().min(0).max(1))
+    .length(21)
+    .refine(
+      (arr) => arr.every((v, i) => i === 0 || v >= arr[i - 1]!),
+      "curve must be monotonically non-decreasing",
+    ),
+  /** Clean sample count aggregated into this segment (0 = physics prior only). */
+  samples: z.number().int().nonnegative(),
+  source: z.enum(["physics", "log-calibrated", "gps-calibrated"]),
+});
+
+export const segmentProfilesSchema = z.object({
+  generatedAt: z.string(),
+  /** Keyed by directed station pair "<FROM_STN>-><TO_STN>", e.g. "COLM->DALY". */
+  segments: z.record(z.string().regex(/^[A-Z0-9]{4}->[A-Z0-9]{4}$/), segmentProfileSchema),
+});
+
 export const metaSchema = z.object({
   /** Version of this generated data format (not the feed). */
   formatVersion: z.string().min(1),
@@ -188,4 +214,6 @@ export type FareCategory = z.infer<typeof fareCategorySchema>;
 export type FareTable = z.infer<typeof fareTableSchema>;
 export type Shapes = z.infer<typeof shapesSchema>;
 export type TransferRule = z.infer<typeof transferRuleSchema>;
+export type SegmentProfile = z.infer<typeof segmentProfileSchema>;
+export type SegmentProfiles = z.infer<typeof segmentProfilesSchema>;
 export type Meta = z.infer<typeof metaSchema>;

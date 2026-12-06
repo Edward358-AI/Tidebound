@@ -1,6 +1,7 @@
 import type {
   FareTable,
   Line,
+  SegmentProfiles,
   Shapes,
   Station,
   Timetable,
@@ -15,6 +16,7 @@ export interface BartStaticData {
   fares: FareTable;
   shapes: Shapes;
   transfers: TransferRule[];
+  segmentProfiles?: SegmentProfiles;
 }
 
 /**

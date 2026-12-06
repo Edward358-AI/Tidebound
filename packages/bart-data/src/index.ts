@@ -10,11 +10,21 @@
 import faresJson from "../generated/fares.json";
 import linesJson from "../generated/lines.json";
 import metaJson from "../generated/meta.json";
+import segmentProfilesJson from "../generated/segment-profiles.json";
 import shapesJson from "../generated/shapes.json";
 import stationsJson from "../generated/stations.json";
 import timetableJson from "../generated/timetable.json";
 import transfersJson from "../generated/transfers.json";
-import type { FareTable, Line, Meta, Shapes, Station, Timetable, TransferRule } from "./schemas";
+import type {
+  FareTable,
+  Line,
+  Meta,
+  SegmentProfiles,
+  Shapes,
+  Station,
+  Timetable,
+  TransferRule,
+} from "./schemas";
 import { FORMAT_VERSION } from "./schemas";
 
 export * from "./schemas";
@@ -31,6 +41,7 @@ export const fares = faresJson as FareTable;
 export const shapes = shapesJson as unknown as Shapes;
 export const transfers = transfersJson as TransferRule[];
 export const meta = metaJson as Meta;
+export const segmentProfiles: SegmentProfiles = segmentProfilesJson as SegmentProfiles;
 
 /** BART's official four-letter station abbreviation, e.g. "EMBR", "MCAR". */
 export type StationId = Station["id"];

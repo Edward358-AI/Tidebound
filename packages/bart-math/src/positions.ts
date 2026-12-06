@@ -1,4 +1,4 @@
-import type { StationId } from "@tidebound/bart-data";
+import type { SegmentProfile, StationId } from "@tidebound/bart-data";
 
 import {
   getActiveResolvedTrips,
@@ -10,11 +10,7 @@ import {
   type ResolvedTrip,
   type TransitIndex,
 } from "./index-data";
-import {
-  evaluateMotionCurve,
-  getSegmentMotionCurve,
-  type SegmentMotionCurve,
-} from "./kinematics";
+import { evaluateMotionCurve, getSegmentMotionCurve, type SegmentMotionCurve } from "./kinematics";
 import { isServiceActiveOnDate, serviceClockToEpochSec, toServiceClock } from "./time";
 import type { BartStaticData, RealtimeOverlay, ServiceClock, StopTimeUpdate } from "./types";
 
@@ -87,6 +83,10 @@ const HUB_DWELL_SEC = 36;
 const MAX_DWELL_SPAN_FRAC = 0.25;
 const DEFAULT_DEPARTURE_CLEAR_OFFSET_SEC = 11;
 const MIN_HEADWAY_METERS = 220;
+const MIN_CALIBRATED_SAMPLES = 3;
+const FULL_CONFIDENCE_SAMPLES = 20;
+const MIN_PADDING_SPAN_FRAC = 0.55;
+const MAX_PADDING_PROGRESS = 0.98;
 
 const BUSY_HUB_STATIONS = new Set<StationId>([
   "EMBR",
@@ -261,6 +261,35 @@ function getMotionCurveForStops(
   );
 }
 
+function getCalibratedSegmentProfile(
+  index: TransitIndex,
+  fromStationId: StationId,
+  toStationId: StationId,
+): SegmentProfile | undefined {
+  const profile = index.data.segmentProfiles?.segments[`${fromStationId}->${toStationId}`];
+  return profile && profile.samples >= MIN_CALIBRATED_SAMPLES ? profile : undefined;
+}
+
+function buildCalibratedMotion(
+  baseMotion: SegmentMotionCurve,
+  profile: SegmentProfile,
+): SegmentMotionCurve {
+  if (
+    profile.source !== "gps-calibrated" ||
+    baseMotion.totalTimeSec <= 0 ||
+    baseMotion.lengthM <= 0
+  ) {
+    return { ...baseMotion, curve: profile.curve };
+  }
+  const n = profile.curve.length - 1;
+  const speedsMps = profile.curve.map((_, k) => {
+    if (k === 0 || k === n) return 0;
+    const dsNorm = profile.curve[k + 1]! - profile.curve[k - 1]!;
+    return Math.max(0, (dsNorm * (n / 2) * baseMotion.lengthM) / baseMotion.totalTimeSec);
+  });
+  return { ...baseMotion, curve: profile.curve, speedsMps };
+}
+
 function matchesFirstRemainingStu(stop: ResolvedStop, stu: StopTimeUpdate | undefined): boolean {
   if (!stu) return false;
   if (stu.stopIndex !== undefined) {
@@ -328,7 +357,7 @@ function deriveSingleTripPosition(
   for (let i = 0; i < stops.length - 1; i++) {
     const stop = stops[i]!;
     const next = stops[i + 1]!;
-    // Station-tier dwell fallback on non-terminal rail stops when GTFS publishes arrival === departure
+    // Station-tier / calibrated dwell fallback on non-terminal rail stops when GTFS publishes arrival === departure
     if (
       i > 0 &&
       resolved.route.kind === "rail" &&
@@ -336,14 +365,21 @@ function deriveSingleTripPosition(
       next.stationId !== stop.stationId
     ) {
       const nextSpan = Math.max(0, effArr[i + 1]! - effArr[i]!);
-      const tierDwell = BUSY_HUB_STATIONS.has(stop.stationId) ? HUB_DWELL_SEC : STANDARD_DWELL_SEC;
-      const modeledDwell = Math.min(tierDwell, Math.floor(nextSpan * MAX_DWELL_SPAN_FRAC));
+      const calibrated = getCalibratedSegmentProfile(index, stop.stationId, next.stationId);
+      const baseDwell =
+        calibrated?.originDwellSec !== undefined
+          ? calibrated.originDwellSec
+          : BUSY_HUB_STATIONS.has(stop.stationId)
+            ? HUB_DWELL_SEC
+            : STANDARD_DWELL_SEC;
+      const modeledDwell = Math.min(baseDwell, Math.floor(nextSpan * MAX_DWELL_SPAN_FRAC));
       effDep[i] = effArr[i]! + modeledDwell;
     }
 
     // Phase 3: anchor departure to observed physical pull-out when first-clear fired at or after berth
     if (obsDep && obsDep.stationId === stop.stationId && next.stationId !== stop.stationId) {
-      const observedDepSec = timeSec - (clockEpochMs - (obsDep.departedAtMs - offsetSec * 1000)) / 1000;
+      const observedDepSec =
+        timeSec - (clockEpochMs - (obsDep.departedAtMs - offsetSec * 1000)) / 1000;
       if (observedDepSec >= effArr[i]!) {
         obsClearedStops[i] = true;
         effDep[i] = observedDepSec;
@@ -466,9 +502,33 @@ function deriveSingleTripPosition(
         return null;
       }
       const span = arrSec - depSec;
-      const timeFrac = span > 0 ? clamp01((timeSec - depSec) / span) : 0;
-      const motion = getMotionCurveForStops(resolved, fromStop, toStop, index);
-      const { progress, speedMps } = evaluateMotionCurve(motion, timeFrac, span);
+      const calibrated = getCalibratedSegmentProfile(index, fromStop.stationId, toStop.stationId);
+      const baseMotion = getMotionCurveForStops(resolved, fromStop, toStop, index);
+      const motion = calibrated ? buildCalibratedMotion(baseMotion, calibrated) : baseMotion;
+
+      let effectiveSpan = span;
+      let paddingCompensated = false;
+      const scheduledSegmentSpan = Math.max(
+        1,
+        toStop.scheduledArrivalSec - fromStop.scheduledDepartureSec,
+      );
+      const hasMidSegmentDelay = span > scheduledSegmentSpan + 30;
+      if (calibrated && !hasMidSegmentDelay && span > 0 && calibrated.medianRunSec < span) {
+        const confidence = Math.min(1, calibrated.samples / FULL_CONFIDENCE_SAMPLES);
+        const lerped = span + confidence * (calibrated.medianRunSec - span);
+        effectiveSpan = Math.max(span * MIN_PADDING_SPAN_FRAC, Math.min(span, lerped));
+        if (effectiveSpan < span) {
+          paddingCompensated = true;
+        }
+      }
+
+      const timeFrac = effectiveSpan > 0 ? clamp01((timeSec - depSec) / effectiveSpan) : 0;
+      const evaluated = evaluateMotionCurve(motion, timeFrac, effectiveSpan);
+      const progress = paddingCompensated
+        ? Math.min(MAX_PADDING_PROGRESS, evaluated.progress)
+        : evaluated.progress;
+      const speedMps =
+        paddingCompensated && evaluated.progress >= MAX_PADDING_PROGRESS ? 0 : evaluated.speedMps;
       const { lat, lng, bearingDeg } = interpolateSegmentPosition(
         resolved,
         fromStop,
@@ -512,10 +572,7 @@ function deriveSingleTripPosition(
   return null;
 }
 
-function applyNonOvertakingClamp(
-  entries: DerivedSingleResult[],
-  index: TransitIndex,
-): void {
+function applyNonOvertakingClamp(entries: DerivedSingleResult[], index: TransitIndex): void {
   const groups = new Map<string, DerivedSingleResult[]>();
   for (const entry of entries) {
     const { pos } = entry;
@@ -597,12 +654,20 @@ export function deriveTrainPositions(
     if (lineFilter && resolved.route.lineId !== lineFilter) {
       continue;
     }
-    const item = deriveSingleTripPosition(resolved, clock, clockEpochMs, overlay, index, unmatched, {
-      hideUnconfirmedRealtime: shouldHideUnconfirmed,
-      etdPinnedStations: options?.etdPinnedStations,
-      observedDepartures: options?.observedDepartures,
-      departureClearOffsetSec: options?.departureClearOffsetSec,
-    });
+    const item = deriveSingleTripPosition(
+      resolved,
+      clock,
+      clockEpochMs,
+      overlay,
+      index,
+      unmatched,
+      {
+        hideUnconfirmedRealtime: shouldHideUnconfirmed,
+        etdPinnedStations: options?.etdPinnedStations,
+        observedDepartures: options?.observedDepartures,
+        departureClearOffsetSec: options?.departureClearOffsetSec,
+      },
+    );
     if (item) {
       derived.push(item);
     }

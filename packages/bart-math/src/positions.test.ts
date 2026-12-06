@@ -313,10 +313,7 @@ describe("deriveTrainPositions (real BART dataset invariants)", () => {
       ...base,
       timetable: {
         ...base.timetable,
-        trips: [
-          ...base.timetable.trips,
-          { ...bwTrip, id: "B-W-04-NOSHAPE", shapeId: undefined },
-        ],
+        trips: [...base.timetable.trips, { ...bwTrip, id: "B-W-04-NOSHAPE", shapeId: undefined }],
       },
     };
     const pos = deriveTrainPosition(modData, EMPTY_OVERLAY, "B-W-04-NOSHAPE", {
@@ -335,7 +332,10 @@ describe("deriveTrainPositions (real BART dataset invariants)", () => {
     const dwellingTrip = {
       ...orig,
       id: "Y-S-04-DWELL",
-      stopTimes: [[first[0], first[1] - 120, first[2]] as [number, number, number], ...orig.stopTimes.slice(1)],
+      stopTimes: [
+        [first[0], first[1] - 120, first[2]] as [number, number, number],
+        ...orig.stopTimes.slice(1),
+      ],
     };
     const modData = {
       ...base,
@@ -637,5 +637,147 @@ describe("Layer 1A kinematics, dwells, 3-phase berth pin, and non-overtaking", (
     expect(released!.previousStationId).toBe("MCAR");
     expect(released!.nextStationId).toBe("19TH");
     expect(released!.speedMps!).toBeLessThan(31);
+  });
+});
+
+describe("Layer 2A calibrated segment profiles and timetable-padding compensation", () => {
+  const data = createSyntheticData();
+
+  it("uses calibrated originDwellSec and curve when samples >= 3 while honoring explicit GTFS/RT holds", () => {
+    // B-W-04: BAYF arr/dep=30120 (equal -> Layer 1 defaults to 30s), WOAK arr=31080 (960s span).
+    // With calibrated originDwellSec=45 and custom linear-ish curve on BAYF->WOAK:
+    const customCurve = Array.from({ length: 21 }, (_, i) => Number((i / 20).toFixed(4)));
+    const calibratedData = {
+      ...data,
+      segmentProfiles: {
+        generatedAt: "2026-12-06T00:00:00Z",
+        segments: {
+          "BAYF->WOAK": {
+            medianRunSec: 960,
+            scheduledRunSec: 960,
+            originDwellSec: 45,
+            curve: customCurve,
+            samples: 12,
+            source: "log-calibrated" as const,
+          },
+          // samples < 3 must be ignored (fallback to Layer 1 36s hub dwell at MCAR)
+          "MCAR->19TH": {
+            medianRunSec: 120,
+            scheduledRunSec: 240,
+            originDwellSec: 10,
+            curve: customCurve,
+            samples: 2,
+            source: "physics" as const,
+          },
+        },
+      },
+    };
+
+    // At 30120 + 40s: Layer 1 (30s) would be IN_TRANSIT; calibrated (45s) stays AT_STATION
+    const stillDwelling = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30120 + 40,
+    })!;
+    expect(stillDwelling.status).toBe("AT_STATION");
+    expect(stillDwelling.nextStationId).toBe("BAYF");
+
+    // At halfway through moving segment (30165 + 457.5 = 30622.5 -> timeFrac = 0.5):
+    // custom linear curve yields progress = 0.50 (Layer 1 ATO curve gives > 0.50)
+    const halfway = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30165 + (31080 - 30165) * 0.5,
+    })!;
+    expect(halfway.status).toBe("IN_TRANSIT");
+    expect(halfway.progress).toBeCloseTo(0.5, 2);
+
+    // Explicit GTFS/RT hold (departureDelaySec: 180 > arrival) still holds past calibrated 45s
+    const rtHold = deriveTrainPosition(
+      calibratedData,
+      {
+        trips: {
+          "B-W-04": {
+            tripId: "B-W-04",
+            stopTimeUpdates: [{ stopIndex: 1, arrivalDelaySec: 0, departureDelaySec: 180 }],
+          },
+        },
+      },
+      "B-W-04",
+      { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30120 + 100 },
+    )!;
+    expect(rtHold.status).toBe("AT_STATION");
+
+    // samples: 2 (< 3) on MCAR->19TH falls back to Layer 1 hub dwell (36s, so +35s is still AT_STATION)
+    const lowSamplesMcar = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29040 + 35,
+    })!;
+    expect(lowSamplesMcar.status).toBe("AT_STATION");
+  });
+
+  it("applies bounded timetable-padding compensation and clamps progress <= 0.98 until arrival", () => {
+    // B-W-04: BAYF dep=30150 (with calibrated originDwellSec: 30), WOAK arr=31080 -> scheduledSpan=930s.
+    // Suppose empirical medianRunSec is 744s (20% faster due to timetable padding), with samples: 25 (full confidence).
+    const linearCurve = Array.from({ length: 21 }, (_, i) => i / 20);
+    const paddedData = {
+      ...data,
+      segmentProfiles: {
+        generatedAt: "2026-12-06T00:00:00Z",
+        segments: {
+          "BAYF->WOAK": {
+            medianRunSec: 744,
+            scheduledRunSec: 930,
+            originDwellSec: 30,
+            curve: linearCurve,
+            samples: 25,
+            source: "log-calibrated" as const,
+          },
+        },
+      },
+    };
+
+    // At 372s into the 930s scheduled segment (50% of 744s effectiveSpan, vs only 40% of 930s):
+    const mid = deriveTrainPosition(paddedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30150 + 372,
+    })!;
+    expect(mid.status).toBe("IN_TRANSIT");
+    expect(mid.progress).toBeCloseTo(0.5, 2);
+
+    // At 800s into the 930s segment (past 744s effectiveSpan, before 930s arrival):
+    // progress MUST be strictly clamped <= 0.98 until arrSec clears!
+    const nearEnd = deriveTrainPosition(paddedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30150 + 800,
+    })!;
+    expect(nearEnd.status).toBe("IN_TRANSIT");
+    expect(nearEnd.nextStationId).toBe("WOAK");
+    expect(nearEnd.progress).toBeLessThanOrEqual(0.98);
+    expect(nearEnd.progress).toBe(0.98);
+    expect(nearEnd.speedMps).toBe(0);
+
+    // Once arrSec (31080) arrives, train transitions cleanly to AT_STATION at WOAK
+    const arrived = deriveTrainPosition(paddedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 31080,
+    })!;
+    expect(arrived.status).toBe("AT_STATION");
+    expect(arrived.nextStationId).toBe("WOAK");
+
+    // Active mid-segment downstream delay (+300s at WOAK) must NOT compress span via padding compensation
+    const midDelayed = deriveTrainPosition(
+      paddedData,
+      {
+        trips: {
+          "B-W-04": {
+            tripId: "B-W-04",
+            stopTimeUpdates: [{ stopIndex: 2, arrivalDelaySec: 300, departureDelaySec: 300 }],
+          },
+        },
+      },
+      "B-W-04",
+      { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30150 + 372 },
+    )!;
+    expect(midDelayed.status).toBe("IN_TRANSIT");
+    expect(midDelayed.progress).toBeLessThan(0.4);
   });
 });

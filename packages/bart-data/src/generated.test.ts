@@ -7,6 +7,8 @@ import {
   lineSchema,
   meta,
   metaSchema,
+  segmentProfiles,
+  segmentProfilesSchema,
   shapes,
   shapesSchema,
   stations,
@@ -31,6 +33,8 @@ describe("generated dataset", () => {
     shapesSchema.parse(shapes);
     transferRuleSchema.array().parse(transfers);
     metaSchema.parse(meta);
+    segmentProfilesSchema.parse(segmentProfiles);
+    expect(Buffer.byteLength(JSON.stringify(segmentProfiles), "utf8")).toBeLessThan(25 * 1024);
   });
 
   it("matches the counts recorded in meta", () => {

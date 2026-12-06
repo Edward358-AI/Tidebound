@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "refresh": "tsx src/pipeline/refresh.ts",
-    "check-schedule": "tsx src/pipeline/check-schedule.ts"
+    "check-schedule": "tsx src/pipeline/check-schedule.ts",
+    "calibrate-profiles": "tsx src/pipeline/calibrate-profiles.ts"
   },
   "dependencies": {
     "zod": "^3.24.1"
@@ -25,6 +26,7 @@
     "@types/node": "^24.0.0",
     "eslint": "^9.9.0",
     "fflate": "^0.8.2",
+    "gtfs-realtime-bindings": "^3.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.5.0",
     "vitest": "^3.0.0"

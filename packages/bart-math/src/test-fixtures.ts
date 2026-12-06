@@ -503,6 +503,7 @@ export function getRealBartStaticData(): BartStaticData {
     fares: bartData.fares,
     shapes: bartData.shapes,
     transfers: bartData.transfers,
+    segmentProfiles: bartData.segmentProfiles,
   };
 }
 

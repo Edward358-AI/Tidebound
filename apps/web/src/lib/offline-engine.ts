@@ -1,6 +1,7 @@
 import {
   fares,
   lines,
+  segmentProfiles,
   shapes,
   stations,
   timetable,
@@ -36,6 +37,7 @@ const staticData: BartStaticData = {
   fares,
   shapes,
   transfers,
+  segmentProfiles,
 };
 
 export function estimateDeparturesOffline(
