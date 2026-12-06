@@ -362,7 +362,10 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
   and a personal station/line logbook (computed via pure helpers in `bart-math`; requires
   updating Privacy and Terms before mobile launch). When on-device GPS permission is granted, the
   mobile app's home dashboard (`Live departures` card) also automatically defaults to the nearest
-  station (computed strictly on-device against `bart-data`; the web app stays location-free). It
+  station (computed strictly on-device against `bart-data`; the web app stays location-free),
+  paired with on-device walk-time pacing ("Can I catch this?": `Relax` / `Keep going` / `Hurry` /
+  `Missed` using local GPS/step pace) and home-screen / Apple Watch departure widgets (with line
+  filtering for starred stations). It
   shows the first-launch disclaimer before any permission prompt. Testing requires riding BART in
   person.
 - **Phase 3 free iOS distribution & companion push relay (`iloader` + `push.tidebound.org`):**

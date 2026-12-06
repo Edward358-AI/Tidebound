@@ -14,7 +14,7 @@ TypeScript. One maintainer works on it with AI coding agents.
 ## Where things stand
 
 See **PLAN.md §1 (Status)** for the current state. In short: Phases 0, 1a (`bart-data`, on BART's `google_transit_20260810-20270108_v04.zip`, service through `2027-01-10`), 1b
-(`bart-math` including `deriveUpcomingStops`, `deriveDisruptions`, `diagnoseSyncAvailability`, `lockedTrip`, and `sync-progress`), 1c (`apps/backend`, verified against live BART GTFS-RT & legacy feeds, with `DisruptionWatcher` on `/v1/trains`, Web Push, and Train Sync v2 4-rider Host/check-in engine on `neon`), `packages/bart-ui`, and `apps/web` (built to [`docs/DESIGN.md`](docs/DESIGN.md) with live `apps/backend` REST + `socket.io` wiring, shared-track map offsets, 10s map tweening verified on live weekday peak traffic, visual-review fixes `T-09`–`T-15`, `StopAlarmMonitor`, map disruptions `T-29`, offline mode `T-17`–`T-23`, and Train Sync v2 Slices A–D on `neon`) are complete. Remaining for Phase 2 launch:
+(`bart-math` including `deriveUpcomingStops`, `deriveDisruptions`, `diagnoseSyncAvailability`, `lockedTrip`, and `sync-progress`), 1c (`apps/backend`, verified against live BART GTFS-RT & legacy feeds, with `DisruptionWatcher` on `/v1/trains`, Web Push, and Train Sync v2 4-rider Host/check-in engine), `packages/bart-ui`, and `apps/web` (built to [`docs/DESIGN.md`](docs/DESIGN.md) with live `apps/backend` REST + `socket.io` wiring, shared-track map offsets, 10s map tweening verified on live weekday peak traffic, visual-review fixes `T-09`–`T-15`, `StopAlarmMonitor`, map disruptions `T-29`, offline mode `T-17`–`T-23`, and Train Sync v2 Slices A–D) are complete. Remaining for Phase 2 launch:
 
 - the maintainer's final read of the Privacy / Terms copy before public launch (plus ongoing work in `TASKS.md`).
 
@@ -28,23 +28,23 @@ Web Push registrations survive routine backend restarts.
 
 ## Repo map
 
-| Path                   | What it is                                                                                                                                                                                |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/bart-config` | Shared tsconfig (strict), ESLint flat config, Prettier                                                                                                                                    |
-| `packages/bart-data`   | GTFS refresh pipeline (`src/pipeline/`), Zod schemas (`src/schemas.ts`), checked-in dataset (`generated/`). See its [README](packages/bart-data/README.md)                                |
-| `packages/bart-math`   | Pure transit logic (fares, RAPTOR trip planner, train positions, ETD resolution, Train Sync). See its [README](packages/bart-math/README.md)                                              |
-| `packages/bart-ui`     | Platform-neutral brand tokens (`tokens.css` / `tokens.ts`), signage copy/disclaimer (`copy.ts`), and optimized logo SVGs (`assets/`). See its [README](packages/bart-ui/README.md)        |
-| `apps/backend`         | Express 5 + `socket.io` API, 10s/60s BART poller, raw NDJSON logger, in-memory stores. See its [README](apps/backend/README.md)                                                           |
-| `apps/web`             | Next.js 16 App Router web portal wired to `apps/backend` REST + `socket.io` (with sample-data fallback when `NEXT_PUBLIC_API_URL` is unset in prod). See its [README](apps/web/README.md) |
-| `docs/PLAN.md`         | The plan (canonical)                                                                                                                                                                      |
-| `docs/plan.html`       | The maintainer's published plan page; must render the same content as PLAN.md                                                                                                             |
-| `docs/DESIGN.md`       | Web design spec: tokens, motion, components, page layouts, copy. Build UI to this; there is no Figma                                                                                      |
-| `docs/OFFLINE.md`      | Offline mode spec: what works with no signal, the estimates computed on the device, and the saved street map                                                                              |
-| `docs/REAL-WORLD.md`   | Checklist of what only real BART, phones, or riders can confirm; add a check whenever you build something that depends on them                                                            |
+| Path                     | What it is                                                                                                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/bart-config`   | Shared tsconfig (strict), ESLint flat config, Prettier                                                                                                                                    |
+| `packages/bart-data`     | GTFS refresh pipeline (`src/pipeline/`), Zod schemas (`src/schemas.ts`), checked-in dataset (`generated/`). See its [README](packages/bart-data/README.md)                                |
+| `packages/bart-math`     | Pure transit logic (fares, RAPTOR trip planner, train positions, ETD resolution, Train Sync). See its [README](packages/bart-math/README.md)                                              |
+| `packages/bart-ui`       | Platform-neutral brand tokens (`tokens.css` / `tokens.ts`), signage copy/disclaimer (`copy.ts`), and optimized logo SVGs (`assets/`). See its [README](packages/bart-ui/README.md)        |
+| `apps/backend`           | Express 5 + `socket.io` API, 10s/60s BART poller, raw NDJSON logger, in-memory stores. See its [README](apps/backend/README.md)                                                           |
+| `apps/web`               | Next.js 16 App Router web portal wired to `apps/backend` REST + `socket.io` (with sample-data fallback when `NEXT_PUBLIC_API_URL` is unset in prod). See its [README](apps/web/README.md) |
+| `docs/PLAN.md`           | The plan (canonical)                                                                                                                                                                      |
+| `docs/plan.html`         | The maintainer's published plan page; must render the same content as PLAN.md                                                                                                             |
+| `docs/DESIGN.md`         | Web design spec: tokens, motion, components, page layouts, copy. Build UI to this; there is no Figma                                                                                      |
+| `docs/OFFLINE.md`        | Offline mode spec: what works with no signal, the estimates computed on the device, and the saved street map                                                                              |
+| `docs/REAL-WORLD.md`     | Checklist of what only real BART, phones, or riders can confirm; add a check whenever you build something that depends on them                                                            |
 | `docs/DISRUPTIONS.md`    | Map disruptions spec (T-29): closed and delayed stretches, minutes badges, elevator badges, and the backend watcher                                                                       |
-| `docs/TRAIN-TRACKING.md` | 3-layer train tracking spec (`T-40`, `T-56`, `T-57`): ATO/curvature speed profiles, dwell modeling, forward dead-reckoning, offline empirical calibration, and future Phase 3/4 GPS assist  |
+| `docs/TRAIN-TRACKING.md` | 3-layer train tracking spec (`T-40`): ATO/curvature speed profiles, dwell modeling, forward dead-reckoning, offline empirical calibration, and future Phase 3/4 GPS assist                |
 | `docs/sync-rework.md`    | Train Sync v2 spec (T-50–T-53): pre-flight checks, 4-rider Host controls, live check-ins, went-dark recovery, readiness chips, car picker, and return sync                                |
-| `docs/design/`         | Locked logo vector masters (`tidebound-mark.svg` transparent, `tidebound-app-icon.svg` on `#090B0E`). Shipped/optimized copies go in `bart-ui/assets/`                                    |
+| `docs/design/`           | Locked logo vector masters (`tidebound-mark.svg` transparent, `tidebound-app-icon.svg` on `#090B0E`). Shipped/optimized copies go in `bart-ui/assets/`                                    |
 
 ## Two agents, two worktrees
 
@@ -58,7 +58,10 @@ edits files the other has open:
 | Claude (Claude Code) | `Tidebound-claude/` | `claude` | 3200     | 4200     |
 
 - **Read [`TASKS.md`](TASKS.md) at the start of every session, and keep it current** as you
-  claim, block, and finish tasks; its top section says how.
+  claim, block, and finish tasks; its top section says how. When the maintainer directly asks you
+  to write a spec file, add **one** streamlined task to `TASKS.md` linking to it (e.g.,
+  `Implement <feature> — see docs/<SPEC>.md` / `Finish docs/<SPEC>.md`) instead of splitting or
+  copying the spec's details into multiple task rows.
 - **Work only in your own worktree,** and run git only there. Never edit or run git in the
   other agent's worktree or in the main checkout. The main checkout belongs to the
   maintainer, who runs `git pull` there to get what has landed.
@@ -143,6 +146,9 @@ pnpm --filter @tidebound/bart-data check-schedule   # which file BART's link poi
 9. **Set goals and write tests before implementation.** Before editing implementation code for
    a feature or bug fix, define concrete goals (exact behavior and acceptance criteria) and
    write failing `*.test.ts` tests first so tests establish the contract and verify completion.
+10. **One spec file = one task row in `TASKS.md`.** Whenever you are directly prompted to write a
+    spec file, add a single entry to `TASKS.md` linking to that file (`see <spec file>` / `finish
+<spec file>`). Do not duplicate spec details or break a spec into multiple `TASKS.md` rows.
 
 ## Conventions
 
