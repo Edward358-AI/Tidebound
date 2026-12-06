@@ -64,6 +64,7 @@ pnpm dev
 | `pnpm check`        | lint + typecheck + test + build (CI mirror)                                                                    |
 | `pnpm format`       | Prettier write                                                                                                 |
 | `pnpm refresh-data` | Download BART's GTFS feed and regenerate `bart-data` (a daily GitHub job does this when BART posts a new file) |
+| `pnpm --filter @tidebound/bart-data calibrate-profiles` | Offline Pass A/B compiler generating `segment-profiles.json` from local NDJSON logs and `.gpx`/`.json` traces (`--traces`, `--align-logs`) |
 
 ## Data sources
 
@@ -80,7 +81,7 @@ APIs directly.
 
 - [x] **Phase 0** — monorepo scaffold (Turborepo, shared configs, CI)
 - [x] **Phase 1** — `bart-data` pipeline ✅ (BART's `_v04` schedule file), `bart-math` core ✅, `apps/backend` polling engine + REST + `socket.io` sync ✅ _(verified against live BART feeds)_
-- [ ] **Phase 2** — web portal (`bart-ui` ✅ + `apps/web` wired to `apps/backend` REST + `socket.io` ✅ + self-hosted street map ✅ + live at [tidebound.org](https://tidebound.org) ✅ + backend on Northflank ✅ + offline mode ✅ + Train Sync v2 `T-50`–`T-53` ready on `neon`; ride verification pending, see [`docs/OFFLINE.md`](docs/OFFLINE.md))
+- [ ] **Phase 2** — web portal (`bart-ui` ✅ + `apps/web` wired to `apps/backend` REST + `socket.io` ✅ + self-hosted street map ✅ + live at [tidebound.org](https://tidebound.org) ✅ + backend on Northflank ✅ + offline mode ✅ + Train Sync v2 `T-50`–`T-53` ✅ + high-accuracy train tracking Layers 1–2 `T-40`/`T-56` on `neon`; ride verification pending, see [`docs/OFFLINE.md`](docs/OFFLINE.md) and [`docs/TRAIN-TRACKING.md`](docs/TRAIN-TRACKING.md))
 - [ ] **Phase 3** — mobile app (background geofencing, automated sync, push)
 - [ ] **Phase 4** — optimization (field tuning, learned data from logged feeds)
 

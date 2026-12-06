@@ -92,10 +92,11 @@ These have a date attached, so do them first.
     *(2026-12-05 note: live Fruitvale/Coliseum field check confirmed `Held (+8m)` and `Held (+9m)`
     fired on held trains once downstream slip accumulated; layovers still to verify.)*
 - [ ] **Train crossing timing & station dwell alignment (`T-40` / `T-56`, `TRAIN-TRACKING.md`)** 🚆
+  - Layers 1 & 2 are implemented (`1ad9ed0`, `a712eb8`, `98fa576`, plus Pass B `.gpx`/`.json` & `--align-logs`); `2026-12-05` `n = 1` Strava GPX baseline (`FTVL → CAST`) established step-down ATO (`68 → 48 → 34 mph`), `33–39 s` dwells, and ETD/GTFS-RT lag bounds. Pending `n > 1` validation rides (`DUBL → CIVC → DBRK → DUBL` and `MLBR ↔ SBRN`):
   - Ride both a padded straight corridor (e.g., Colma → Daly City) and a curved corridor (e.g.,
     Balboa Park → Daly City), plus observe a delayed departure where BART ETD shows `"Leaving"`.
   - Pass if physical opposing-train crossings match map crossings within ~5 s (down from ~15–20 s
-    before Layer 1/2), intermediate stops pause visibly during ~22–32 s dwells instead of sliding
+    before Layer 1/2), intermediate stops pause visibly during ~25–40 s dwells instead of sliding
     through, trains stuck on `"Leaving"` stay pinned at `AT_STATION` until `"Leaving"` clears, and
     tab-wake updates snap cleanly with a quick fade instead of zooming.
 

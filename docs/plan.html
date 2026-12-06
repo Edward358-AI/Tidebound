@@ -311,10 +311,11 @@
     </p>
     <div class="status-strip">
       <span
-        ><strong>Done:</strong> Phase 0, Phase 1a (<code>97a3bb6</code>, BART's
-        <code>_v04</code> file), Phase 1b (<code>05a217a</code> + Train Sync v2), Phase 1c
+        ><strong>Done:</strong> Phase 0, Phase 1a (<code>97a3bb6</code> / <code>98fa576</code>,
+        BART's <code>_v04</code> file + <code>segment-profiles.json</code>), Phase 1b
+        (<code>05a217a</code> + Train Sync v2 + <code>T-40</code>/<code>T-56</code>), Phase 1c
         (live-verified), <code>bart-ui</code> + <code>apps/web</code> (offline mode + Train Sync v2
-        Slices A–D on <code>neon</code>)</span
+        Slices A–D + dead-reckoning <code>T-40</code> on <code>neon</code>)</span
       >
       <span><strong>Next:</strong> Maintainer final Privacy / Terms read &amp; merge review</span>
       <span><strong>Target:</strong> web app live by Jan 10, 2027</span>
@@ -384,39 +385,44 @@
         <tr>
           <td>Phase 1a: GTFS data pipeline (<code>bart-data</code>)</td>
           <td class="state-done">
-            Done (BART's <code>_v04</code> file, service through Jan 10, 2027)
+            Done (BART's <code>_v04</code> file, service through Jan 10, 2027;
+            <code>segment-profiles.json</code> + Pass A/B <code>calibrate-profiles</code>
+            <code>T-56</code>)
           </td>
-          <td><code>97a3bb6</code> · Sept 22 / Dec 3, 2026</td>
+          <td><code>97a3bb6</code> / <code>98fa576</code> · Dec 5, 2026</td>
         </tr>
         <tr>
           <td>Phase 1b: transit logic (<code>bart-math</code>)</td>
           <td class="state-done">
             Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> /
             <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
-            <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>, and
-            <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>)
+            <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
+            <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>, and
+            <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
+            <code>T-40</code>/<code>T-56</code>)
           </td>
-          <td><code>05a217a</code> · Nov 19 / Dec 4, 2026</td>
+          <td><code>05a217a</code> / <code>1ad9ed0</code> · Dec 5, 2026</td>
         </tr>
         <tr>
           <td>Phase 1c: backend engine</td>
           <td class="state-done">
             Done (live BART feeds verified; <code>upcomingStops</code>,
-            <code>DisruptionWatcher</code>, held-train detection, Web Push, and Train Sync v2
-            5-rider Host/check-in engine on <code>neon</code>)
+            <code>DisruptionWatcher</code>, stuck-<code>"Leaving"</code> held-train detection,
+            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push, and Train
+            Sync v2 5-rider Host/check-in engine)
           </td>
-          <td>Dec 4, 2026</td>
+          <td>Dec 5, 2026</td>
         </tr>
         <tr>
           <td>Phase 2: web portal (<code>apps/web</code>)</td>
           <td class="state-done">
-            Live (<code>apps/backend</code> REST + <code>socket.io</code>, stop alarms, 10s map
-            tweening, T-09–T-15 visual fixes, shared-track offsets, peak crowding, map disruptions
-            <code>T-29</code>, <code>Held (+Nm)</code> <code>T-32</code>, offline mode
-            <code>T-17</code>–<code>T-23</code>; Train Sync v2 Slices A–D ready on
-            <code>neon</code>)
+            Live (<code>apps/backend</code> REST + <code>socket.io</code>, stop alarms, forward
+            dead-reckoning + wake snap/fade &amp; micro-location <code>T-40</code>, T-09–T-15 visual
+            fixes, shared-track offsets, peak crowding, map disruptions <code>T-29</code>,
+            <code>Held (+Nm)</code> <code>T-32</code>, offline mode
+            <code>T-17</code>–<code>T-23</code>; Train Sync v2 Slices A–D)
           </td>
-          <td>Dec 4, 2026</td>
+          <td>Dec 5, 2026</td>
         </tr>
         <tr>
           <td>Web deploy</td>
@@ -747,15 +753,19 @@
       <code>deriveTrainPositions(data, overlay, now)</code> and
       <code>deriveTrainPosition(data, overlay, tripId, now)</code>. Positions are never stored;
       they're recomputed from timetable + overlay + clock, and the full active set is derived on
-      every snapshot. Currently between stations, position uses elapsed fraction of travel time along
-      the GTFS shape (with a 500m linear fallback for bus bridges and out-of-shape legs), so it's
-      approximate; <code>docs/TRAIN-TRACKING.md</code> specifies the upgrade path (<code>T-40</code>
-      Layer 1 curvature/ATO speed profiles, modeled intermediate dwell, client forward dead-reckoning,
-      and micro-location labels; <code>T-56</code> Layer 2 offline-compiled calibration profiles).
-      <code>trip_id</code> is the train's identity for riders.
+      every snapshot. Implemented with <code>docs/TRAIN-TRACKING.md</code> Layers 1–2
+      (<code>T-40</code> / <code>T-56</code>): precomputed curvature/ATO <code>d(t)</code> speed
+      profiles (<code>kinematics.ts</code>), modeled intermediate dwells (<code>30 s</code> /
+      <code>36 s</code>, overridden by calibrated <code>originDwellSec</code>), 3-phase ETD
+      &ldquo;Leaving&rdquo; + GTFS-RT <code>stopTimeUpdate[0]</code> berth pins, first-clear
+      <code>observedDepartures</code>, same-track <code>&gt;= 220 m</code> non-overtaking clamps,
+      <code>formatTrainMicroLocation</code>, and bounded timetable-padding compensation from
+      <code>segment-profiles.json</code> mapped along GTFS track shapes (with a 500 m linear
+      fallback for bus bridges and out-of-shape legs). All positions carry
+      <code>approximate: true</code>. <code>trip_id</code> is the train's identity for riders.
       <code>deriveScheduledDepartures(data, overlay, { stationId, now, lineIds? })</code> lists a
       station's upcoming departures from the timetable with delays applied. It fills the OAK
-      connector's board, which BART's ETD countdowns leave empty, and will back offline mode.
+      connector's board, which BART's ETD countdowns leave empty, and backs offline mode.
     </li>
     <li>
       <strong>Arrival resolution:</strong> <code>resolveDeparture(data, overlay, params)</code> and
@@ -1079,6 +1089,56 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 5, 2026</div>
   <ul>
+    <li>
+      Implemented High-Accuracy Train Tracking Layers 1 &amp; 2 (<code>T-40</code> &amp;
+      <code>T-56</code>, <code>docs/TRAIN-TRACKING.md</code>) across <code>bart-data</code>,
+      <code>bart-math</code>, <code>apps/backend</code>, and <code>apps/web</code> (with
+      <code>T-57</code> Layer 3 remaining on the Phase 3/4 roadmap):
+      <ul>
+        <li>
+          <strong>Layer 1A (<code>1ad9ed0</code>, <code>bart-math</code> + <code>apps/backend</code>):</strong>
+          added <code>kinematics.ts</code> (<code>solveAtoMotionCurve</code>,
+          <code>getSegmentMotionCurve</code>, <code>evaluateMotionCurve</code>,
+          <code>formatTrainMicroLocation</code>), <code>30 s</code> / <code>36 s</code>
+          station-tier intermediate dwells, 3-phase ETD &ldquo;Leaving&rdquo; + GTFS-RT
+          <code>stopTimeUpdate[0]</code> berth pins (<code>etdPinnedStations</code>), first-clear
+          <code>observedDepartures</code> (<code>11 s</code> <code>departureClearOffsetSec</code>
+          default), stuck-&ldquo;Leaving&rdquo; <code>Held</code> detection in
+          <code>DisruptionWatcher</code> / <code>deriveHeldTrains</code>, same-track
+          <code>&gt;= 220 m</code> non-overtaking clamps, and optional
+          <code>speedMps</code>/<code>computedAtMs</code> on <code>TrainPosition</code>.
+        </li>
+        <li>
+          <strong>Layer 1B (<code>a712eb8</code>, <code>apps/web</code>):</strong> upgraded
+          <code>MapCanvas.tsx</code> and <code>track-snap.ts</code> to forward dead-reckon along
+          <code>StitchedTrack</code> (<code>12 s</code> cap, clamped at <code>nextStationId</code>)
+          with <code>1.5 s</code> poll-correction blending, instant snap + <code>350 ms</code>
+          micro-fade on tab wake (<code>&gt; 15 s</code> gap), and micro-location labels in
+          <code>MapView.tsx</code>.
+        </li>
+        <li>
+          <strong>Layer 2A (<code>98fa576</code>, <code>bart-data</code> + <code>bart-math</code>):</strong>
+          added <code>segmentProfileSchema</code> / <code>segmentProfilesSchema</code>, Pass A
+          streaming NDJSON log calibrator (<code>calibrate-profiles.ts</code>) generating
+          checked-in 23.6 KB <code>generated/segment-profiles.json</code> (<code>84/101</code>
+          calibrated rail segments), and bounded timetable-padding compensation
+          (<code>&lt;= 0.98</code> clamp) in <code>positions.ts</code>.
+        </li>
+        <li>
+          <strong>Layer 2B (<code>neon</code>, <code>bart-data</code> + <code>.gitignore</code>):</strong>
+          extended <code>calibrate-profiles.ts</code> with <code>--traces &lt;dir-or-file&gt;</code>
+          Pass B <code>.gpx</code>/<code>.json</code> ingestion (<code>accuracyM &lt;= 30</code>,
+          <code>&lt;= 100 m</code> on-track snap, <code>&lt;= 15 s</code> gaps,
+          <code>&lt;= 1.35 * medianRunSec</code>, <code>samples &gt;= 3</code> point-wise median
+          monotonic 21-sample <code>gps-calibrated</code> curves while preserving Pass A + Layer 1
+          physics on underground segments) and <code>--align-logs</code> paired NDJSON lag
+          cross-alignment summary (<code>v &lt; 0.5 m/s</code> dwell, ETD &ldquo;Leaving&rdquo;
+          onset lead, and <code>departureClearOffsetSec</code>). <code>.gitignore</code> ignores
+          <code>*.gpx</code>, <code>*.trace.json</code>, and <code>traces/</code>, and
+          <code>apps/web</code> remains 100% free of geolocation UI.
+        </li>
+      </ul>
+    </li>
     <li>
       Drafted 3-layer high-accuracy train tracking specification (<code>docs/TRAIN-TRACKING.md</code>)
       and updated Phase 2/3/4 roadmap (<code>T-40</code>, <code>T-56</code>, <code>T-57</code>):

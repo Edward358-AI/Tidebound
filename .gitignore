@@ -21,6 +21,11 @@ pnpm-debug.log*
 logs/
 *.ndjson
 
+# raw GPS trace exports (docs/TRAIN-TRACKING.md §4.4)
+*.gpx
+*.trace.json
+traces/
+
 # self-hosted map tiles (large; hosted separately, see docs/DESIGN.md §11.5)
 *.pmtiles
 apps/web/public/map/maplibre-gl-worker.mjs
