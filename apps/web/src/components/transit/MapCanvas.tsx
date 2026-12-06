@@ -34,9 +34,9 @@ import { readSpaSlice, subscribeSpaStateReset, type MapViewportState } from "@/l
 import { usePreferences } from "@/lib/preferences";
 import { serverNowMs } from "@/lib/server-clock";
 import {
-  CORRECTION_BLEND_MS,
   evalTrainDeadReckoning,
   extrapolateTrainAlongTrack,
+  MAX_BLEND_DISTANCE_METERS,
   prepareTrainCorrection,
   snapTrainToTrack,
 } from "@/lib/track-snap";
@@ -400,7 +400,6 @@ export function MapAttribution({ className }: { className?: string }) {
   );
 }
 
-const SNAP_DISTANCE_METERS = 2_000;
 const WAKE_SNAP_GAP_MS = 15_000;
 const WAKE_FADE_MS = 350;
 const WAKE_FADE_START_OPACITY = 0.25;
@@ -879,14 +878,16 @@ export function MapCanvas({
     const startMap = new Map(renderedTrainsRef.current.map((t) => [t.tripId, t]));
     const forceSnap = renderedTrainsRef.current.length === 0 || isWakeSnap;
     const prepared = snappedTrains.map((next) =>
-      prepareTrainCorrection(startMap.get(next.tripId), next, nowServerMs, SNAP_DISTANCE_METERS, {
-        forceSnap,
-      }),
+      prepareTrainCorrection(
+        startMap.get(next.tripId),
+        next,
+        nowServerMs,
+        MAX_BLEND_DISTANCE_METERS,
+        { forceSnap },
+      ),
     );
 
-    const frame0 = prepared.map((entry) =>
-      evalTrainDeadReckoning(entry, nowServerMs, 0, CORRECTION_BLEND_MS),
-    );
+    const frame0 = prepared.map((entry) => evalTrainDeadReckoning(entry, nowServerMs, 0));
     applyPositions(frame0.map((r) => r.train));
 
     if (isWakeSnap && snappedTrains.length > 0) {
@@ -907,7 +908,7 @@ export function MapCanvas({
       const elapsedMs = now - startTime;
       const frameServerMs = serverNowMs();
       const results = prepared.map((entry) =>
-        evalTrainDeadReckoning(entry, frameServerMs, elapsedMs, CORRECTION_BLEND_MS),
+        evalTrainDeadReckoning(entry, frameServerMs, elapsedMs),
       );
       applyPositions(results.map((r) => r.train));
       if (results.some((r) => r.active)) {

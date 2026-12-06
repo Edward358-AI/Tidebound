@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { toServiceClock } from "@tidebound/bart-math";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DepartureBoard } from "@/components/transit/DepartureBoard";
+import type { EnrichedDeparture } from "@/lib/types";
+
+const fixedNowMs = Date.parse("2026-12-06T04:38:10Z");
+const nowServiceSec = toServiceClock(new Date(fixedNowMs)).timeSec;
+
+vi.mock("next/link", () => ({
+  default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("motion/react", () => ({
+  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  LayoutGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  motion: {
+    div: ({
+      children,
+      className,
+    }: {
+      children: React.ReactNode;
+      className?: string;
+    }) => <div className={className}>{children}</div>,
+  },
+}));
+
+vi.mock("@/lib/live-data", () => ({
+  useLiveData: () => ({
+    alerts: [],
+    snapshot: { version: 1, updatedAtMs: fixedNowMs, ageMs: 0, stale: false },
+  }),
+  useLiveDepartures: () => ({
+    departures: [],
+    alerts: [],
+    loading: false,
+    hasLoaded: true,
+    error: null,
+    estimated: false,
+    offlineMode: null,
+    offlineAgeMs: null,
+  }),
+}));
+
+vi.mock("@/lib/preferences", () => ({
+  useClockNowMs: () => fixedNowMs,
+  useElapsedTickSec: () => 0,
+}));
+
+vi.mock("@/lib/motion", () => ({
+  useHydratedReducedMotion: () => true,
+}));
+
+describe("DepartureBoard stale GTFS-RT vs live ETD countdown", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("never lets stale past GTFS-RT departureSec override live ETD >= 1 min into Leaving", () => {
+    const rows: EnrichedDeparture[] = [
+      {
+        id: "dep-1968534",
+        tripId: "1968534",
+        lineId: "orange",
+        destinationStationId: "RICH",
+        destinationName: "Richmond",
+        platformCode: "2",
+        direction: "North",
+        minutes: 3,
+        isLeaving: false,
+        length: 8,
+        delaySec: 131,
+        departureSec: nowServiceSec - 110, // frozen GTFS-RT 110s in the past while live ETD says 3 min
+        realtime: true,
+        fromSchedule: false,
+      },
+      {
+        id: "dep-1968999",
+        tripId: "1968999",
+        lineId: "blue",
+        destinationStationId: "DALY",
+        destinationName: "Daly City",
+        platformCode: "1",
+        direction: "South",
+        minutes: 0,
+        isLeaving: true,
+        length: 6,
+        delaySec: 0,
+        departureSec: nowServiceSec + 10,
+        realtime: true,
+        fromSchedule: false,
+      },
+      {
+        id: "dep-sched-1",
+        tripId: "SCHED-1",
+        lineId: "yellow",
+        destinationStationId: "SFIA",
+        destinationName: "SFO Airport",
+        platformCode: "3",
+        direction: "South",
+        minutes: 1,
+        isLeaving: false,
+        length: 6,
+        delaySec: 0,
+        departureSec: nowServiceSec + 20, // scheduled row <= 30s away still shows Leaving
+        realtime: false,
+        fromSchedule: true,
+      },
+    ];
+
+    render(<DepartureBoard stationId="BAYF" departures={rows} />);
+
+    expect(screen.getByLabelText("Richmond Orange train in 3 minutes, platform 2")).toBeTruthy();
+    expect(screen.getByLabelText("Daly City Blue train leaving now, platform 1")).toBeTruthy();
+    expect(
+      screen.getByLabelText("SFO Airport Yellow train leaving now, platform 3, scheduled time"),
+    ).toBeTruthy();
+  });
+});

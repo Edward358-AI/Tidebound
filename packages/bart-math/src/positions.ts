@@ -386,9 +386,23 @@ function deriveSingleTripPosition(
         const schedSpan = Math.max(60, next.scheduledArrivalSec - stop.scheduledDepartureSec);
         const minSpan = Math.min(30, schedSpan * 0.25);
         if (effArr[i + 1]! - effDep[i]! < minSpan && timeSec < effDep[i]! + schedSpan) {
+          const nextDwell = Math.max(0, effDep[i + 1]! - effArr[i + 1]!);
           effArr[i + 1] = effDep[i]! + schedSpan;
-          if (effDep[i + 1]! < effArr[i + 1]!) {
-            effDep[i + 1] = effArr[i + 1]!;
+          effDep[i + 1] = Math.max(effDep[i + 1]!, effArr[i + 1]! + nextDwell);
+          // Cascade forward monotonically across downstream stops so stale ETAs cannot invert time.
+          for (let k = i + 2; k < stops.length; k++) {
+            const hopSpan = Math.max(
+              0,
+              stops[k]!.scheduledArrivalSec - stops[k - 1]!.scheduledDepartureSec,
+            );
+            const minArr = effDep[k - 1]! + hopSpan;
+            if (effArr[k]! < minArr) {
+              const dwellK = Math.max(0, effDep[k]! - effArr[k]!);
+              effArr[k] = minArr;
+              effDep[k] = Math.max(effDep[k]!, minArr + dwellK);
+            } else {
+              break;
+            }
           }
         }
       }
@@ -473,7 +487,14 @@ function deriveSingleTripPosition(
           progress: 0,
           speedMps: 0,
           computedAtMs: clockEpochMs,
-          delaySec: Math.max(stop.arrivalDelaySec, leavingStop.departureDelaySec),
+          delaySec:
+            pinnedByEtd || pinnedByRt
+              ? Math.max(
+                  stop.arrivalDelaySec,
+                  leavingStop.departureDelaySec,
+                  Math.round(timeSec - leavingStop.scheduledDepartureSec),
+                )
+              : Math.max(stop.arrivalDelaySec, leavingStop.departureDelaySec),
           etaNextSec: 0,
           realtime: isRealtime && !touchesUnmatched,
           approximate: true,
@@ -554,7 +575,10 @@ function deriveSingleTripPosition(
           progress,
           speedMps,
           computedAtMs: clockEpochMs,
-          delaySec: toStop.arrivalDelaySec,
+          delaySec: Math.max(
+            toStop.arrivalDelaySec,
+            Math.round(arrSec - toStop.scheduledArrivalSec),
+          ),
           etaNextSec: Math.max(0, arrSec - timeSec),
           realtime: isRealtime && !touchesUnmatched,
           approximate: true,

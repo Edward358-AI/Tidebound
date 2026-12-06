@@ -431,5 +431,53 @@ describe("track-snap", () => {
         ).snapped,
       ).toBe(true);
     });
+
+    it("caps correction blend catch-up speed by extending duration and snapping jumps above 350m", async () => {
+      const mod = await import("./track-snap");
+      const baseMs = 4_000_000;
+      // 111 m jump: adaptive blendDurationMs > 1500 ms (up to MAX_CORRECTION_BLEND_MS) so it doesn't rocket
+      const prev111 = { lineId: "orange", lat: 37.68, lng: -122.1, bearingDeg: 0 };
+      const next111 = {
+        lineId: "orange",
+        lat: 37.681,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 20,
+        computedAtMs: baseMs,
+      };
+      const prep = prepareTrainCorrection(
+        prev111,
+        next111,
+        baseMs,
+        mod.MAX_BLEND_DISTANCE_METERS,
+        undefined,
+        tracks,
+        stationCoords,
+      );
+      expect(prep.snapped).toBe(false);
+      expect(prep.blendDurationMs).toBeGreaterThan(CORRECTION_BLEND_MS);
+      expect(prep.blendDurationMs).toBeLessThanOrEqual(mod.MAX_CORRECTION_BLEND_MS);
+
+      // Omitting blendDurationMs uses adaptive duration (still blending at 1500ms, done at blendDurationMs)
+      const at1500 = evalTrainDeadReckoning(prep, baseMs + 1_500, 1_500, undefined, tracks, stationCoords);
+      const targetAt1500 = extrapolateTrainAlongTrack(next111, baseMs + 1_500, tracks, stationCoords);
+      expect(at1500.train.lat).toBeLessThan(targetAt1500.lat - 0.0001);
+
+      // > 350m jump (e.g. 445m late station clear) snaps immediately under MAX_BLEND_DISTANCE_METERS
+      const next445 = { ...next111, lat: 37.684 };
+      expect(
+        prepareTrainCorrection(
+          prev111,
+          next445,
+          baseMs,
+          mod.MAX_BLEND_DISTANCE_METERS,
+          undefined,
+          tracks,
+          stationCoords,
+        ).snapped,
+      ).toBe(true);
+    });
   });
 });

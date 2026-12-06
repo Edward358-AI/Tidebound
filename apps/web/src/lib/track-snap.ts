@@ -9,6 +9,9 @@ const STITCH_TOLERANCE_M = 10;
 export const MAX_TRACK_SNAP_M = 150;
 export const MAX_EXTRAPOLATION_SEC = 12;
 export const CORRECTION_BLEND_MS = 1_500;
+export const MAX_CORRECTION_BLEND_MS = 6_000;
+export const MAX_BLEND_EXTRA_SPEED_MPS = 25;
+export const MAX_BLEND_DISTANCE_METERS = 350;
 export const HELD_STOP_SEC = 240;
 const REVERSAL_DELTA_DEG = 135;
 
@@ -420,6 +423,7 @@ export interface PreparedTrainCorrection<T extends DeadReckonTrain> {
   residualLat: number;
   residualLng: number;
   prevBearingDeg: number;
+  blendDurationMs?: number;
   snapped: boolean;
 }
 
@@ -474,6 +478,12 @@ export function prepareTrainCorrection<
     }
   }
 
+  const blendDurationForDist = (distM: number): number =>
+    Math.min(
+      MAX_CORRECTION_BLEND_MS,
+      Math.max(CORRECTION_BLEND_MS, Math.round(((2 * distM) / MAX_BLEND_EXTRA_SPEED_MPS) * 1000)),
+    );
+
   if (target.track) {
     const projPrev = projectOntoTrack(target.track, prev.lat, prev.lng);
     if (projPrev && projPrev.perpDistM <= MAX_TRACK_SNAP_M) {
@@ -489,6 +499,7 @@ export function prepareTrainCorrection<
         residualLat: 0,
         residualLng: 0,
         prevBearingDeg: prev.bearingDeg,
+        blendDurationMs: blendDurationForDist(trackDistM),
         snapped: deltaAlongM === 0,
       };
     }
@@ -502,24 +513,27 @@ export function prepareTrainCorrection<
     residualLat,
     residualLng,
     prevBearingDeg: prev.bearingDeg,
+    blendDurationMs: blendDurationForDist(straightDistM),
     snapped: residualLat === 0 && residualLng === 0,
   };
 }
 
 /**
  * Evaluate a train's live dead-reckoned position at `nowMs` combined with ease-out decay
- * of any poll-correction residual over `blendDurationMs`.
+ * of any poll-correction residual over `blendDurationMs` (defaults to prepared adaptive duration).
  */
 export function evalTrainDeadReckoning<T extends DeadReckonTrain>(
   prepared: PreparedTrainCorrection<T>,
   nowMs: number,
   blendElapsedMs: number,
-  blendDurationMs: number = CORRECTION_BLEND_MS,
+  blendDurationMs?: number,
   tracks: ReadonlyMap<string, StitchedTrack> = getStitchedTracks(),
   stationCoords: ReadonlyMap<string, readonly [number, number]> = getStationCoords(),
 ): { train: T; active: boolean } {
   const target = evaluateTrainDeadReckoning(prepared.next, nowMs, tracks, stationCoords);
-  const t = blendDurationMs > 0 ? Math.min(1, Math.max(0, blendElapsedMs / blendDurationMs)) : 1;
+  const effectiveDurationMs = blendDurationMs ?? prepared.blendDurationMs ?? CORRECTION_BLEND_MS;
+  const t =
+    effectiveDurationMs > 0 ? Math.min(1, Math.max(0, blendElapsedMs / effectiveDurationMs)) : 1;
   const remainingFrac = (1 - t) * (1 - t);
 
   if (prepared.snapped || remainingFrac <= 0) {

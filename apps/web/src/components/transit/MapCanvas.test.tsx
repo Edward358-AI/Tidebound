@@ -375,10 +375,10 @@ describe("MapCanvas Layer 1B dead-reckoning & Bug 3 wake snap+fade", () => {
     expect(p16.alongM).toBeGreaterThan(pPrev.alongM);
     expect(p16.alongM).toBeLessThan(pTargetAtPoll.alongM);
 
-    // Step past 1500ms: blend is complete and train has advanced forward beyond pTargetAtPoll (+30m at 20 m/s)
-    await stepRaf(1_600);
+    // Step past adaptive 6000ms blend: residual finishes decaying smoothly without rocketing
+    await stepRaf(6_100);
     const cDone = setDataCalls[setDataCalls.length - 1]![0]!.coordinates;
     const pDone = projectOntoTrack(yellowTrack, cDone[1], cDone[0])!;
-    expect(pDone.alongM - pTargetAtPoll.alongM).toBeCloseTo(20 * 1.616, -1);
+    expect(pDone.alongM - pTargetAtPoll.alongM).toBeCloseTo(20 * 6.116, -1);
   });
 });

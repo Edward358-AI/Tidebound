@@ -171,15 +171,30 @@ export function DepartureBoard({
                   <div className={styles.rows}>
                     <AnimatePresence initial={false}>
                       {visibleRows.map((dep, idx) => {
-                        const hasResolvedSec = dep.departureSec > 0 && nowServiceSec !== null;
-                        const secLeft = hasResolvedSec
-                          ? dep.departureSec - nowServiceSec
-                          : dep.minutes * 60;
-                        const minsLeft = hasResolvedSec
-                          ? Math.max(0, Math.round(secLeft / 60))
+                        const isLiveEtd = !dep.fromSchedule && !dep.estimated;
+                        const rawResolvedSecLeft =
+                          dep.departureSec > 0 && nowServiceSec !== null
+                            ? dep.departureSec - nowServiceSec
+                            : null;
+                        // Never let frozen/past GTFS-RT departureSec override live ETD countdowns >= 1 min to Leaving.
+                        const staleRtBehindEtd =
+                          isLiveEtd &&
+                          !dep.isLeaving &&
+                          dep.minutes >= 1 &&
+                          rawResolvedSecLeft !== null &&
+                          rawResolvedSecLeft < (dep.minutes - 1) * 60;
+                        const useResolvedSec = rawResolvedSecLeft !== null && !staleRtBehindEtd;
+                        const secLeft = useResolvedSec ? rawResolvedSecLeft : dep.minutes * 60;
+                        const minsLeft = useResolvedSec
+                          ? isLiveEtd && !dep.isLeaving && dep.minutes >= 1
+                            ? Math.max(1, Math.round(secLeft / 60))
+                            : Math.max(0, Math.round(secLeft / 60))
                           : dep.minutes;
-                        const isLeaving =
-                          dep.isLeaving || (hasResolvedSec ? secLeft <= 30 : dep.minutes === 0);
+                        const isLeaving = isLiveEtd
+                          ? dep.isLeaving || dep.minutes === 0
+                          : useResolvedSec
+                            ? secLeft <= 30
+                            : dep.minutes === 0;
                         const delayText = formatDelay(dep.delaySec);
                         const lineName = lineById.get(dep.lineId)?.name ?? dep.lineId;
                         const minsText = dep.estimated ? `~${minsLeft}` : String(minsLeft);

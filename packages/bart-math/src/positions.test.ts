@@ -8,7 +8,7 @@ import {
   getRealBartStaticData,
   SYNTHETIC_WEEKDAY,
 } from "./test-fixtures";
-import { EMPTY_OVERLAY } from "./types";
+import { EMPTY_OVERLAY, type RealtimeOverlay } from "./types";
 
 describe("deriveTrainPositions (synthetic fixtures)", () => {
   const data = createSyntheticData();
@@ -779,5 +779,51 @@ describe("Layer 2A calibrated segment profiles and timetable-padding compensatio
     )!;
     expect(midDelayed.status).toBe("IN_TRANSIT");
     expect(midDelayed.progress).toBeLessThan(0.4);
+  });
+});
+
+describe("Observed-departure downstream cascade and effective delaySec regressions", () => {
+  const data = createSyntheticData();
+
+  it("cascades observedDepartures monotonically so trains never teleport onto stale downstream stops and surfaces real delaySec", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    // Y-S-04: MCAR (29040), 19TH (29280), WOAK (29640..29676 with 36s hub dwell).
+    // Held at MCAR and physically released at 29610 while BART RT feed stays frozen at +0s/+130s.
+    // Evaluate at timeSec = 29650 (inside stale WOAK dwell [29640, 29676]!).
+    const obsAt29610 = new Map([
+      ["Y-S-04", { stationId: "MCAR", departedAtMs: clockMs(29610 + 11).getTime() }],
+    ]);
+    const staleOverlay: RealtimeOverlay = {
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          stopTimeUpdates: [
+            { stopIndex: 2, arrivalDelaySec: 130, departureDelaySec: 130 },
+            { stopIndex: 3, arrivalDelaySec: 0, departureDelaySec: 0 },
+          ],
+        },
+      },
+    };
+
+    const pos = deriveTrainPosition(data, staleOverlay, "Y-S-04", clockMs(29650), {
+      observedDepartures: obsAt29610,
+      departureClearOffsetSec: 11,
+    })!;
+    expect(pos.status).toBe("IN_TRANSIT");
+    expect(pos.previousStationId).toBe("MCAR");
+    expect(pos.nextStationId).toBe("19TH");
+    // Cascaded 19TH arrival is 29610 + 240 = 29850 vs scheduled 29280 -> +570s late (not frozen +130s)
+    expect(pos.delaySec).toBeGreaterThanOrEqual(570);
+
+    // Held AT_STATION via ETD pin past scheduled departure also surfaces live elapsed lateness
+    const pinnedHeld = deriveTrainPosition(data, staleOverlay, "Y-S-04", clockMs(29520), {
+      etdPinnedStations: new Map([["Y-S-04", "MCAR"]]),
+    })!;
+    expect(pinnedHeld.status).toBe("AT_STATION");
+    expect(pinnedHeld.nextStationId).toBe("MCAR");
+    expect(pinnedHeld.delaySec).toBeGreaterThanOrEqual(480);
   });
 });
