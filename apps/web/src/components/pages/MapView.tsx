@@ -560,7 +560,6 @@ export function MapView() {
     setSelectedStationId(stationId as StationId);
     setSelectedTripId(null);
     setSelectedDisruptionId(null);
-    setFollowedTripId(null);
     setShowAlarm(false);
     setShowList(false);
     setDesktopCollapsed(false);
@@ -578,7 +577,6 @@ export function MapView() {
     setSelectedDisruptionId(disruptionId);
     setSelectedStationId(null);
     setSelectedTripId(null);
-    setFollowedTripId(null);
     setShowAlarm(false);
     setShowList(false);
     setDesktopCollapsed(false);
@@ -590,7 +588,6 @@ export function MapView() {
     setSelectedDisruptionId(disruptionId);
     setSelectedStationId(null);
     setSelectedTripId(null);
-    setFollowedTripId(null);
     setShowAlarm(false);
     setShowList(false);
     setShowDisruptionsMenu(false);
@@ -600,9 +597,20 @@ export function MapView() {
     setFocusDisruptionReq((prev) => ({ id: disruptionId, nonce: (prev?.nonce ?? 0) + 1 }));
   };
 
-  // Clicking empty map, or the selected train again, lets go of the selection.
+  // Clicking the followed train stops following it; clicking elsewhere preserves follow.
   const handleMapClick = (tripId: string | null) => {
     setShowDisruptionsMenu(false);
+    if (tripId && tripId === followedTripId) {
+      setFollowedTripId(null);
+      setResetZoomNonce((n) => n + 1);
+      setSelectedTripId(null);
+      setSelectedStationId(null);
+      setSelectedDisruptionId(null);
+      setShowAlarm(false);
+      setSheetSnap("peek");
+      if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
+      return;
+    }
     if (tripId && tripId !== selectedTripId) {
       handleSelectTrain(tripId);
       return;
@@ -610,7 +618,6 @@ export function MapView() {
     setSelectedTripId(null);
     setSelectedStationId(null);
     setSelectedDisruptionId(null);
-    setFollowedTripId(null);
     setShowAlarm(false);
     setSheetSnap("peek");
     if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;

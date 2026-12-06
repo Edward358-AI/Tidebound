@@ -401,6 +401,7 @@ export function MapAttribution({ className }: { className?: string }) {
 }
 
 const WAKE_SNAP_GAP_MS = 15_000;
+const FOLLOW_DEFAULT_ZOOM = 13;
 const WAKE_FADE_MS = 350;
 const WAKE_FADE_START_OPACITY = 0.25;
 const TRAIN_SYMBOL_LAYERS = ["bart-trains", "bart-trains-top"] as const;
@@ -1011,15 +1012,17 @@ export function MapCanvas({
     if (!train) return;
     map.easeTo({
       center: [train.lng, train.lat],
-      zoom: Math.max(map.getZoom(), 13),
+      zoom: Math.max(map.getZoom(), FOLLOW_DEFAULT_ZOOM),
       padding: panelPadding(desktopPanelWidthRef.current, containerRef.current?.clientWidth),
     });
   }, [map, followedTripId, trains]);
 
-  // Reset camera back to the network overview when stopping train follow.
+  // Step back to default follow zoom only if the user zoomed further in than FOLLOW_DEFAULT_ZOOM.
   useEffect(() => {
     if (!map || !resetZoomNonce) return;
-    map.fitBounds(MAP_BOUNDS, {
+    if (map.getZoom() <= FOLLOW_DEFAULT_ZOOM) return;
+    map.easeTo({
+      zoom: FOLLOW_DEFAULT_ZOOM,
       padding: panelPadding(desktopPanelWidthRef.current, containerRef.current?.clientWidth),
       duration: reduced ? 0 : 450,
     });

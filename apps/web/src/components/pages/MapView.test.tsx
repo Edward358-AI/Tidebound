@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MapView } from "@/components/pages/MapView";
@@ -8,6 +8,13 @@ import type { TrackedTrain } from "@/lib/types";
 let mockTrain: TrackedTrain | null = null;
 let mockAllTrain: TrackedTrain | null = null;
 let mockDetailTrain: TrackedTrain | null = null;
+let mockExtraTrains: TrackedTrain[] = [];
+let lastMapCanvasProps: {
+  followedTripId: string | null;
+  resetZoomNonce?: number;
+  onMapClick: (tripId: string | null) => void;
+  onStationClick?: (stationId: string) => void;
+} | null = null;
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("train=T-MICRO"),
@@ -22,7 +29,15 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@/components/transit/MapCanvas", () => ({
-  MapCanvas: () => <div data-testid="map-canvas" />,
+  MapCanvas: (props: {
+    followedTripId: string | null;
+    resetZoomNonce?: number;
+    onMapClick: (tripId: string | null) => void;
+    onStationClick?: (stationId: string) => void;
+  }) => {
+    lastMapCanvasProps = props;
+    return <div data-testid="map-canvas" />;
+  },
   MapAttribution: () => <span>OSM</span>,
   SHEET_HALF: 0.4,
 }));
@@ -51,7 +66,10 @@ vi.mock("@/lib/live-data", () => ({
     setOffline: vi.fn(),
   }),
   useLiveTrains: () => ({
-    trains: mockAllTrain ?? mockTrain ? [(mockAllTrain ?? mockTrain)!] : [],
+    trains: [
+      ...(mockAllTrain ?? mockTrain ? [(mockAllTrain ?? mockTrain)!] : []),
+      ...mockExtraTrains,
+    ],
     disruptions: [],
     loading: false,
     estimated: false,
@@ -134,6 +152,8 @@ describe("MapView micro-location card copy", () => {
     mockTrain = null;
     mockAllTrain = null;
     mockDetailTrain = null;
+    mockExtraTrains = [];
+    lastMapCanvasProps = null;
   });
 
   it("renders AT_STATION micro-location with platform code", () => {
@@ -206,5 +226,55 @@ describe("MapView micro-location card copy", () => {
     render(<MapView />);
     expect(screen.getAllByText("At West Oakland Platform 2").length).toBeGreaterThan(0);
     expect(screen.queryByText(/in now/i)).toBeNull();
+  });
+
+  it("keeps following across outside/station/other-train clicks and only stops when clicking the followed train", () => {
+    const tMicro = makeTrain({ tripId: "T-MICRO", headsign: "Antioch" });
+    const tOther = makeTrain({
+      tripId: "T-OTHER",
+      lineId: "red",
+      headsign: "Richmond",
+      previousStationId: "SFIA",
+      nextStationId: "SBRN",
+    });
+    mockTrain = tMicro;
+    mockExtraTrains = [tOther];
+
+    render(<MapView />);
+    expect(lastMapCanvasProps?.followedTripId).toBeNull();
+
+    // 1. Follow T-MICRO
+    fireEvent.click(screen.getAllByRole("button", { name: "Follow train" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+
+    // 2. Clicking empty map deselects without stopping follow
+    act(() => {
+      lastMapCanvasProps?.onMapClick(null);
+    });
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+
+    // 3. Clicking a station preserves follow
+    act(() => {
+      lastMapCanvasProps?.onStationClick?.("EMBR");
+    });
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+
+    // 4. Clicking another train shows its card while preserving follow; following it switches follow (1 at a time)
+    act(() => {
+      lastMapCanvasProps?.onMapClick("T-OTHER");
+    });
+    expect(screen.getAllByText("Toward Richmond").length).toBeGreaterThan(0);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Follow train" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-OTHER");
+
+    // 5. Clicking the followed train itself stops following and triggers zoom reset nonce
+    const prevNonce = lastMapCanvasProps?.resetZoomNonce ?? 0;
+    act(() => {
+      lastMapCanvasProps?.onMapClick("T-OTHER");
+    });
+    expect(lastMapCanvasProps?.followedTripId).toBeNull();
+    expect(lastMapCanvasProps?.resetZoomNonce).toBe(prevNonce + 1);
   });
 });

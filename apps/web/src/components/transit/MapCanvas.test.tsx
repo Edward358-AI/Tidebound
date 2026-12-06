@@ -9,6 +9,9 @@ import type { TrackedTrain } from "@/lib/types";
 
 const setDataCalls: Array<{ coordinates: [number, number]; tripId: string }[]> = [];
 const paintCalls: Array<{ layerId: string; prop: string; value: unknown }> = [];
+const fitBoundsCalls: unknown[][] = [];
+const easeToCalls: Array<Record<string, unknown>> = [];
+let mockZoom = 11;
 let reducedMotionMatches = false;
 
 vi.mock("maplibre-gl", () => {
@@ -21,13 +24,17 @@ vi.mock("maplibre-gl", () => {
     remove = vi.fn();
     zoomIn = vi.fn();
     zoomOut = vi.fn();
-    getZoom = () => 11;
+    getZoom = () => mockZoom;
     getMinZoom = () => 9;
     setMinZoom = vi.fn();
     getCenter = () => ({ lng: -122.27, lat: 37.8 });
     cameraForBounds = () => ({ zoom: 9.5 });
-    fitBounds = vi.fn();
-    easeTo = vi.fn();
+    fitBounds = (...args: unknown[]) => {
+      fitBoundsCalls.push(args);
+    };
+    easeTo = (opts: Record<string, unknown>) => {
+      easeToCalls.push(opts);
+    };
     project = ([lng, lat]: [number, number]) => ({ x: lng * 100, y: lat * 100 });
     getCanvas = () => ({ style: { cursor: "" } });
     setMissingStyleImageResolver = vi.fn();
@@ -129,8 +136,11 @@ describe("MapCanvas Layer 1B dead-reckoning & Bug 3 wake snap+fade", () => {
     resetServerClockForTest();
     setDocumentHidden(false);
     reducedMotionMatches = false;
+    mockZoom = 11;
     setDataCalls.length = 0;
     paintCalls.length = 0;
+    fitBoundsCalls.length = 0;
+    easeToCalls.length = 0;
     rafQueue = [];
     nextRafId = 1;
 
@@ -380,5 +390,56 @@ describe("MapCanvas Layer 1B dead-reckoning & Bug 3 wake snap+fade", () => {
     const cDone = setDataCalls[setDataCalls.length - 1]![0]!.coordinates;
     const pDone = projectOntoTrack(yellowTrack, cDone[1], cDone[0])!;
     expect(pDone.alongM - pTargetAtPoll.alongM).toBeCloseTo(20 * 6.116, -1);
+  });
+
+  it("eases back to zoom 13 without resetting to network bounds when stopping follow", async () => {
+    mockZoom = 15;
+    const t0 = makeYellowTrain(37.804, -122.2713, { computedAtMs: baseNowMs, speedMps: 20 });
+    const { rerender } = render(
+      <MapCanvas
+        trains={[t0]}
+        activeLineIds={[]}
+        selectedTripId="Y-1"
+        followedTripId="Y-1"
+        resetZoomNonce={0}
+        onMapClick={vi.fn()}
+      />,
+    );
+    await flushMicrotasks();
+    fitBoundsCalls.length = 0;
+    easeToCalls.length = 0;
+
+    // Stopping follow while zoomed in (> 13) eases smoothly back to 13 without fitBounds
+    rerender(
+      <MapCanvas
+        trains={[t0]}
+        activeLineIds={[]}
+        selectedTripId="Y-1"
+        followedTripId={null}
+        resetZoomNonce={1}
+        onMapClick={vi.fn()}
+      />,
+    );
+    await flushMicrotasks();
+    expect(fitBoundsCalls.length).toBe(0);
+    expect(easeToCalls.some((c) => c.zoom === 13)).toBe(true);
+
+    // Stopping follow when already zoomed at or below 13 leaves zoom untouched
+    mockZoom = 11;
+    fitBoundsCalls.length = 0;
+    easeToCalls.length = 0;
+    rerender(
+      <MapCanvas
+        trains={[t0]}
+        activeLineIds={[]}
+        selectedTripId="Y-1"
+        followedTripId={null}
+        resetZoomNonce={2}
+        onMapClick={vi.fn()}
+      />,
+    );
+    await flushMicrotasks();
+    expect(fitBoundsCalls.length).toBe(0);
+    expect(easeToCalls.length).toBe(0);
   });
 });
