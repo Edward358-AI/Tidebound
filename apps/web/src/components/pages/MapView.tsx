@@ -120,9 +120,11 @@ export function MapView() {
   const [syncSession, setSyncSession] = useState<SyncSession | null>(null);
   const [syncMyRiderId, setSyncMyRiderId] = useState<string | null>(null);
 
+  const detailTripId = selectedTripId ?? followedTripId;
   const liveTrainSocket =
-    selectedTripId !== null && (followedTripId === selectedTripId || showAlarm);
-  const { train: detailedTrain, estimated: detailEstimated } = useLiveTrainDetail(selectedTripId, {
+    detailTripId !== null &&
+    (followedTripId === detailTripId || (selectedTripId === detailTripId && showAlarm));
+  const { train: detailedTrain, estimated: detailEstimated } = useLiveTrainDetail(detailTripId, {
     liveSocket: liveTrainSocket,
   });
   const selectedTrainEstimated = detailEstimated || trainsEstimated;
@@ -488,6 +490,11 @@ export function MapView() {
     [allTrains, selectedLineFilter],
   );
 
+  const followedTrain = useMemo(
+    () => (followedTripId ? (allTrains.find((t) => t.tripId === followedTripId) ?? null) : null),
+    [allTrains, followedTripId],
+  );
+
   const selectedTrain = useMemo(() => {
     if (!selectedTripId) return null;
     const fromAll = allTrains.find((t) => t.tripId === selectedTripId) ?? null;
@@ -597,10 +604,10 @@ export function MapView() {
     setFocusDisruptionReq((prev) => ({ id: disruptionId, nonce: (prev?.nonce ?? 0) + 1 }));
   };
 
-  // Clicking the followed train stops following it; clicking elsewhere preserves follow.
+  // Clicking the selected followed train stops following it; clicking elsewhere preserves follow.
   const handleMapClick = (tripId: string | null) => {
     setShowDisruptionsMenu(false);
-    if (tripId && tripId === followedTripId) {
+    if (tripId && tripId === followedTripId && tripId === selectedTripId) {
       setFollowedTripId(null);
       setResetZoomNonce((n) => n + 1);
       setSelectedTripId(null);
@@ -615,7 +622,7 @@ export function MapView() {
       handleSelectTrain(tripId);
       return;
     }
-    setSelectedTripId(null);
+    setSelectedTripId(followedTripId);
     setSelectedStationId(null);
     setSelectedDisruptionId(null);
     setShowAlarm(false);
@@ -1186,6 +1193,29 @@ export function MapView() {
           </div>
         ) : (
           <div ref={detailRef} className={styles.detailAnchor}>
+            {followedTrain && selectedTripId !== followedTrain.tripId && (
+              <div className={styles.followingBanner} role="region" aria-label="Followed train">
+                <button
+                  type="button"
+                  className={styles.followingBannerFocus}
+                  onClick={() => handleSelectTrain(followedTrain.tripId)}
+                >
+                  <LineTag lineId={followedTrain.lineId} variant="bar" />
+                  <span className="type-small-strong">
+                    Following toward {followedTrain.headsign}
+                  </span>
+                </button>
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    setFollowedTripId(null);
+                    setResetZoomNonce((n) => n + 1);
+                  }}
+                >
+                  Stop
+                </Button>
+              </div>
+            )}
             {selectedDisruption
               ? renderSelectedDisruptionCard()
               : selectedStationId

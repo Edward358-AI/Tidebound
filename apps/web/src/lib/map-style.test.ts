@@ -1022,4 +1022,36 @@ describe("buildTrainsGeoJson overlapping train fan-out", () => {
     });
     expect(fc.features.map((f) => f.properties.bearing)).toEqual([90, 270, 90]);
   });
+
+  it("keeps the highlight ring on followedTripId even when another train or nothing is selected", () => {
+    const trainB: TrackedTrain = {
+      ...trainA,
+      tripId: "trip-b",
+      lineId: "YELLOW",
+      headsign: "Antioch",
+    };
+    const fcUnselected = buildTrainsGeoJson("dark", {
+      trains: [trainA, trainB],
+      activeLineIds: [],
+      selectedTripId: null,
+      followedTripId: "trip-a",
+    });
+    const fAUnselected = fcUnselected.features.find((f) => f.properties.tripId === "trip-a");
+    const fBUnselected = fcUnselected.features.find((f) => f.properties.tripId === "trip-b");
+    expect(fAUnselected?.properties.top).toBe(true);
+    expect(parseTrainIconId(fAUnselected!.properties.icon)?.selectRing).not.toBeNull();
+    expect(parseTrainIconId(fBUnselected!.properties.icon)?.selectRing).toBeNull();
+
+    const fcOtherSelected = buildTrainsGeoJson("dark", {
+      trains: [trainA, trainB],
+      activeLineIds: [],
+      selectedTripId: "trip-b",
+      followedTripId: "trip-a",
+    });
+    const fAOth = fcOtherSelected.features.find((f) => f.properties.tripId === "trip-a");
+    const fBOth = fcOtherSelected.features.find((f) => f.properties.tripId === "trip-b");
+    expect(fAOth?.properties.top).toBe(true);
+    expect(parseTrainIconId(fAOth!.properties.icon)?.selectRing).not.toBeNull();
+    expect(parseTrainIconId(fBOth!.properties.icon)?.selectRing).not.toBeNull();
+  });
 });

@@ -497,6 +497,7 @@ export function buildTrainsGeoJson(
   const stackOffsets = computeTrainStackOffsets(shown);
   const trainFeatures = shown.map((train) => {
     const selected = train.tripId === selectedTripId;
+    const followed = train.tripId === followedTripId;
     const syncEntry = syncTrainByTrip.get(train.tripId);
     const syncColor = syncEntry ? syncPalette[syncEntry.role] : null;
     const held = trainHeldText(train);
@@ -513,12 +514,12 @@ export function buildTrainsGeoJson(
         bearing: train.bearingDeg + stack.angleDelta,
         iconOffset: stack.iconOffset,
         // The selected, followed, and active-sync trains draw in a layer above the rest.
-        top: selected || train.tripId === followedTripId || Boolean(syncEntry),
+        top: selected || followed || Boolean(syncEntry),
         icon: trainIconId(
           syncColor ??
             getLineColor(train.lineId, lineById.get(train.lineId)?.color ?? t.text1, theme),
           t.bg,
-          selected ? t.text1 : null,
+          selected || followed ? t.text1 : null,
         ),
         ...(syncEntry
           ? {
