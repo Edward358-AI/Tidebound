@@ -173,10 +173,22 @@ export function projectLatLng(lat: number, lng: number): [number, number] {
 }
 `;
 
+/** Write `content` only when the on-disk file is missing or differs (ignoring CRLF vs LF). */
+function writeIfChanged(filePath, content) {
+  if (fs.existsSync(filePath)) {
+    const existing = fs.readFileSync(filePath, "utf8");
+    if (existing.replace(/\r\n/g, "\n") === content.replace(/\r\n/g, "\n")) {
+      return false;
+    }
+  }
+  fs.writeFileSync(filePath, content, "utf8");
+  return true;
+}
+
 fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(outFile, content, "utf8");
+const wroteNetwork = writeIfChanged(outFile, content);
 console.log(
-  `Generated ${networkLines.length} lines and ${networkStations.length} stations -> ${path.relative(repoRoot, outFile)} (${content.length} bytes)`,
+  `${wroteNetwork ? "Generated" : "Up-to-date:"} ${networkLines.length} lines and ${networkStations.length} stations -> ${path.relative(repoRoot, outFile)} (${content.length} bytes)`,
 );
 
 // Real coordinates for the MapLibre map (DESIGN.md §11.5), in a separate module so the home
@@ -225,8 +237,8 @@ export const MAP_LINES: { type: "FeatureCollection"; features: MapLineFeature[] 
 
 export const MAP_STATIONS: { type: "FeatureCollection"; features: MapStationFeature[] } = ${JSON.stringify({ type: "FeatureCollection", features: mapStations })};
 `;
-fs.writeFileSync(geoFile, geoContent, "utf8");
+const wroteGeo = writeIfChanged(geoFile, geoContent);
 const pointCount = mapLines.reduce((n, f) => n + f.geometry.coordinates.length, 0);
 console.log(
-  `Generated map geometry (${pointCount} line points) -> ${path.relative(repoRoot, geoFile)}`,
+  `${wroteGeo ? "Generated" : "Up-to-date:"} map geometry (${pointCount} line points) -> ${path.relative(repoRoot, geoFile)}`,
 );
