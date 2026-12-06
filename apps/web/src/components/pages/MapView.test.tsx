@@ -301,5 +301,19 @@ describe("MapView micro-location card copy", () => {
     expect(lastMapCanvasProps?.followedTripId).toBeNull();
     expect(lastMapCanvasProps?.selectedTripId).toBeNull();
     expect(lastMapCanvasProps?.resetZoomNonce).toBe(prevNonce + 1);
+
+    // 7. Clicking "Stop following" on the train card clears both follow and selection
+    act(() => {
+      lastMapCanvasProps?.onMapClick("T-MICRO");
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Follow train" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-MICRO");
+
+    const stopBtnNonce = lastMapCanvasProps?.resetZoomNonce ?? 0;
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop following" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBeNull();
+    expect(lastMapCanvasProps?.selectedTripId).toBeNull();
+    expect(lastMapCanvasProps?.resetZoomNonce).toBe(stopBtnNonce + 1);
   });
 });

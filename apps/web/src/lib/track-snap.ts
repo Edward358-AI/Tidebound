@@ -12,6 +12,8 @@ export const CORRECTION_BLEND_MS = 1_500;
 export const MAX_CORRECTION_BLEND_MS = 6_000;
 export const MAX_BLEND_EXTRA_SPEED_MPS = 25;
 export const MAX_BLEND_DISTANCE_METERS = 350;
+export const MAX_OVERSHOOT_HOLD_M = 150;
+export const MAX_OVERSHOOT_BLEND_MS = 12_000;
 export const HELD_STOP_SEC = 240;
 const REVERSAL_DELTA_DEG = 135;
 
@@ -308,6 +310,7 @@ export interface ExtrapolatedTrainState<T> {
   train: T;
   track?: StitchedTrack;
   alongM: number;
+  dirSign?: 1 | -1;
   clampedAtNextStation: boolean;
   isMoving: boolean;
 }
@@ -389,6 +392,7 @@ export function evaluateTrainDeadReckoning<T extends DeadReckonTrain>(
       train: { ...train, lat: proj.lat, lng: proj.lng },
       track,
       alongM: proj.alongM,
+      dirSign,
       clampedAtNextStation,
       isMoving: !clampedAtNextStation && rawElapsedSec < MAX_EXTRAPOLATION_SEC,
     };
@@ -400,6 +404,7 @@ export function evaluateTrainDeadReckoning<T extends DeadReckonTrain>(
     train: { ...train, lat: sampled.lat, lng: sampled.lng, bearingDeg },
     track,
     alongM: targetAlongM,
+    dirSign,
     clampedAtNextStation,
     isMoving: !clampedAtNextStation && rawElapsedSec < MAX_EXTRAPOLATION_SEC,
   };
@@ -424,6 +429,8 @@ export interface PreparedTrainCorrection<T extends DeadReckonTrain> {
   residualLng: number;
   prevBearingDeg: number;
   blendDurationMs?: number;
+  minForwardAlongM?: number;
+  dirSign?: 1 | -1;
   snapped: boolean;
 }
 
@@ -468,16 +475,6 @@ export function prepareTrainCorrection<
     return snap();
   }
 
-  if (
-    straightDistM >= 20 &&
-    Math.abs(bearingDeltaDegrees(prev.bearingDeg, target.train.bearingDeg)) <= 60
-  ) {
-    const moveBearing = bearingDegrees(prev.lat, prev.lng, target.train.lat, target.train.lng);
-    if (Math.abs(bearingDeltaDegrees(moveBearing, target.train.bearingDeg)) >= REVERSAL_DELTA_DEG) {
-      return snap();
-    }
-  }
-
   const blendDurationForDist = (distM: number): number =>
     Math.min(
       MAX_CORRECTION_BLEND_MS,
@@ -492,6 +489,38 @@ export function prepareTrainCorrection<
       if (trackDistM > maxSnapDistanceM || trackDistM > 2.5 * Math.max(straightDistM, 40)) {
         return snap();
       }
+      const dirSign: 1 | -1 =
+        target.dirSign ??
+        (Math.abs(bearingDeltaDegrees(target.train.bearingDeg, projPrev.segBearingFwd)) <= 90
+          ? 1
+          : -1);
+      const aheadM = deltaAlongM * dirSign;
+      if (aheadM > 0) {
+        if (!target.isMoving || aheadM > MAX_OVERSHOOT_HOLD_M) {
+          if (straightDistM >= 20 || aheadM > MAX_OVERSHOOT_HOLD_M) {
+            return snap();
+          }
+        } else {
+          return {
+            next,
+            track: target.track,
+            residualAlongM: deltaAlongM,
+            residualLat: 0,
+            residualLng: 0,
+            prevBearingDeg: prev.bearingDeg,
+            blendDurationMs: Math.min(
+              MAX_OVERSHOOT_BLEND_MS,
+              Math.max(
+                CORRECTION_BLEND_MS,
+                Math.ceil(((2 * aheadM) / Math.max(next.speedMps ?? 0, 0.5)) * 1000),
+              ),
+            ),
+            minForwardAlongM: projPrev.alongM,
+            dirSign,
+            snapped: false,
+          };
+        }
+      }
       return {
         next,
         track: target.track,
@@ -502,6 +531,16 @@ export function prepareTrainCorrection<
         blendDurationMs: blendDurationForDist(trackDistM),
         snapped: deltaAlongM === 0,
       };
+    }
+  }
+
+  if (
+    straightDistM >= 20 &&
+    Math.abs(bearingDeltaDegrees(prev.bearingDeg, target.train.bearingDeg)) <= 60
+  ) {
+    const moveBearing = bearingDegrees(prev.lat, prev.lng, target.train.lat, target.train.lng);
+    if (Math.abs(bearingDeltaDegrees(moveBearing, target.train.bearingDeg)) >= REVERSAL_DELTA_DEG) {
+      return snap();
     }
   }
 
@@ -535,6 +574,26 @@ export function evalTrainDeadReckoning<T extends DeadReckonTrain>(
   const t =
     effectiveDurationMs > 0 ? Math.min(1, Math.max(0, blendElapsedMs / effectiveDurationMs)) : 1;
   const remainingFrac = (1 - t) * (1 - t);
+
+  if (prepared.track && prepared.minForwardAlongM !== undefined && prepared.dirSign !== undefined) {
+    const minTrackM = prepared.track.alongM[0]!;
+    const maxTrackM = prepared.track.alongM[prepared.track.alongM.length - 1]!;
+    const rawAlongM =
+      prepared.snapped || remainingFrac <= 0
+        ? target.alongM
+        : target.alongM + prepared.residualAlongM * remainingFrac;
+    const clampedForward =
+      prepared.dirSign > 0
+        ? Math.max(prepared.minForwardAlongM, rawAlongM)
+        : Math.min(prepared.minForwardAlongM, rawAlongM);
+    const boundedAlongM = Math.min(maxTrackM, Math.max(minTrackM, clampedForward));
+    const sampled = sampleTrackAtDistance(prepared.track, boundedAlongM);
+    const bearingDeg = alignBearingToReference(sampled.segBearingFwd, target.train.bearingDeg);
+    return {
+      train: { ...prepared.next, lat: sampled.lat, lng: sampled.lng, bearingDeg },
+      active: target.isMoving || remainingFrac > 0,
+    };
+  }
 
   if (prepared.snapped || remainingFrac <= 0) {
     return { train: target.train, active: target.isMoving };

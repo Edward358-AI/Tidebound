@@ -479,5 +479,119 @@ describe("track-snap", () => {
         ).snapped,
       ).toBe(true);
     });
+
+    it("absorbs dead-reckoning overshoots monotonically without backtracking and still snaps large/stationary reversals", async () => {
+      const mod = await import("./track-snap");
+      const baseMs = 5_000_000;
+      const M_PER_DEG = 111_320;
+
+      // 1. 26m overshoot at 14.9 m/s: holds monotonically until target catches up, then converges
+      const next26 = {
+        lineId: "orange",
+        lat: 37.68,
+        lng: -122.1,
+        bearingDeg: 0,
+        status: "IN_TRANSIT" as const,
+        nextStationId: "STN_B",
+        speedMps: 14.9,
+        computedAtMs: baseMs,
+      };
+      const prev26 = {
+        lineId: "orange",
+        lat: next26.lat + 26 / M_PER_DEG,
+        lng: -122.1,
+        bearingDeg: 0,
+      };
+      const prev26Proj = projectOntoTrack(northTrack, prev26.lat, prev26.lng)!;
+      const prep26 = prepareTrainCorrection(
+        prev26,
+        next26,
+        baseMs,
+        mod.MAX_BLEND_DISTANCE_METERS,
+        undefined,
+        tracks,
+        stationCoords,
+      );
+      expect(prep26.snapped).toBe(false);
+
+      let lastAlong = prev26Proj.alongM;
+      for (const ms of [0, 250, 500, 1_000, 2_000, 3_500, 5_000]) {
+        const res = evalTrainDeadReckoning(prep26, baseMs + ms, ms, undefined, tracks, stationCoords);
+        const curAlong = projectOntoTrack(northTrack, res.train.lat, res.train.lng)!.alongM;
+        expect(curAlong, `ms=${ms}`).toBeGreaterThanOrEqual(lastAlong - 1e-6);
+        lastAlong = curAlong;
+      }
+      const targetAt5s = evaluateTrainDeadReckoning(next26, baseMs + 5_000, tracks, stationCoords);
+      expect(lastAlong).toBeCloseTo(targetAt5s.alongM, 1);
+
+      // 2. 37m overshoot on slow approach (3.2 m/s): holds without backward step until overtaken
+      const next37 = {
+        ...next26,
+        lat: 37.699,
+        speedMps: 3.2,
+      };
+      const prev37 = {
+        lineId: "orange",
+        lat: next37.lat + 37 / M_PER_DEG,
+        lng: -122.1,
+        bearingDeg: 0,
+      };
+      const prev37Proj = projectOntoTrack(northTrack, prev37.lat, prev37.lng)!;
+      const prep37 = prepareTrainCorrection(
+        prev37,
+        next37,
+        baseMs,
+        mod.MAX_BLEND_DISTANCE_METERS,
+        undefined,
+        tracks,
+        stationCoords,
+      );
+      expect(prep37.snapped).toBe(false);
+
+      let lastSlowAlong = prev37Proj.alongM;
+      for (const ms of [0, 2_000, 6_000, 12_000, 13_000]) {
+        const res = evalTrainDeadReckoning(prep37, baseMs + ms, ms, undefined, tracks, stationCoords);
+        const curAlong = projectOntoTrack(northTrack, res.train.lat, res.train.lng)!.alongM;
+        expect(curAlong, `slow ms=${ms}`).toBeGreaterThanOrEqual(lastSlowAlong - 1e-6);
+        lastSlowAlong = curAlong;
+      }
+
+      // 3. Large backward anomaly (> MAX_OVERSHOOT_HOLD_M) or AT_STATION (!isMoving) >= 20m still snaps
+      const prev200 = {
+        lineId: "orange",
+        lat: next26.lat + 200 / M_PER_DEG,
+        lng: -122.1,
+        bearingDeg: 0,
+      };
+      expect(
+        prepareTrainCorrection(
+          prev200,
+          next26,
+          baseMs,
+          mod.MAX_BLEND_DISTANCE_METERS,
+          undefined,
+          tracks,
+          stationCoords,
+        ).snapped,
+      ).toBe(true);
+
+      const prev30 = {
+        lineId: "orange",
+        lat: next26.lat + 30 / M_PER_DEG,
+        lng: -122.1,
+        bearingDeg: 0,
+      };
+      expect(
+        prepareTrainCorrection(
+          prev30,
+          { ...next26, status: "AT_STATION" },
+          baseMs,
+          mod.MAX_BLEND_DISTANCE_METERS,
+          undefined,
+          tracks,
+          stationCoords,
+        ).snapped,
+      ).toBe(true);
+    });
   });
 });

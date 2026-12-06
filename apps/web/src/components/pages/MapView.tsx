@@ -917,6 +917,10 @@ export function MapView() {
                 onClick={() => {
                   setFollowedTripId(null);
                   setResetZoomNonce((n) => n + 1);
+                  setSelectedTripId(null);
+                  setShowAlarm(false);
+                  setSheetSnap("peek");
+                  if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
                 }}
               >
                 Stop following
