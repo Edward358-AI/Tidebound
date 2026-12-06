@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from "node:http";
 
+import type { StationId } from "@tidebound/bart-data";
 import {
   annotateHeldTrain,
   buildLockedTripsForRiders,
@@ -15,6 +16,7 @@ import {
   type BartStaticData,
   type Disruption,
   type HeldTrainInfo,
+  type ObservedDeparture,
   type RealtimeOverlay,
   type SyncItinerary,
 } from "@tidebound/bart-math";
@@ -52,6 +54,8 @@ export interface AttachRealtimeDeps {
   corsOrigin?: BackendConfig["corsOrigin"];
   nowMs?: () => number;
   heldTrains?: () => ReadonlyMap<string, HeldTrainInfo>;
+  etdPinnedStations?: () => ReadonlyMap<string, StationId>;
+  observedDepartures?: () => ReadonlyMap<string, ObservedDeparture>;
   disruptions?: () => Disruption[];
   onSyncEvent?: (event: PushSyncEvent) => void;
   progressIntervalMs?: number;
@@ -94,8 +98,13 @@ function deriveTrackedTrain(
   tripId: string,
   nowMs: number,
   heldByTrip?: ReadonlyMap<string, HeldTrainInfo>,
+  etdPinnedStations?: ReadonlyMap<string, StationId>,
+  observedDepartures?: ReadonlyMap<string, ObservedDeparture>,
 ) {
-  const rawTrain = deriveTrainPosition(staticData, snapshot.overlay, tripId, new Date(nowMs));
+  const rawTrain = deriveTrainPosition(staticData, snapshot.overlay, tripId, new Date(nowMs), {
+    etdPinnedStations,
+    observedDepartures,
+  });
   if (!rawTrain) return null;
   const train = annotateHeldTrain(rawTrain, heldByTrip);
   return {
@@ -179,7 +188,15 @@ export function attachRealtime(httpServer: HttpServer, deps: AttachRealtimeDeps)
         void socket.join(trainRoomName(tripId));
         const now = nowMs();
         const snapshot = snapshotStore.get();
-        const train = deriveTrackedTrain(staticData, snapshot, tripId, now, deps.heldTrains?.());
+        const train = deriveTrackedTrain(
+          staticData,
+          snapshot,
+          tripId,
+          now,
+          deps.heldTrains?.(),
+          deps.etdPinnedStations?.(),
+          deps.observedDepartures?.(),
+        );
         const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
         socket.emit("train:position", { tripId, train, snapshot: snapshotMeta });
         ack?.({ ok: true, train, snapshot: snapshotMeta });
@@ -1408,7 +1425,15 @@ export function attachRealtime(httpServer: HttpServer, deps: AttachRealtimeDeps)
     for (const roomName of io.sockets.adapter.rooms.keys()) {
       if (!roomName.startsWith(TRAIN_ROOM_PREFIX)) continue;
       const tripId = roomName.slice(TRAIN_ROOM_PREFIX.length);
-      const train = deriveTrackedTrain(staticData, snapshot, tripId, now, deps.heldTrains?.());
+      const train = deriveTrackedTrain(
+        staticData,
+        snapshot,
+        tripId,
+        now,
+        deps.heldTrains?.(),
+        deps.etdPinnedStations?.(),
+        deps.observedDepartures?.(),
+      );
       io.to(roomName).emit("train:position", {
         tripId,
         train,

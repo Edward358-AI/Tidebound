@@ -267,6 +267,7 @@ describe("deriveDisruptions: held trains", () => {
     const [annotated] = annotateHeldTrains([current], held);
     expect(annotated!.heldSec).toBe(570);
     expect(annotated!.heldSinceMs).toBe(t0);
+    expect(annotated!.speedMps).toBe(0);
 
     // Sub-threshold slip (< 240s) is not held
     const mildHistory = new Map<string, TrainDelaySample[]>([
@@ -409,6 +410,63 @@ describe("deriveDisruptions: held trains", () => {
       nextStationId: "WOAK",
       heldSec: 240,
       heldSinceMs: nowMs - 240_000,
+    });
+  });
+
+  it("Bug 2: preserves hold continuity across AT_STATION -> IN_TRANSIT flip at the same station", () => {
+    const t0 = nowMs - 300_000;
+    const history = new Map<string, TrainDelaySample[]>([
+      [
+        "FTVL-HOLD",
+        [
+          // 4 min held AT_STATION at FTVL (nextStationId: "FTVL", predictedArrivalMs: undefined)
+          toTrainDelaySample(
+            train("FTVL-HOLD", {
+              previousStationId: "FTVL",
+              nextStationId: "FTVL",
+              status: "AT_STATION",
+              etaNextSec: 0,
+              delaySec: 0,
+            }),
+            t0,
+          ),
+          toTrainDelaySample(
+            train("FTVL-HOLD", {
+              previousStationId: "FTVL",
+              nextStationId: "FTVL",
+              status: "AT_STATION",
+              etaNextSec: 0,
+              delaySec: 240,
+            }),
+            t0 + 240_000,
+          ),
+          // Train finally pulls out -> 2 IN_TRANSIT samples FTVL -> COLS
+          toTrainDelaySample(
+            train("FTVL-HOLD", {
+              previousStationId: "FTVL",
+              nextStationId: "COLS",
+              status: "IN_TRANSIT",
+              etaNextSec: 180,
+              delaySec: 250,
+            }),
+            t0 + 270_000,
+          ),
+        ],
+      ],
+    ]);
+
+    const current = train("FTVL-HOLD", {
+      previousStationId: "FTVL",
+      nextStationId: "COLS",
+      status: "IN_TRANSIT",
+      etaNextSec: 150,
+      delaySec: 260,
+    });
+    const held = deriveHeldTrains([current], history, nowMs);
+    expect(held.get("FTVL-HOLD")).toEqual({
+      nextStationId: "COLS",
+      heldSec: 260,
+      heldSinceMs: t0,
     });
   });
 });

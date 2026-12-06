@@ -203,6 +203,8 @@ describe("socket.io realtime sync & train tracking", () => {
         tripId: string;
         train: {
           delaySec: number;
+          speedMps?: number;
+          computedAtMs?: number;
           upcomingStops: Array<{ stationId: string; delaySec: number }>;
         } | null;
       }>(c1, "train:position");
@@ -210,6 +212,8 @@ describe("socket.io realtime sync & train tracking", () => {
       const initPos = await initPosP;
       expect(initPos.tripId).toBe(followedTripId);
       expect(initPos.train?.delaySec).toBe(0);
+      expect(typeof initPos.train?.speedMps).toBe("number");
+      expect(initPos.train?.computedAtMs).toBe(currentMs);
       expect(initPos.train?.upcomingStops.length).toBeGreaterThan(0);
 
       const nextPosP = waitForEvent<{

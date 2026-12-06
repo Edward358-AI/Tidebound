@@ -1,5 +1,6 @@
 import type { Line, Station, StationId, TransferRule, Trip } from "@tidebound/bart-data";
 
+import type { SegmentMotionCurve } from "./kinematics";
 import { isServiceActiveOnDate } from "./time";
 import type { BartStaticData, RealtimeOverlay, StopTimeUpdate } from "./types";
 
@@ -31,6 +32,7 @@ export interface RouteInfo {
 export interface ShapeProjection {
   dists: number[];
   errorsM: number[];
+  indices: number[];
 }
 
 export interface TransitIndex {
@@ -44,6 +46,7 @@ export interface TransitIndex {
   routeFallbackShapeId: Map<string, string>;
   transferRulesByPair: Map<string, TransferRule[]>;
   shapeProjectionCache: Map<string, ShapeProjection | null>;
+  segmentCurveCache: Map<string, SegmentMotionCurve>;
   resolvedTripsCache: WeakMap<RealtimeOverlay, Map<string, ResolvedTrip[]>>;
 }
 
@@ -186,6 +189,7 @@ export function createTransitIndex(data: BartStaticData): TransitIndex {
     routeFallbackShapeId,
     transferRulesByPair,
     shapeProjectionCache: new Map(),
+    segmentCurveCache: new Map(),
     resolvedTripsCache: new WeakMap(),
   };
 }
@@ -544,6 +548,7 @@ export function getProjectedStopDistances(trip: Trip, index: TransitIndex): Shap
 
   const dists = new Array<number>(trip.stopTimes.length);
   const errorsM = new Array<number>(trip.stopTimes.length);
+  const indices = new Array<number>(trip.stopTimes.length);
   let cursor = 0;
 
   for (let k = 0; k < trip.stopTimes.length; k++) {
@@ -562,10 +567,11 @@ export function getProjectedStopDistances(trip: Trip, index: TransitIndex): Shap
     }
     dists[k] = shape[bestIdx]![2];
     errorsM[k] = Math.sqrt(bestD2) * METERS_PER_DEG_LAT;
+    indices[k] = bestIdx;
     cursor = bestIdx;
   }
 
-  const result: ShapeProjection = { dists, errorsM };
+  const result: ShapeProjection = { dists, errorsM, indices };
   index.shapeProjectionCache.set(key, result);
   return result;
 }

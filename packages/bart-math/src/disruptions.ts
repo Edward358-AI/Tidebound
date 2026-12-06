@@ -165,10 +165,25 @@ export function deriveHeldTrains(
     if (windowSamples.length === 0) continue;
 
     const suffix: TrainDelaySample[] = [];
+    let crossedStationFlip = false;
     for (let i = windowSamples.length - 1; i >= 0; i--) {
       const s = windowSamples[i]!;
-      if (s.nextStationId !== train.nextStationId) break;
-      suffix.push(s);
+      if (!crossedStationFlip && s.nextStationId === train.nextStationId) {
+        if (train.status === "AT_STATION" && s.predictedArrivalMs !== undefined) break;
+        suffix.push(s);
+        continue;
+      }
+      if (
+        train.status === "IN_TRANSIT" &&
+        s.predictedArrivalMs === undefined &&
+        s.previousStationId === train.previousStationId &&
+        s.nextStationId === train.previousStationId
+      ) {
+        crossedStationFlip = true;
+        suffix.push(s);
+        continue;
+      }
+      break;
     }
     if (suffix.length === 0) continue;
     suffix.reverse();
@@ -179,7 +194,8 @@ export function deriveHeldTrains(
 
     const latest = stay.at(-1)!;
     const etaSamples = stay.filter((s) => s.predictedArrivalMs !== undefined);
-    const useEta = latest.predictedArrivalMs !== undefined && etaSamples.length >= 2;
+    const hasAtStation = stay.some((s) => s.predictedArrivalMs === undefined);
+    const useEta = !hasAtStation && latest.predictedArrivalMs !== undefined && etaSamples.length >= 2;
     const candidates = useEta ? etaSamples : stay;
 
     let base = candidates[0]!;
@@ -219,6 +235,7 @@ export function annotateHeldTrain(
   if (!info || info.nextStationId !== train.nextStationId) return train;
   return {
     ...train,
+    ...(info.heldSec >= T.heldSlipSec ? { speedMps: 0 } : {}),
     heldSec: info.heldSec,
     heldSinceMs: info.heldSinceMs,
   };

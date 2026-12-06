@@ -1,3 +1,4 @@
+import type { StationId } from "@tidebound/bart-data";
 import {
   buildLockedTripsForRiders,
   deriveRiderLiveTrainStatus,
@@ -8,6 +9,7 @@ import {
   type BartStaticData,
   type Disruption,
   type HeldTrainInfo,
+  type ObservedDeparture,
   type ServiceClock,
   type SyncAvailabilityIssue,
   type SyncItinerary,
@@ -39,6 +41,10 @@ export interface V1RouterDeps {
   disruptions?: () => Disruption[];
   /** Currently held trains tracked by the disruption watcher. */
   heldTrains?: () => ReadonlyMap<string, HeldTrainInfo>;
+  /** Resolved ETD `"Leaving"` platform pins tracked by the disruption watcher. */
+  etdPinnedStations?: () => ReadonlyMap<string, StationId>;
+  /** First-clear departure observations tracked by the disruption watcher. */
+  observedDepartures?: () => ReadonlyMap<string, ObservedDeparture>;
   pushService?: WebPushService;
 }
 

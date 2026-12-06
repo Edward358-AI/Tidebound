@@ -188,4 +188,292 @@ describe("DisruptionWatcher", () => {
     expect(watcher.heldTrains().size).toBe(0);
     watcher.stop();
   });
+
+  it("Bug 2: tracks etdPinnedStations, observedDepartures (first-clear), and stuck-Leaving HeldTrainInfo with layover guard", () => {
+    const baseClock = toServiceClock(new Date(Date.UTC(2026, 10, 19, 17, 0, 0)));
+    const trip = findActiveTripOnCorridor(
+      staticData,
+      baseClock.serviceDate,
+      "FTVL",
+      "COLS",
+      baseClock.timeSec + 60,
+    );
+    const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
+    const ftvlIdx = rawTrip.stopTimes.findIndex(
+      ([pi]) =>
+        staticData.stations
+          .find((s) => s.id === "FTVL")!
+          .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    );
+    expect(ftvlIdx).toBeGreaterThan(0);
+    const ftvlArrSec = rawTrip.stopTimes[ftvlIdx]![1];
+    const colsIdx = ftvlIdx + 1;
+    let now =
+      Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - baseClock.timeSec) * 1000;
+
+    const store = new InMemorySnapshotStore();
+    const watcher = new DisruptionWatcher({
+      staticData,
+      snapshotStore: store,
+      nowMs: () => now,
+      logError: () => {},
+    });
+
+    const pushTick = (opts: {
+      isLeaving: boolean;
+      delaySec: number;
+      stopIndex: number;
+    }) => {
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: now,
+        tripUpdatesUpdatedAtMs: now,
+        etdUpdatedAtMs: now,
+        overlay: {
+          updatedAtMs: now,
+          trips: {
+            [trip.tripId]: {
+              tripId: trip.tripId,
+              serviceDate: baseClock.serviceDate,
+              delaySec: opts.delaySec,
+              stopTimeUpdates: [{ stopIndex: opts.stopIndex, delaySec: opts.delaySec }],
+            },
+          },
+        },
+        etdByStation: {
+          FTVL: opts.isLeaving
+            ? [
+                {
+                  destinationStationId: trip.terminusStationId,
+                  destinationName: trip.terminusStationId,
+                  minutes: 0,
+                  isLeaving: true,
+                  platformCode: trip.originPlatformCode,
+                  lineId: trip.lineId,
+                },
+              ]
+            : [],
+        },
+      }));
+    };
+
+    watcher.start();
+    const tStart = now;
+    pushTick({ isLeaving: true, delaySec: 0, stopIndex: ftvlIdx });
+    expect(watcher.etdPinnedStations().get(trip.tripId)).toBe("FTVL");
+    expect(watcher.heldTrains().has(trip.tripId)).toBe(false);
+
+    // 60s normal Leaving cycle does NOT false-trigger Held
+    now += 60_000;
+    pushTick({ isLeaving: true, delaySec: 0, stopIndex: ftvlIdx });
+    expect(watcher.heldTrains().has(trip.tripId)).toBe(false);
+
+    // 120s with delaySec >= 120 emits HeldTrainInfo
+    now += 60_000;
+    pushTick({ isLeaving: true, delaySec: 120, stopIndex: ftvlIdx });
+    expect(watcher.heldTrains().get(trip.tripId)).toMatchObject({
+      nextStationId: "FTVL",
+      heldSinceMs: tStart,
+    });
+    expect(watcher.heldTrains().get(trip.tripId)!.heldSec).toBeGreaterThanOrEqual(240);
+
+    // First-clear: GTFS-RT stopTimeUpdate[0] drops FTVL (advances to COLS) while ETD still says Leaving
+    now += 30_000;
+    const clearMs = now;
+    pushTick({ isLeaving: true, delaySec: 150, stopIndex: colsIdx });
+    expect(watcher.observedDepartures().get(trip.tripId)).toEqual({
+      stationId: "FTVL",
+      departedAtMs: clearMs,
+    });
+
+    // When ETD Leaving later clears too, first-clear timestamp is preserved
+    now += 15_000;
+    pushTick({ isLeaving: false, delaySec: 150, stopIndex: colsIdx });
+    expect(watcher.observedDepartures().get(trip.tripId)).toEqual({
+      stationId: "FTVL",
+      departedAtMs: clearMs,
+    });
+
+    watcher.stop();
+  });
+
+  it("ignores scheduled >=180s layovers in stuck-Leaving until >120s past scheduled departure", () => {
+    // Clone a trip with an explicit 240s scheduled layover at MCAR
+    const baseClock = toServiceClock(new Date(Date.UTC(2026, 10, 19, 17, 0, 0)));
+    const trip = findActiveTripOnCorridor(
+      staticData,
+      baseClock.serviceDate,
+      "MCAR",
+      "19TH",
+      baseClock.timeSec + 60,
+    );
+    const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
+    const mcarIdx = rawTrip.stopTimes.findIndex(
+      ([pi]) =>
+        staticData.stations
+          .find((s) => s.id === "MCAR")!
+          .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    );
+    expect(mcarIdx).toBeGreaterThan(0);
+    const arrSec = rawTrip.stopTimes[mcarIdx]![1];
+    const depSec = arrSec + 240;
+    const modStatic = {
+      ...staticData,
+      timetable: {
+        ...staticData.timetable,
+        trips: staticData.timetable.trips.map((t) =>
+          t.id !== trip.tripId
+            ? t
+            : {
+                ...t,
+                stopTimes: t.stopTimes.map((st, idx) =>
+                  idx === mcarIdx ? ([st[0], arrSec, depSec] as [number, number, number]) : st,
+                ),
+              },
+        ),
+      },
+    };
+
+    let now =
+      Date.UTC(2026, 10, 19, 17, 0, 0) + (arrSec - baseClock.timeSec) * 1000;
+    const store = new InMemorySnapshotStore();
+    const watcher = new DisruptionWatcher({
+      staticData: modStatic,
+      snapshotStore: store,
+      nowMs: () => now,
+      logError: () => {},
+    });
+
+    const push = (delaySec: number) =>
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: now,
+        tripUpdatesUpdatedAtMs: now,
+        etdUpdatedAtMs: now,
+        overlay: {
+          updatedAtMs: now,
+          trips: {
+            [trip.tripId]: {
+              tripId: trip.tripId,
+              serviceDate: baseClock.serviceDate,
+              delaySec,
+              stopTimeUpdates: [{ stopIndex: mcarIdx, delaySec }],
+            },
+          },
+        },
+        etdByStation: {
+          MCAR: [
+            {
+              destinationStationId: trip.terminusStationId,
+              destinationName: trip.terminusStationId,
+              minutes: 0,
+              isLeaving: true,
+              platformCode: trip.originPlatformCode,
+              lineId: trip.lineId,
+            },
+          ],
+        },
+      }));
+
+    watcher.start();
+    push(0);
+    // 200s into a 240s scheduled layover: still <= scheduledDepartureSec + 120 -> NOT held
+    now += 200_000;
+    push(0);
+    expect(watcher.heldTrains().has(trip.tripId)).toBe(false);
+
+    // 400s in (> 240s + 120s = 360s): past layover guard -> held!
+    now += 200_000;
+    push(180);
+    expect(watcher.heldTrains().has(trip.tripId)).toBe(true);
+    watcher.stop();
+  });
+
+  it("ignores pre-arrival ETD Leaving flicker and triggers stuck-Leaving at 180s even with delaySec: 0", () => {
+    const baseClock = toServiceClock(new Date(Date.UTC(2026, 10, 19, 17, 0, 0)));
+    const trip = findActiveTripOnCorridor(
+      staticData,
+      baseClock.serviceDate,
+      "FTVL",
+      "COLS",
+      baseClock.timeSec + 60,
+    );
+    const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
+    const ftvlIdx = rawTrip.stopTimes.findIndex(([pi]) =>
+      staticData.stations
+        .find((s) => s.id === "FTVL")!
+        .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    );
+    const ftvlArrSec = rawTrip.stopTimes[ftvlIdx]![1];
+    // Start 20s BEFORE FTVL arrival (approaching FTVL)
+    let now =
+      Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - 20 - baseClock.timeSec) * 1000;
+
+    const store = new InMemorySnapshotStore();
+    const watcher = new DisruptionWatcher({
+      staticData,
+      snapshotStore: store,
+      nowMs: () => now,
+      logError: () => {},
+    });
+
+    const push = (isLeaving: boolean) =>
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: now,
+        tripUpdatesUpdatedAtMs: now,
+        etdUpdatedAtMs: now,
+        overlay: {
+          updatedAtMs: now,
+          trips: {
+            [trip.tripId]: {
+              tripId: trip.tripId,
+              serviceDate: baseClock.serviceDate,
+              delaySec: 0,
+              stopTimeUpdates: [{ stopIndex: ftvlIdx, delaySec: 0 }],
+            },
+          },
+        },
+        etdByStation: {
+          FTVL: isLeaving
+            ? [
+                {
+                  destinationStationId: trip.terminusStationId,
+                  destinationName: trip.terminusStationId,
+                  minutes: 0,
+                  isLeaving: true,
+                  platformCode: trip.originPlatformCode,
+                  lineId: trip.lineId,
+                },
+              ]
+            : [],
+        },
+      }));
+
+    watcher.start();
+    // Approaching FTVL: ETD flashes Leaving then flickers off 5s later (still 15s before arrival)
+    push(true);
+    expect(watcher.etdPinnedStations().get(trip.tripId)).toBe("FTVL");
+    now += 5_000;
+    push(false);
+    // Must NOT record an observedDeparture before arrival!
+    expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
+
+    // Train reaches FTVL and ETD stays Leaving for 180s with frozen delaySec: 0 -> triggers Held!
+    now += 20_000; // now = arr + 5s (berthed)
+    const berthStart = now;
+    push(true);
+    expect(watcher.heldTrains().has(trip.tripId)).toBe(false);
+
+    now += 180_000;
+    push(true);
+    expect(watcher.heldTrains().get(trip.tripId)).toMatchObject({
+      nextStationId: "FTVL",
+      heldSinceMs: berthStart,
+    });
+    watcher.stop();
+  });
 });

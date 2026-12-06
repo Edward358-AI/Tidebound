@@ -52,24 +52,27 @@ describe("deriveTrainPositions (synthetic fixtures)", () => {
     // B-W-04 leaves BAYF at 30120 (28800+1320) and reaches WOAK at 31080 (28800+2280).
     // Shape shp_11 bends through (37.78, -122.22) halfway between BAYF (37.697, -122.1265) and WOAK (37.8049, -122.2951).
     // Straight-line midpoint would be (37.75095, -122.2108); the curved shape passes north of 37.77!
-    const midClock = { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30600 }; // exact 50% between 30120 and 31080
+    const midClock = { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30600 }; // midway between 30120 and 31080
     const onTime = deriveTrainPosition(data, EMPTY_OVERLAY, "B-W-04", midClock)!;
     expect(onTime.status).toBe("IN_TRANSIT");
     expect(onTime.previousStationId).toBe("BAYF");
     expect(onTime.nextStationId).toBe("WOAK");
-    expect(onTime.progress).toBeCloseTo(0.5, 5);
+    expect(onTime.progress).toBeGreaterThan(0.42);
+    expect(onTime.progress).toBeLessThan(0.7);
+    expect(onTime.speedMps).toBeGreaterThan(0);
     expect(onTime.lat).toBeGreaterThan(37.76);
     expect(onTime.bearingDeg).toBeGreaterThanOrEqual(0);
     expect(onTime.bearingDeg).toBeLessThan(360);
 
-    // Apply a 300s (5-minute) delay: at 30600, train is only 180s past delayed BAYF departure (30420)
+    // Apply a 300s (5-minute) delay: at 30600, train is only ~150s past delayed BAYF departure (30450)
     const delayed = deriveTrainPosition(
       data,
       { trips: { "B-W-04": { tripId: "B-W-04", delaySec: 300 } } },
       "B-W-04",
       midClock,
     )!;
-    expect(delayed.progress).toBeCloseTo(180 / 960, 5);
+    expect(delayed.progress).toBeGreaterThan(0);
+    expect(delayed.progress).toBeLessThan(onTime.progress);
     expect(delayed.delaySec).toBe(300);
     expect(delayed.realtime).toBe(true);
     expect(delayed.lat).toBeLessThan(onTime.lat);
@@ -371,5 +374,268 @@ describe("deriveTrainPositions (real BART dataset invariants)", () => {
     expect(heldAtPlatform.status).toBe("AT_STATION");
     expect(heldAtPlatform.nextStationId).toBe("ROCK");
     expect(heldAtPlatform.delaySec).toBe(300);
+  });
+});
+
+describe("Layer 1A kinematics, dwells, 3-phase berth pin, and non-overtaking", () => {
+  const data = createSyntheticData();
+
+  it("models station-tier dwells when arrivalSec === departureSec (30s standard, 36s hub, <=25% span cap)", () => {
+    // B-W-04: BAYF (standard) arrives at 30120, next span 960s -> 30s dwell: AT_STATION at +29s, IN_TRANSIT at +31s
+    const atBayf = deriveTrainPosition(data, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30120 + 29,
+    })!;
+    expect(atBayf.status).toBe("AT_STATION");
+    expect(atBayf.nextStationId).toBe("BAYF");
+    expect(atBayf.speedMps).toBe(0);
+
+    const leftBayf = deriveTrainPosition(data, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30120 + 31,
+    })!;
+    expect(leftBayf.status).toBe("IN_TRANSIT");
+    expect(leftBayf.previousStationId).toBe("BAYF");
+    expect(leftBayf.nextStationId).toBe("WOAK");
+    expect(leftBayf.speedMps).toBeGreaterThan(0);
+
+    // Y-S-04 at MCAR (busy hub, next span 240s): 36s dwell -> AT_STATION at +35s, IN_TRANSIT at +37s
+    const atMcar = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29040 + 35,
+    })!;
+    expect(atMcar.status).toBe("AT_STATION");
+    expect(atMcar.nextStationId).toBe("MCAR");
+
+    const leftMcar = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29040 + 37,
+    })!;
+    expect(leftMcar.status).toBe("IN_TRANSIT");
+    expect(leftMcar.previousStationId).toBe("MCAR");
+
+    // Short 60s adjacent segment caps dwell at <=25% (15s)
+    const orig = data.timetable.trips.find((t) => t.id === "Y-S-04")!;
+    const shortHopData = {
+      ...data,
+      timetable: {
+        ...data.timetable,
+        trips: [
+          ...data.timetable.trips,
+          {
+            ...orig,
+            id: "Y-S-SHORT",
+            stopTimes: [
+              [orig.stopTimes[0]![0], 28800, 28800] as [number, number, number],
+              [orig.stopTimes[1]![0], 29040, 29040] as [number, number, number],
+              [orig.stopTimes[2]![0], 29100, 29100] as [number, number, number],
+              ...orig.stopTimes.slice(3),
+            ],
+          },
+        ],
+      },
+    };
+    expect(
+      deriveTrainPosition(shortHopData, EMPTY_OVERLAY, "Y-S-SHORT", {
+        serviceDate: SYNTHETIC_WEEKDAY,
+        timeSec: 29040 + 14,
+      })!.status,
+    ).toBe("AT_STATION");
+    expect(
+      deriveTrainPosition(shortHopData, EMPTY_OVERLAY, "Y-S-SHORT", {
+        serviceDate: SYNTHETIC_WEEKDAY,
+        timeSec: 29040 + 17,
+      })!.status,
+    ).toBe("IN_TRANSIT");
+  });
+
+  it("Bug 1: follows 3-phase berth/departure rule (no early pin, pin on ETD Leaving or RT stopTimeUpdate[0], release from observedDepartures)", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    // Y-S-04: MCAR arr=29040, dep=29040 (+36s modeled dwell -> 29076), 19TH arr=29280
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    const etdPinned = new Map<string, string>([["Y-S-04", "MCAR"]]);
+
+    // Phase 1: approaching MCAR (29010 < 29040) -> do NOT pin early even when ETD flashes Leaving
+    const approaching = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", clockMs(29010), {
+      etdPinnedStations: etdPinned,
+    })!;
+    expect(approaching.status).toBe("IN_TRANSIT");
+    expect(approaching.nextStationId).toBe("MCAR");
+    expect(approaching.progress).toBeLessThan(1);
+    expect(approaching.computedAtMs).toBe(clockMs(29010).getTime());
+
+    // Phase 2a: berthed at MCAR past modeled departure (29180 > 29076) -> ETD pin holds AT_STATION
+    const heldByEtd = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", clockMs(29180), {
+      etdPinnedStations: etdPinned,
+    })!;
+    expect(heldByEtd.status).toBe("AT_STATION");
+    expect(heldByEtd.nextStationId).toBe("MCAR");
+    expect(heldByEtd.progress).toBe(0);
+    expect(heldByEtd.speedMps).toBe(0);
+    expect(heldByEtd.etaNextSec).toBe(0);
+
+    // Phase 2b: without ETD pin, GTFS-RT retaining MCAR as stopTimeUpdate[0] past departureSec still pins AT_STATION
+    const rtRetainedOverlay = {
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          stopTimeUpdates: [
+            { stopIndex: 1, arrivalDelaySec: 0, departureDelaySec: 0 },
+            { stopIndex: 2, arrivalDelaySec: 180, departureDelaySec: 180 },
+          ],
+        },
+      },
+    };
+    const heldByRt = deriveTrainPosition(data, rtRetainedOverlay, "Y-S-04", clockMs(29180))!;
+    expect(heldByRt.status).toBe("AT_STATION");
+    expect(heldByRt.nextStationId).toBe("MCAR");
+    expect(heldByRt.speedMps).toBe(0);
+
+    // Phase 3: observedDepartures clears MCAR at 29191 (offset 11s -> physical pullout at 29180)
+    const observed = new Map<string, { stationId: string; departedAtMs: number }>([
+      ["Y-S-04", { stationId: "MCAR", departedAtMs: clockMs(29191).getTime() }],
+    ]);
+    const launched = deriveTrainPosition(data, rtRetainedOverlay, "Y-S-04", clockMs(29210), {
+      etdPinnedStations: etdPinned,
+      observedDepartures: observed,
+      departureClearOffsetSec: 11,
+    })!;
+    expect(launched.status).toBe("IN_TRANSIT");
+    expect(launched.previousStationId).toBe("MCAR");
+    expect(launched.nextStationId).toBe("19TH");
+    expect(launched.progress).toBeGreaterThan(0);
+    expect(launched.progress).toBeLessThan(0.5);
+    expect(launched.speedMps).toBeGreaterThan(0);
+  });
+
+  it("clamps trailing IN_TRANSIT train >= 220m behind leader on same non-hub segment, excluding passing hubs", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    // Two southbound trains on WOAK -> EMBR (neither is a passing hub or terminal):
+    // Y-S-04 departs WOAK first (observed at 29676) then is held mid-tube (EMBR delayed +600s -> arr 30720).
+    // Y-S-FOLLOW departs WOAK 180s later (29856) on time (EMBR arr 30300) and tries to overtake.
+    const orig = data.timetable.trips.find((t) => t.id === "Y-S-04")!;
+    const followerTrip = {
+      ...orig,
+      id: "Y-S-FOLLOW",
+      stopTimes: orig.stopTimes.map(
+        ([pi, arr, dep]) => [pi, arr + 180, dep + 180] as [number, number, number],
+      ),
+    };
+    const modData = {
+      ...data,
+      timetable: { ...data.timetable, trips: [...data.timetable.trips, followerTrip] },
+    };
+    const overlay = {
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          delaySec: 1,
+          stopTimeUpdates: [{ stopIndex: 4, arrivalDelaySec: 600, departureDelaySec: 600 }],
+        },
+        "Y-S-FOLLOW": { tripId: "Y-S-FOLLOW", delaySec: 0 },
+      },
+    };
+    const observed = new Map([
+      ["Y-S-04", { stationId: "WOAK", departedAtMs: clockMs(29676 + 11).getTime() }],
+    ]);
+    const trains = deriveTrainPositions(modData, overlay, clockMs(30150), {
+      observedDepartures: observed,
+    });
+    const leader = trains.find((t) => t.tripId === "Y-S-04")!;
+    const follower = trains.find((t) => t.tripId === "Y-S-FOLLOW")!;
+    expect(leader.status).toBe("IN_TRANSIT");
+    expect(leader.previousStationId).toBe("WOAK");
+    expect(leader.nextStationId).toBe("EMBR");
+    expect(follower.status).toBe("IN_TRANSIT");
+    expect(follower.previousStationId).toBe("WOAK");
+    expect(follower.nextStationId).toBe("EMBR");
+    expect(follower.progress).toBeLessThan(leader.progress);
+
+    // On a terminal / passing hub approach (EMBR -> DALY), overtaking is NOT clamped
+    const dalyOverlay = {
+      trips: {
+        "Y-S-04": { tripId: "Y-S-04", delaySec: 360 },
+        "Y-S-FOLLOW": { tripId: "Y-S-FOLLOW", delaySec: 0 },
+      },
+    };
+    const atDalyApproach = deriveTrainPositions(modData, dalyOverlay, clockMs(30800));
+    const leaderDaly = atDalyApproach.find((t) => t.tripId === "Y-S-04")!;
+    const followerDaly = atDalyApproach.find((t) => t.tripId === "Y-S-FOLLOW")!;
+    expect(leaderDaly.nextStationId).toBe("DALY");
+    expect(followerDaly.nextStationId).toBe("DALY");
+    expect(followerDaly.progress).toBeGreaterThan(leaderDaly.progress);
+
+    // Cross-line opposing directionId (directionId: 0 vs 1) on same directed hop WOAK -> EMBR MUST clamp
+    const crossDirTrip = {
+      ...followerTrip,
+      id: "CROSS-DIR-0",
+      directionId: 0 as const,
+      routeId: "2", // route 2 has directionId: 0
+    };
+    const crossData = {
+      ...modData,
+      timetable: { ...modData.timetable, trips: [...modData.timetable.trips, crossDirTrip] },
+    };
+    const crossTrains = deriveTrainPositions(
+      crossData,
+      {
+        trips: {
+          "Y-S-04": overlay.trips["Y-S-04"]!,
+          "CROSS-DIR-0": { tripId: "CROSS-DIR-0", delaySec: 0 },
+        },
+      },
+      clockMs(30150),
+      { observedDepartures: observed },
+    );
+    const crossLeader = crossTrains.find((t) => t.tripId === "Y-S-04")!;
+    const crossFollower = crossTrains.find((t) => t.tripId === "CROSS-DIR-0")!;
+    expect(crossFollower.progress).toBeLessThan(crossLeader.progress);
+  });
+
+  it("handles penultimate-stop holds past last.arrivalSec, pre-arrival observedDep guards, and stale downstream compression", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    // Y-S-04 penultimate stop is EMBR (arr 30120, modeled dep 30156), last stop DALY (arr 30900).
+    // Held at EMBR at 30950 (> 30900) via ETD pin -> stays AT_STATION at EMBR instead of returning null.
+    const etdPin = new Map([["Y-S-04", "EMBR"]]);
+    const heldPastEnd = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", clockMs(30950), {
+      etdPinnedStations: etdPin,
+    });
+    expect(heldPastEnd).not.toBeNull();
+    expect(heldPastEnd!.status).toBe("AT_STATION");
+    expect(heldPastEnd!.nextStationId).toBe("EMBR");
+
+    // Pre-arrival observedDeparture (before MCAR arr 29040) must NOT disable subsequent hold pinning at MCAR
+    const bogusEarlyObs = new Map([
+      ["Y-S-04", { stationId: "MCAR", departedAtMs: clockMs(29020 + 11).getTime() }],
+    ]);
+    const pinnedAfterFlicker = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", clockMs(29180), {
+      etdPinnedStations: new Map([["Y-S-04", "MCAR"]]),
+      observedDepartures: bogusEarlyObs,
+    });
+    expect(pinnedAfterFlicker?.status).toBe("AT_STATION");
+    expect(pinnedAfterFlicker?.nextStationId).toBe("MCAR");
+
+    // Stale downstream effArr only 5s after observedDepSec on a 240s hop (MCAR->19TH) must expand, not warp at 80 mph
+    const obsAt29275 = new Map([
+      ["Y-S-04", { stationId: "MCAR", departedAtMs: clockMs(29275 + 11).getTime() }],
+    ]);
+    const released = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", clockMs(29285), {
+      observedDepartures: obsAt29275,
+      departureClearOffsetSec: 11,
+    });
+    expect(released).not.toBeNull();
+    expect(released!.status).toBe("IN_TRANSIT");
+    expect(released!.previousStationId).toBe("MCAR");
+    expect(released!.nextStationId).toBe("19TH");
+    expect(released!.speedMps!).toBeLessThan(31);
   });
 });

@@ -197,6 +197,8 @@ export function createTransitRouter(ctx: V1Context): Router {
       lineId: parsed.data.lineId,
       includeBus: parsed.data.includeBus === "true",
       hideUnconfirmedRealtime: true,
+      etdPinnedStations: deps.etdPinnedStations?.(),
+      observedDepartures: deps.observedDepartures?.(),
     });
     const trains = annotateHeldTrains(rawTrains, deps.heldTrains?.());
     const lineId = parsed.data.lineId;
@@ -215,7 +217,10 @@ export function createTransitRouter(ctx: V1Context): Router {
     const tripId = String(req.params.tripId ?? "").trim();
     const now = nowMs();
     const snapshot = snapshotStore.get();
-    const rawTrain = deriveTrainPosition(staticData, snapshot.overlay, tripId, new Date(now));
+    const rawTrain = deriveTrainPosition(staticData, snapshot.overlay, tripId, new Date(now), {
+      etdPinnedStations: deps.etdPinnedStations?.(),
+      observedDepartures: deps.observedDepartures?.(),
+    });
     if (!rawTrain) {
       res.status(404).json({
         error: `Active train "${tripId}" not found`,

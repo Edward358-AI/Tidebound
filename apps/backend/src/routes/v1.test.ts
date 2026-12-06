@@ -195,6 +195,8 @@ describe("REST /v1 routes", () => {
           headsign: string;
           realtime: boolean;
           approximate: boolean;
+          speedMps?: number;
+          computedAtMs?: number;
         }>;
         count: number;
       };
@@ -203,6 +205,8 @@ describe("REST /v1 routes", () => {
       expect(liveEmbr).toBeDefined();
       expect(liveEmbr!.realtime).toBe(true);
       expect(liveEmbr!.headsign).not.toContain(" / SF / ");
+      expect(typeof liveEmbr!.speedMps).toBe("number");
+      expect(liveEmbr!.computedAtMs).toBe(currentMs);
       expect(trainsBody.trains.every((t) => t.realtime || t.lineId === "grey")).toBe(true);
       const activeId = liveEmbr!.tripId;
 
@@ -211,6 +215,8 @@ describe("REST /v1 routes", () => {
       const singleTrainBody = (await singleTrainRes.json()) as {
         train: {
           tripId: string;
+          speedMps?: number;
+          computedAtMs?: number;
           upcomingStops: Array<{
             stationId: string;
             platformCode: string;
@@ -222,6 +228,8 @@ describe("REST /v1 routes", () => {
         };
       };
       expect(singleTrainBody.train.tripId).toBe(activeId);
+      expect(typeof singleTrainBody.train.speedMps).toBe("number");
+      expect(singleTrainBody.train.computedAtMs).toBe(currentMs);
       expect(singleTrainBody.train.upcomingStops.length).toBeGreaterThan(0);
       expect(singleTrainBody.train.upcomingStops[0]!).toMatchObject({
         stationId: expect.any(String),

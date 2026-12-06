@@ -61,6 +61,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
       onSessionPlanned: options.onSessionPlanned,
       disruptions: () => disruptionWatcher.current(),
       heldTrains: () => disruptionWatcher.heldTrains(),
+      etdPinnedStations: () => disruptionWatcher.etdPinnedStations(),
+      observedDepartures: () => disruptionWatcher.observedDepartures(),
       pushService: options.pushService,
     }),
   );

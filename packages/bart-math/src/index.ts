@@ -11,6 +11,7 @@ export * from "./index-data";
 export * from "./fares";
 export * from "./planner";
 export * from "./positions";
+export * from "./kinematics";
 export * from "./departures";
 export * from "./resolve";
 export * from "./sync";
