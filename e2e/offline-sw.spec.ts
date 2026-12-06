@@ -19,12 +19,14 @@ test.describe("Offline Service Worker", () => {
 
     try {
       await page.goto("/departures");
-      await expect(page.getByRole("combobox", { name: "Save a station" })).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Choose a station" })).toBeVisible();
 
       // Save Embarcadero so /departures persists a station board across reload.
-      await pickStation(page, page, "Save a station", "EMBR", /Embarcadero/i);
+      await pickStation(page, page, "Choose a station", "EMBR", /Embarcadero/i);
+      await page.getByRole("button", { name: "Save Embarcadero" }).click();
+      await expect(page.getByRole("button", { name: "Unsave Embarcadero" })).toBeVisible();
       const visibleBoard = isMobile
-        ? page.getByRole("button", { name: /Embarcadero/i })
+        ? page.getByRole("button", { name: /^Embarcadero/i })
         : page.getByRole("region", { name: "Selected station board" });
       await expect(visibleBoard).toContainText("Embarcadero");
       await expect(page.getByText(/Platform \d+/).first()).toBeVisible();
