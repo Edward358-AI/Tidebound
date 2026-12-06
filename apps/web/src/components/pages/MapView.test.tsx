@@ -316,4 +316,27 @@ describe("MapView micro-location card copy", () => {
     expect(lastMapCanvasProps?.selectedTripId).toBeNull();
     expect(lastMapCanvasProps?.resetZoomNonce).toBe(stopBtnNonce + 1);
   });
+
+  it("stops following and deselects when filtering to a different line, while preserving follow on the same line", () => {
+    const tMicro = makeTrain({ tripId: "T-MICRO", lineId: "yellow", headsign: "Antioch" });
+    mockTrain = tMicro;
+
+    render(<MapView />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Follow train" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-MICRO");
+
+    // Same-line filter keeps follow and selection intact
+    fireEvent.click(screen.getAllByRole("button", { name: "Yellow" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-MICRO");
+
+    // Different-line filter stops follow, deselects, and bumps resetZoomNonce
+    const prevNonce = lastMapCanvasProps?.resetZoomNonce ?? 0;
+    fireEvent.click(screen.getAllByRole("button", { name: "Blue" })[0]!);
+    expect(lastMapCanvasProps?.followedTripId).toBeNull();
+    expect(lastMapCanvasProps?.selectedTripId).toBeNull();
+    expect(lastMapCanvasProps?.resetZoomNonce).toBe(prevNonce + 1);
+  });
 });

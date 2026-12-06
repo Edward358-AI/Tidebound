@@ -1125,7 +1125,7 @@
           (<code>&lt;= 0.98</code> clamp) in <code>positions.ts</code>.
         </li>
         <li>
-          <strong>Layer 2B (<code>neon</code>, <code>bart-data</code> + <code>.gitignore</code>):</strong>
+          <strong>Layer 2B (<code>24b3ff1</code>, <code>bart-data</code> + <code>.gitignore</code>):</strong>
           extended <code>calibrate-profiles.ts</code> with <code>--traces &lt;dir-or-file&gt;</code>
           Pass B <code>.gpx</code>/<code>.json</code> ingestion (<code>accuracyM &lt;= 30</code>,
           <code>&lt;= 100 m</code> on-track snap, <code>&lt;= 15 s</code> gaps,
@@ -1136,6 +1136,16 @@
           onset lead, and <code>departureClearOffsetSec</code>). <code>.gitignore</code> ignores
           <code>*.gpx</code>, <code>*.trace.json</code>, and <code>traces/</code>, and
           <code>apps/web</code> remains 100% free of geolocation UI.
+        </li>
+        <li>
+          <strong>Live-QA Hardening (<code>70bd0f1</code>&ndash;<code>neon</code>):</strong>
+          adaptive <code>25 m/s</code> / <code>6 s</code> catch-up blend + <code>150 m</code> /
+          <code>12 s</code> monotonic overshoot hold in <code>track-snap.ts</code>; downstream
+          <code>observedDepartures</code> cascade, <code>firstRemainingStu</code> departure
+          anchoring, and live pinned/cascaded <code>delaySec</code> in <code>positions.ts</code>;
+          stale GTFS-RT &ldquo;Leaving&rdquo; guard in <code>DepartureBoard.tsx</code>; map follow
+          zoom cap <code>&lt;= 13</code>, outside-click preservation + follow ring/banner, deselect
+          on <code>Stop following</code>, and auto-unfollow when filtering to a different line.
         </li>
       </ul>
     </li>

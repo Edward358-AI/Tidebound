@@ -630,6 +630,26 @@ export function MapView() {
     if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
   };
 
+  const handleToggleLineFilter = (lineId: string) => {
+    const nextLine = selectedLineFilter === lineId ? null : lineId;
+    setSelectedLineFilter(nextLine);
+    if (nextLine !== null && followedTripId) {
+      const followedLineId =
+        followedTrain?.lineId ??
+        (selectedTrain?.tripId === followedTripId ? selectedTrain.lineId : null);
+      if (followedLineId !== null && followedLineId !== nextLine) {
+        setFollowedTripId(null);
+        setResetZoomNonce((n) => n + 1);
+        if (selectedTripId === followedTripId) {
+          setSelectedTripId(null);
+          setShowAlarm(false);
+          setSheetSnap("peek");
+          if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
+        }
+      }
+    }
+  };
+
   // Scroll the mobile sheet past the train-count header and filters when tapping a train/station.
   useEffect(() => {
     if (scrollToDetailNonce === 0) return;
@@ -1080,7 +1100,7 @@ export function MapView() {
                 <FilterChip
                   key={line.id}
                   selected={active}
-                  onClick={() => setSelectedLineFilter(active ? null : line.id)}
+                  onClick={() => handleToggleLineFilter(line.id)}
                 >
                   <LineTag lineId={line.id} variant="full" />
                 </FilterChip>
