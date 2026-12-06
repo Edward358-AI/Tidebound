@@ -120,4 +120,102 @@ describe("matchDisruptionAlerts", () => {
     );
     expect(d!.alertIds).toEqual([]);
   });
+
+  it("attaches mixed systemwide reduced-service + named-line closure alerts accurately", () => {
+    const ds = matchDisruptionAlerts(
+      data,
+      [
+        mark({
+          id: "closed-orange",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["RICH", "MCAR"],
+        }),
+        mark({
+          id: "closed-blue",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "blue",
+          directionId: null,
+          stationIds: ["DUBL", "BAYF", "DALY"],
+        }),
+        mark({
+          id: "closed-yellow",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "yellow",
+          directionId: null,
+          stationIds: ["ROCK", "EMBR", "DALY"],
+        }),
+        mark({
+          id: "delayed-yellow",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "yellow",
+          directionId: 0,
+          stationIds: ["WOAK", "19TH", "MCAR"],
+        }),
+      ],
+      [
+        alert(
+          "a1",
+          "Service is reduced all day today systemwide for planned work in the Transbay Tube. Trains will run every 30 minutes and will share one track through the tube. The Orange and Blue lines will not run, requiring transfers for some riders.",
+        ),
+      ],
+    );
+    expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual(["a1"]);
+    expect(ds.find((d) => d.id === "closed-blue")!.alertIds).toEqual(["a1"]);
+    expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "delayed-yellow")!.alertIds).toEqual(["a1"]);
+  });
+
+  it("matches 'not running'/'won't run' as closures and 'sharing one track'/'reduced service' as delays", () => {
+    const ds = matchDisruptionAlerts(
+      data,
+      [
+        mark({
+          id: "closed-orange",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["RICH", "MCAR"],
+        }),
+        mark({
+          id: "delayed-orange",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "orange",
+          directionId: 0,
+          stationIds: ["RICH", "MCAR"],
+        }),
+        mark({
+          id: "closed-yellow",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "yellow",
+          directionId: null,
+          stationIds: ["ROCK", "EMBR", "DALY"],
+        }),
+        mark({
+          id: "delayed-yellow",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "yellow",
+          directionId: 1,
+          stationIds: ["WOAK", "EMBR", "DALY"],
+        }),
+      ],
+      [
+        alert("a-closed", "The Orange line is not running today."),
+        alert("a-delayed", "Yellow line trains are sharing one track with reduced service."),
+      ],
+    );
+    expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual(["a-closed"]);
+    expect(ds.find((d) => d.id === "delayed-orange")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "delayed-yellow")!.alertIds).toEqual(["a-delayed"]);
+  });
 });

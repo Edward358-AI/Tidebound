@@ -355,14 +355,40 @@ export function parseLegacyElevatorsJson(
       typeof bsa["station"] === "string" ? bsa["station"].trim().toUpperCase() : "";
     const affectedStationIds = new Set<string>();
     if (stationField && index.stationById.has(stationField)) {
+      // 1. Explicit `station` field (e.g. "EMBR"): skip scanning description so platform-direction
+      //    names like "to Richmond/Bay Point" don't add unrelated terminal stations.
       affectedStationIds.add(stationField);
-    }
+    } else {
+      // 2. Canonical `cmd=elev` `<CODE>:` prefixes (e.g. "MCAR: Station - Richmond/Bay Point").
+      for (const match of description.matchAll(/(?:^|[^A-Z0-9])([A-Z0-9]{4})\s*:/g)) {
+        const code = match[1];
+        if (code && index.stationById.has(code)) {
+          affectedStationIds.add(code);
+        }
+      }
 
-    // Also match station names or 4-letter codes mentioned as whole words inside the advisory text
-    const descLower = description.toLowerCase();
-    for (const stn of staticData.stations) {
-      if (descLower.includes(stn.name.toLowerCase()) || new RegExp(`\\b${stn.id}\\b`).test(description)) {
-        affectedStationIds.add(stn.id);
+      // 3. Whole-word 4-char uppercase station IDs when no `<CODE>:` prefix matched.
+      if (affectedStationIds.size === 0) {
+        for (const stn of staticData.stations) {
+          if (new RegExp(`\\b${stn.id}\\b`).test(description)) {
+            affectedStationIds.add(stn.id);
+          }
+        }
+      }
+
+      // 4. Freeform full station-name fallback (longest-first with masking so "Hayward" doesn't
+      //    double-match inside "South Hayward").
+      if (affectedStationIds.size === 0) {
+        let remaining = description.toLowerCase();
+        const byLengthDesc = [...staticData.stations].sort((a, b) => b.name.length - a.name.length);
+        for (const stn of byLengthDesc) {
+          const escaped = stn.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, "g");
+          if (re.test(remaining)) {
+            affectedStationIds.add(stn.id);
+            remaining = remaining.replace(re, "$1 ");
+          }
+        }
       }
     }
 

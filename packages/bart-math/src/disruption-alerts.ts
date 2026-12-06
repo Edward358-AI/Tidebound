@@ -3,9 +3,10 @@ import type { StationId } from "@tidebound/bart-data";
 import type { Disruption, DisruptionAlertText } from "./disruptions";
 import type { BartStaticData } from "./types";
 
-const DELAY_WORDS = /\b(delays?|delayed|held|holding|single[- ]tracking)\b/;
+const DELAY_WORDS =
+  /\b(delays?|delayed|held|holding|single[- ]tracking|shar(?:e|ing) (?:one|a single) track|reduced service|service (?:is )?reduced)\b/;
 const CLOSURE_WORDS =
-  /\b(no (train )?service|no trains|closed|closure|shut down|bus bridge|suspended)\b/;
+  /\b(no (train )?service|no trains|closed|closure|shut down|bus bridge|suspended|will not run|won['’]t run|not running)\b/;
 const SYSTEMWIDE = /\bsystem[- ]?wide\b/;
 /** "in the SFO and Daly City directions", "toward Antioch". */
 const DIRECTION_PHRASES = /\bin the (.+?) directions?\b|\btowards? (.+?)(?= due to|[.;,]|$)/g;
@@ -79,9 +80,17 @@ export function matchDisruptionAlerts(
   for (const alert of alerts) {
     if (alert.source === "elevator") continue;
     const text = `${alert.header} ${alert.description}`.toLowerCase();
-    const fits = (d: Disruption) =>
-      d.kind === "delayed" ? DELAY_WORDS.test(text) : CLOSURE_WORDS.test(text);
+    const hasDelay = DELAY_WORDS.test(text);
+    const hasClosure = CLOSURE_WORDS.test(text);
+    const fits = (d: Disruption) => (d.kind === "delayed" ? hasDelay : hasClosure);
     const systemwide = SYSTEMWIDE.test(text);
+    const sentences = hasDelay && hasClosure && systemwide ? text.split(/[.!?]+/) : null;
+    const isSystemwideFor = (kind: Disruption["kind"]): boolean => {
+      if (!systemwide) return false;
+      if (!sentences) return true;
+      const kindWords = kind === "delayed" ? DELAY_WORDS : CLOSURE_WORDS;
+      return sentences.some((s) => SYSTEMWIDE.test(s) && kindWords.test(s));
+    };
     const directionText = [...text.matchAll(DIRECTION_PHRASES)]
       .map((m) => m[1] ?? m[2] ?? "")
       .join(" | ");
@@ -100,7 +109,7 @@ export function matchDisruptionAlerts(
     const namesLine = (d: Disruption) => {
       const line = names.lines.get(d.lineId);
       if (!line) return false;
-      if (!systemwide && !line.all.some((n) => phrase(n).test(text))) return false;
+      if (!isSystemwideFor(d.kind) && !line.all.some((n) => phrase(n).test(text))) return false;
       // If the alert gives directions for this line, the disruption's direction must be one.
       const given = line.all.filter((n) => phrase(n).test(directionText));
       if (given.length === 0 || d.directionId === null) return true;

@@ -264,6 +264,55 @@ describe("GTFS-RT & BART legacy parsers", () => {
     };
     const [wordMatched] = parseLegacyElevatorsJson(substringPayload, staticData);
     expect(wordMatched!.affectedStationIds).toEqual(["EMBR"]);
+
+    // Structured "<CODE>:" elevator outages with platform-direction labels must not match terminal stations
+    const mcarOnlyPayload = {
+      root: {
+        bsa: [
+          {
+            "@id": "12060257",
+            type: "ELEVATOR",
+            station: "BART",
+            description: {
+              "#cdata-section":
+                "There is 1 elevator out of service at this time: MCAR: Station - Richmond/Bay Point",
+            },
+          },
+          {
+            "@id": "elev-multi",
+            type: "ELEVATOR",
+            station: "BART",
+            description: {
+              "#cdata-section":
+                "There are 2 elevators out of service at this time: MCAR: Station - Richmond/Bay Point, POWL: Platform - Daly City/Millbrae",
+            },
+          },
+          {
+            "@id": "elev-explicit",
+            type: "ELEVATOR",
+            station: "MCAR",
+            description: {
+              "#cdata-section": "Platform elevator to Richmond/Bay Point out of service.",
+            },
+          },
+          {
+            "@id": "elev-freeform",
+            type: "ELEVATOR",
+            station: "BART",
+            description: {
+              "#cdata-section": "South Hayward platform elevator out of service.",
+            },
+          },
+        ],
+      },
+    };
+    const structuredAlerts = parseLegacyElevatorsJson(mcarOnlyPayload, staticData);
+    expect(structuredAlerts.map((a) => a.affectedStationIds)).toEqual([
+      ["MCAR"],
+      ["MCAR", "POWL"],
+      ["MCAR"],
+      ["SHAY"],
+    ]);
   });
 
   it("resolves 0-based stopSequence === 0 when matching the first stopId", () => {

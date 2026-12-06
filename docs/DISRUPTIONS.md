@@ -325,9 +325,11 @@ Every name comes from `bart-data`:
   Antioch line" matches Yellow.
 - **Directions:** "in the SFO direction" and "toward Antioch" match the direction whose
   terminal has that name.
-- **Kind words:** delay words ("delay", "minute delay", "held", "single tracking") fit
-  `delayed`. Closure words ("no service", "closed", "shut down", "bus bridge") fit `no-service`.
-  "Systemwide" fits every line.
+- **Kind words:** delay words ("delay", "minute delay", "held", "single tracking",
+  "share/sharing one track", "reduced service") fit `delayed`. Closure words ("no service",
+  "closed", "shut down", "bus bridge", "will not run", "not running") fit `no-service`.
+  "Systemwide" fits every line (when an alert mentions both reduced-service delays and specific
+  line closures, "Systemwide" only applies to the kind whose sentence contains it).
 
 An alert attaches to a disruption only when it names that disruption's line (or says
 systemwide) **and** its kind words fit, or when no line is named and the alert matches 2+ stations
