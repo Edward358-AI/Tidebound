@@ -12,8 +12,7 @@
   color: var(--text-2);
 }
 
-.input,
-.select {
+.input {
   width: 100%;
   height: 44px;
   padding-inline: 12px;
@@ -31,8 +30,7 @@
   color: var(--text-3);
 }
 
-.input:focus,
-.select:focus {
+.input:focus {
   border-color: var(--text-1);
   outline: 2px solid var(--text-1);
   outline-offset: 2px;

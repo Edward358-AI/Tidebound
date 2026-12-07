@@ -1438,38 +1438,6 @@ export async function cancelOfflineMapDownload(): Promise<void> {
   setDownloadState({ ...IDLE_DOWNLOAD_STATE });
 }
 
-export async function saveOfflineMap(opts?: {
-  onProgress?: (loadedBytes: number, totalBytes: number) => void;
-  signal?: AbortSignal;
-}): Promise<{ bytes: number; backend: OfflineMapBackend }> {
-  const unsub = subscribeOfflineMapDownload((state) => {
-    if (state.phase === "downloading" || state.phase === "saving") {
-      opts?.onProgress?.(state.loadedBytes, Math.max(1, state.totalBytes));
-    }
-  });
-  const onAbort = () => {
-    void cancelOfflineMapDownload();
-  };
-  opts?.signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    await startOfflineMapDownload({ resume: true });
-    if (downloadState.phase === "error") {
-      throw new Error(downloadState.error ?? "Could not save offline map.");
-    }
-    const status = await getOfflineMapStatus();
-    if (!status.saved || !status.backend) {
-      throw new Error(downloadState.error ?? "Offline map did not finish saving.");
-    }
-    return {
-      bytes: status.bytes ?? DEFAULT_OFFLINE_MAP_BYTES,
-      backend: status.backend,
-    };
-  } finally {
-    unsub();
-    opts?.signal?.removeEventListener("abort", onAbort);
-  }
-}
-
 export async function removeOfflineMap(): Promise<void> {
   await cancelOfflineMapDownload();
   await clearOpfsOfflineFiles();

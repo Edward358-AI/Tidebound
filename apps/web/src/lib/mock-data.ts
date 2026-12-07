@@ -1681,7 +1681,3 @@ export const MOCK_SYNC_SESSIONS: Readonly<Record<string, SyncSession>> = {
     lastBreakReasons: [],
   },
 };
-
-export function getAlertStationNames(alert: ServiceAlert): string[] {
-  return alert.affectedStationIds.map((id) => getStationName(id));
-}
