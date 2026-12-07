@@ -19,9 +19,12 @@ bug:
 - **Hypothesis:** the suspected bug, plus the file and line you think causes it. Label it as a
   hypothesis.
 - **Riders:** how many, each one's station, the destination, and any room settings.
-- **Timing:** when in the timetable it has to run, for example "when the next Yellow train is
-  10 min or less from 12TH". Claude runs on live trains, so a step that needs a train 25 min
-  away can't happen sooner.
+- **Mode & timing:** Say whether to run in **Live mode** (against real BART feeds) or optionally in
+  **Sim mode** via `http://localhost:4100/__sim` (best during `12:30–5:00 am` off-hours, to jump
+  through 10–20 min waits with `POST /__sim/clock`, or to trigger presets/modules like
+  `transbay-delay` or `bay-fair-bus-bridge`; remember to return to `live` afterward, and fall
+  back to Live mode if `/__sim` isn't running). For live timing, state the timetable window,
+  for example "when the next Yellow train is 10 min or less from 12TH".
 - **Steps:** numbered, one rider action each. Say whether it's a UI tap or an API call; for an
   API call, give the body.
 - **Watch for:** the exact field values or screen text that would confirm the bug or rule it
@@ -32,8 +35,9 @@ Claude can run them side by side in separate rooms.
 
 Write `.sync-bug-hunt/plan.md` in your worktree, overwriting the last run. Its first line is a
 new run line (format in `SKILL.md`). Make sure your dev servers on `3100` / `4100` are running
-the commit in that line, then tell the maintainer the next step is `/sync-bug-hunt` in
-Claude's chat.
+the commit in that line (never stop or restart running servers yourself — ask the maintainer if
+a server needs a restart, per AGENTS.md rule 11), then tell the maintainer the next step is
+`/sync-bug-hunt` in Claude's chat.
 
 ## Step 3: spec.md
 
@@ -53,9 +57,14 @@ Then write the spec, one entry per real bug:
 - **Steps to reproduce:** the shortest path that actually worked.
 - **Expected vs actual.**
 - **Root cause:** file and line, and a suggested fix direction. Not a patch.
-- **Test to add:** the test case that would catch this bug: a name describing the behavior,
-  which package it goes in, the inputs (riders, trips, live times, actions), and the expected
-  result. Whoever fixes the bug writes this test first ("After the loop" in `SKILL.md`).
+- **Test to add:** the test case that would catch this bug: a behavior-first name (no spec IDs),
+  which suite it belongs in (`packages/bart-math/src/sync-*.test.ts`, Layer 0
+  `apps/backend/src/sync-sim/scenarios.test.ts` + `invariants.ts`, `apps/backend/src/sync-audit.test.ts`
+  / `realtime/socket.test.ts`, Layer 1 `apps/web/src/lib/sync-sim-ui.test.ts` +
+  `sync-view-model.ts`, Layer 2 `e2e/train-sync-sim.spec.ts`, or `e2e/mobile-layout.spec.ts` +
+  `e2e/layout-audit.ts` for mobile layout issues), the inputs (riders, trips, live times,
+  actions), and the expected result. Whoever fixes the bug writes this test first ("After the loop"
+  in `SKILL.md`).
 
 Put findings the log contradicts at the end, under "Rejected", each with its reason.
 
