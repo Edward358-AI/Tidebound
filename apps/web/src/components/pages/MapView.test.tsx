@@ -3,12 +3,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MapView } from "@/components/pages/MapView";
-import type { TrackedTrain } from "@/lib/types";
+import type { EnrichedDeparture, TrackedTrain } from "@/lib/types";
 
 let mockTrain: TrackedTrain | null = null;
 let mockAllTrain: TrackedTrain | null = null;
 let mockDetailTrain: TrackedTrain | null = null;
 let mockExtraTrains: TrackedTrain[] = [];
+let mockNextDepartures: EnrichedDeparture[] = [];
 let lastMapCanvasProps: {
   selectedTripId: string | null;
   followedTripId: string | null;
@@ -69,7 +70,7 @@ vi.mock("@/lib/live-data", () => ({
   }),
   useLiveTrains: () => ({
     trains: [
-      ...(mockAllTrain ?? mockTrain ? [(mockAllTrain ?? mockTrain)!] : []),
+      ...((mockAllTrain ?? mockTrain) ? [(mockAllTrain ?? mockTrain)!] : []),
       ...mockExtraTrains,
     ],
     disruptions: [],
@@ -80,6 +81,16 @@ vi.mock("@/lib/live-data", () => ({
     train: mockDetailTrain ?? mockTrain,
     loading: false,
     estimated: false,
+  }),
+  useLiveDepartures: () => ({
+    departures: mockNextDepartures,
+    alerts: [],
+    loading: false,
+    hasLoaded: true,
+    error: null,
+    estimated: false,
+    offlineMode: null,
+    offlineAgeMs: null,
   }),
 }));
 
@@ -155,6 +166,7 @@ describe("MapView micro-location card copy", () => {
     mockAllTrain = null;
     mockDetailTrain = null;
     mockExtraTrains = [];
+    mockNextDepartures = [];
     lastMapCanvasProps = null;
   });
 
@@ -338,5 +350,44 @@ describe("MapView micro-location card copy", () => {
     expect(lastMapCanvasProps?.followedTripId).toBeNull();
     expect(lastMapCanvasProps?.selectedTripId).toBeNull();
     expect(lastMapCanvasProps?.resetZoomNonce).toBe(prevNonce + 1);
+  });
+
+  it("shows Platform N (changed) callout and overrides platform on MapView train card during single-tracking (T-36)", () => {
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      status: "IN_TRANSIT",
+      previousStationId: "EMBR",
+      nextStationId: "WOAK",
+      nextPlatformCode: "2",
+      progress: 0.5,
+      etaNextSec: 180,
+    });
+    mockNextDepartures = [
+      {
+        id: "WOAK-1-T-MICRO-3",
+        tripId: "T-MICRO",
+        destinationStationId: "ANTC",
+        destinationName: "Antioch",
+        platformCode: "1",
+        scheduledPlatformCode: "2",
+        platformChanged: true,
+        direction: "North",
+        lineId: "yellow",
+        minutes: 3,
+        isLeaving: false,
+        delaySec: 0,
+        departureSec: 36_180,
+        realtime: true,
+      },
+    ];
+
+    render(<MapView />);
+
+    expect(screen.getAllByText(/Next: West Oakland in 3 min, Platform 1/).length).toBeGreaterThan(
+      0,
+    );
+    const badges = screen.getAllByText("Platform 1 (changed)");
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges[0]?.getAttribute("title")).toBe("Normally Platform 2");
   });
 });

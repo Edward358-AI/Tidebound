@@ -2574,4 +2574,111 @@ describe("REST /v1 routes", () => {
       await server.close();
     }
   });
+
+  it("exposes scheduledPlatformCode and platformChanged on GET /v1/departures/:station for single-tracking overrides (T-36)", async () => {
+    const server = createBackendServer({
+      config: loadConfig({ PORT: "0", RAW_LOG_DIR: "off", SESSION_TTL_MS: "14400000" }),
+      staticData,
+      nowMs: () => baseEpochMs,
+      enablePoller: false,
+    });
+    const boundPort = await server.start(0);
+    const baseUrl = `http://127.0.0.1:${boundPort}`;
+
+    try {
+      const embrTrip = findActiveTripOnCorridor(
+        staticData,
+        serviceDate,
+        "EMBR",
+        "POWL",
+        nowSec + 180,
+      );
+      const expectedMins = Math.max(0, Math.round((embrTrip.originDepSec - nowSec) / 60));
+      const overridePlatform = embrTrip.originPlatformCode === "1" ? "2" : "1";
+
+      server.snapshotStore.update((cur) => ({
+        ...cur,
+        version: 1,
+        updatedAtMs: baseEpochMs,
+        etdUpdatedAtMs: baseEpochMs,
+        tripUpdatesUpdatedAtMs: baseEpochMs,
+        alertsUpdatedAtMs: baseEpochMs,
+        etdByStation: {
+          EMBR: [
+            {
+              destinationStationId: embrTrip.terminusStationId,
+              destinationName: embrTrip.terminusStationId,
+              minutes: expectedMins,
+              isLeaving: expectedMins === 0,
+              platformCode: overridePlatform,
+              lineId: embrTrip.lineId,
+            },
+            {
+              destinationStationId: "XXXX",
+              destinationName: "Unresolved Special",
+              minutes: 99,
+              isLeaving: false,
+              platformCode: "2",
+              lineId: "yellow",
+            },
+          ],
+        },
+      }));
+
+      const res = await fetch(`${baseUrl}/v1/departures/EMBR`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        departures: Array<{
+          platformCode: string;
+          scheduledPlatformCode: string | null;
+          platformChanged: boolean;
+          resolved: { tripId: string; platformCode: string; platformMatched: boolean } | null;
+        }>;
+      };
+
+      const changedDep = body.departures[0]!;
+      expect(changedDep.platformCode).toBe(overridePlatform);
+      expect(changedDep.resolved?.tripId).toBe(embrTrip.tripId);
+      expect(changedDep.resolved?.platformMatched).toBe(false);
+      expect(changedDep.resolved?.platformCode).toBe(embrTrip.originPlatformCode);
+      expect(changedDep.scheduledPlatformCode).toBe(embrTrip.originPlatformCode);
+      expect(changedDep.platformChanged).toBe(true);
+
+      const unresolvedDep = body.departures[1]!;
+      expect(unresolvedDep.resolved).toBeNull();
+      expect(unresolvedDep.scheduledPlatformCode).toBeNull();
+      expect(unresolvedDep.platformChanged).toBe(false);
+
+      // Switching live ETD back to scheduled platform flips platformChanged to false.
+      server.snapshotStore.update((cur) => ({
+        ...cur,
+        version: 2,
+        etdByStation: {
+          EMBR: [
+            {
+              destinationStationId: embrTrip.terminusStationId,
+              destinationName: embrTrip.terminusStationId,
+              minutes: expectedMins,
+              isLeaving: expectedMins === 0,
+              platformCode: embrTrip.originPlatformCode,
+              lineId: embrTrip.lineId,
+            },
+          ],
+        },
+      }));
+
+      const matchedBody = (await (await fetch(`${baseUrl}/v1/departures/EMBR`)).json()) as {
+        departures: Array<{
+          platformCode: string;
+          scheduledPlatformCode: string | null;
+          platformChanged: boolean;
+        }>;
+      };
+      expect(matchedBody.departures[0]?.platformCode).toBe(embrTrip.originPlatformCode);
+      expect(matchedBody.departures[0]?.scheduledPlatformCode).toBe(embrTrip.originPlatformCode);
+      expect(matchedBody.departures[0]?.platformChanged).toBe(false);
+    } finally {
+      await server.close();
+    }
+  });
 });

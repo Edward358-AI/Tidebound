@@ -33,9 +33,15 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
 import { ApiError, getSyncSession } from "@/lib/api";
-import { getStationName, lineById, railLines, stationById, stationNameById } from "@/lib/bart-static";
+import {
+  getStationName,
+  lineById,
+  railLines,
+  stationById,
+  stationNameById,
+} from "@/lib/bart-static";
 import { formatClockTime, formatDelay, formatEpochClockTime, formatShareCode } from "@/lib/format";
-import { useLiveData, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
+import { useLiveData, useLiveDepartures, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
 import { deriveMapSyncHighlight, resolveMapTrains, SYNC_HIGHLIGHT_COLORS } from "@/lib/map-style";
 import { buildMapSyncUrl } from "@/lib/map-url";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
@@ -82,7 +88,11 @@ const nextSnap = (s: MapSheetSnap): MapSheetSnap =>
 
 export function MapView({ active = true }: { active?: boolean } = {}) {
   const searchParams = useSearchParams();
-  const { trains: allTrains, disruptions, estimated: trainsEstimated } = useLiveTrains(10_000, {
+  const {
+    trains: allTrains,
+    disruptions,
+    estimated: trainsEstimated,
+  } = useLiveTrains(10_000, {
     enabled: active,
   });
   const { alerts: globalAlerts } = useLiveData();
@@ -550,8 +560,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
   const selectedTrain = useMemo(() => {
     if (!selectedTripId) return null;
     const fromAll = allTrains.find((t) => t.tripId === selectedTripId) ?? null;
-    const detail =
-      detailedTrain && detailedTrain.tripId === selectedTripId ? detailedTrain : null;
+    const detail = detailedTrain && detailedTrain.tripId === selectedTripId ? detailedTrain : null;
     if (detail && fromAll) {
       if (!liveTrainSocket || (fromAll.computedAtMs ?? 0) > (detail.computedAtMs ?? 0)) {
         return { ...fromAll, upcomingStops: detail.upcomingStops };
@@ -560,6 +569,11 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     }
     return detail ?? fromAll;
   }, [allTrains, detailedTrain, liveTrainSocket, selectedTripId]);
+
+  const { departures: nextStationDepartures } = useLiveDepartures(
+    selectedTrain?.nextStationId ?? "",
+    { enabled: active && Boolean(selectedTrain?.nextStationId) },
+  );
 
   const selectedDisruption = useMemo(
     () =>
@@ -902,7 +916,15 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
             .filter((r): r is NonNullable<typeof r> => Boolean(r))
         : [];
 
-    const positionText = formatTrainMicroLocation(selectedTrain, stationNameById);
+    const nextPlatformDep =
+      nextStationDepartures.find((d) => d.tripId === selectedTrain.tripId) ?? null;
+    const effectiveNextPlatform = nextPlatformDep?.platformCode || selectedTrain.nextPlatformCode;
+    const nextPlatformChanged = Boolean(nextPlatformDep?.platformChanged);
+    const displayTrain =
+      effectiveNextPlatform !== selectedTrain.nextPlatformCode
+        ? { ...selectedTrain, nextPlatformCode: effectiveNextPlatform }
+        : selectedTrain;
+    const positionText = formatTrainMicroLocation(displayTrain, stationNameById);
 
     return (
       <div className={styles.trainCard}>
@@ -938,8 +960,22 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
           {!(selectedTrain.status === "AT_STATION" && selectedTrain.etaNextSec === 0) && (
             <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
               Next: {getStationName(selectedTrain.nextStationId)} in{" "}
-              {`${selectedTrainEstimated ? "~" : ""}${etaMin} min`}
-              , Platform {selectedTrain.nextPlatformCode}
+              {`${selectedTrainEstimated ? "~" : ""}${etaMin} min`}, Platform{" "}
+              {effectiveNextPlatform}
+            </p>
+          )}
+          {nextPlatformChanged && (
+            <p className="type-small">
+              <span
+                className={styles.platformChangedBadge}
+                title={
+                  nextPlatformDep?.scheduledPlatformCode
+                    ? `Normally Platform ${nextPlatformDep.scheduledPlatformCode}`
+                    : undefined
+                }
+              >
+                Platform {effectiveNextPlatform} (changed)
+              </span>
             </p>
           )}
           {heldLabel && (

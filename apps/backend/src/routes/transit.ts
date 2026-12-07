@@ -152,10 +152,19 @@ export function createTransitRouter(ctx: V1Context): Router {
       now: new Date(now),
     });
 
-    const departures = rawList.map((raw, idx) => ({
-      ...raw,
-      resolved: resolvedList[idx] ?? null,
-    }));
+    const departures = rawList.map((raw, idx) => {
+      const resolved = resolvedList[idx] ?? null;
+      const scheduledPlatformCode = resolved?.platformCode ? resolved.platformCode : null;
+      const platformChanged = Boolean(
+        resolved && scheduledPlatformCode && raw.platformCode && !resolved.platformMatched,
+      );
+      return {
+        ...raw,
+        resolved,
+        scheduledPlatformCode,
+        platformChanged,
+      };
+    });
 
     // BART publishes no countdowns for some lines (the OAK connector), so fill those from the timetable.
     const scheduleOnlyLines = station.lines.filter(

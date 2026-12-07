@@ -56,6 +56,10 @@ export interface EnrichedDeparture {
   destinationStationId: string;
   destinationName: string;
   platformCode: string;
+  /** Scheduled GTFS platform code when resolved (differs from live `platformCode` on overrides). */
+  scheduledPlatformCode?: string | null;
+  /** True when live ETD platform differs from the resolved scheduled platform. */
+  platformChanged?: boolean;
   direction: string;
   lineId: string;
   length?: number;

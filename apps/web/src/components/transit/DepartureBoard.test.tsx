@@ -21,13 +21,9 @@ vi.mock("motion/react", () => ({
   AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   LayoutGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   motion: {
-    div: ({
-      children,
-      className,
-    }: {
-      children: React.ReactNode;
-      className?: string;
-    }) => <div className={className}>{children}</div>,
+    div: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+      <div className={className}>{children}</div>
+    ),
   },
 }));
 
@@ -121,5 +117,54 @@ describe("DepartureBoard stale GTFS-RT vs live ETD countdown", () => {
     expect(
       screen.getByLabelText("SFO Airport Yellow train leaving now, platform 3, scheduled time"),
     ).toBeTruthy();
+  });
+
+  it("badges single-tracking platform overrides with Platform N (changed) (T-36)", () => {
+    const rows: EnrichedDeparture[] = [
+      {
+        id: "dep-override",
+        tripId: "T-OVR",
+        lineId: "yellow",
+        destinationStationId: "SFIA",
+        destinationName: "SF Airport",
+        platformCode: "2",
+        scheduledPlatformCode: "1",
+        platformChanged: true,
+        direction: "South",
+        minutes: 4,
+        isLeaving: false,
+        length: 9,
+        delaySec: 0,
+        departureSec: nowServiceSec + 240,
+        realtime: true,
+      },
+      {
+        id: "dep-normal",
+        tripId: "T-NRM",
+        lineId: "yellow",
+        destinationStationId: "ANTC",
+        destinationName: "Antioch",
+        platformCode: "2",
+        scheduledPlatformCode: "2",
+        platformChanged: false,
+        direction: "North",
+        minutes: 7,
+        isLeaving: false,
+        length: 9,
+        delaySec: 0,
+        departureSec: nowServiceSec + 420,
+        realtime: true,
+      },
+    ];
+
+    render(<DepartureBoard stationId="EMBR" departures={rows} />);
+
+    const badge = screen.getByText("Platform 2 (changed)");
+    expect(badge).toBeTruthy();
+    expect(badge.getAttribute("title")).toBe("Normally Platform 1");
+    expect(
+      screen.getByLabelText("SF Airport Yellow train in 4 minutes, platform 2 (changed)"),
+    ).toBeTruthy();
+    expect(screen.getAllByText(/Platform 2 \(changed\)/)).toHaveLength(1);
   });
 });

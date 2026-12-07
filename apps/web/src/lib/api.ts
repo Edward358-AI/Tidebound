@@ -163,6 +163,8 @@ interface RawBackendDeparture {
   minutes: number;
   isLeaving: boolean;
   platformCode: string;
+  scheduledPlatformCode?: string | null;
+  platformChanged?: boolean;
   direction?: string;
   lineId?: string;
   length?: number;
@@ -174,6 +176,7 @@ interface RawBackendDeparture {
     departureSec: number;
     scheduledDepartureSec: number;
     platformCode: string;
+    platformMatched?: boolean;
     realtime: boolean;
   } | null;
 }
@@ -217,11 +220,26 @@ export async function fetchDepartures(
   const departures: EnrichedDeparture[] = res.departures.map((raw, idx) => {
     const r = raw.resolved;
     const delaySec = raw.delaySec ?? (r ? r.departureSec - r.scheduledDepartureSec : 0);
+    // Prefer live ETD platformCode over scheduled resolved platformCode (T-36 single-tracking).
+    const platformCode = raw.platformCode || r?.platformCode || "";
+    const scheduledPlatformCode =
+      raw.scheduledPlatformCode !== undefined ? raw.scheduledPlatformCode : r?.platformCode || null;
+    const platformChanged =
+      typeof raw.platformChanged === "boolean"
+        ? raw.platformChanged
+        : Boolean(
+            r &&
+            platformCode &&
+            scheduledPlatformCode &&
+            (r.platformMatched === false || scheduledPlatformCode !== platformCode),
+          );
     return {
-      id: `${stationId}-${r?.platformCode ?? raw.platformCode}-${r?.tripId ?? `raw-${idx}`}-${raw.minutes}`,
+      id: `${stationId}-${platformCode}-${r?.tripId ?? `raw-${idx}`}-${raw.minutes}`,
       destinationStationId: r?.destinationStationId ?? raw.destinationStationId ?? "",
       destinationName: raw.destinationName,
-      platformCode: r?.platformCode || raw.platformCode,
+      platformCode,
+      scheduledPlatformCode,
+      platformChanged,
       direction: raw.direction ?? "",
       lineId: r?.lineId ?? raw.lineId ?? "grey",
       length: raw.length,

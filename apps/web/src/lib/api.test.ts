@@ -270,3 +270,102 @@ describe("HTTP cache and snapshot httpAgeMs", () => {
     expect(res.snapshot.httpAgeMs).toBe(10_000);
   });
 });
+
+describe("fetchDepartures platform overrides (T-36)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("prefers live ETD platformCode over resolved scheduled platform and maps scheduledPlatformCode/platformChanged", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          departures: [
+            {
+              destinationStationId: "SFIA",
+              destinationName: "SF Airport",
+              minutes: 4,
+              isLeaving: false,
+              platformCode: "2",
+              direction: "South",
+              lineId: "yellow",
+              length: 9,
+              scheduledPlatformCode: "1",
+              platformChanged: true,
+              resolved: {
+                tripId: "T-SINGLETRACK",
+                lineId: "yellow",
+                destinationStationId: "SFIA",
+                departureSec: 36_000,
+                scheduledDepartureSec: 36_000,
+                platformCode: "1",
+                platformMatched: false,
+                realtime: true,
+              },
+            },
+            {
+              destinationStationId: "ANTC",
+              destinationName: "Antioch",
+              minutes: 8,
+              isLeaving: false,
+              platformCode: "1",
+              direction: "North",
+              lineId: "yellow",
+              resolved: {
+                tripId: "T-LEGACY-BACKEND",
+                lineId: "yellow",
+                destinationStationId: "ANTC",
+                departureSec: 36_240,
+                scheduledDepartureSec: 36_240,
+                platformCode: "2",
+                platformMatched: false,
+                realtime: true,
+              },
+            },
+            {
+              destinationStationId: "DALY",
+              destinationName: "Daly City",
+              minutes: 10,
+              isLeaving: false,
+              platformCode: "1",
+              direction: "South",
+              lineId: "blue",
+              scheduledPlatformCode: "1",
+              platformChanged: false,
+              resolved: {
+                tripId: "T-NORMAL",
+                lineId: "blue",
+                destinationStationId: "DALY",
+                departureSec: 36_360,
+                scheduledDepartureSec: 36_360,
+                platformCode: "1",
+                platformMatched: true,
+                realtime: true,
+              },
+            },
+          ],
+          scheduled: [],
+          alerts: [],
+          snapshot: { version: 1, updatedAtMs: 1_700_000_000_000, ageMs: 0, stale: false },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchDepartures("EMBR");
+    expect(res.departures[0]?.platformCode).toBe("2");
+    expect(res.departures[0]?.scheduledPlatformCode).toBe("1");
+    expect(res.departures[0]?.platformChanged).toBe(true);
+    expect(res.departures[0]?.id).toContain("EMBR-2-T-SINGLETRACK");
+
+    // Falls back cleanly when older backend only sends resolved.platformCode / platformMatched
+    expect(res.departures[1]?.platformCode).toBe("1");
+    expect(res.departures[1]?.scheduledPlatformCode).toBe("2");
+    expect(res.departures[1]?.platformChanged).toBe(true);
+
+    expect(res.departures[2]?.platformCode).toBe("1");
+    expect(res.departures[2]?.scheduledPlatformCode).toBe("1");
+    expect(res.departures[2]?.platformChanged).toBe(false);
+  });
+});

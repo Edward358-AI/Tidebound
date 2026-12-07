@@ -202,6 +202,7 @@ export function DepartureBoard({
                           (isLeaving
                             ? `${dep.destinationName} ${lineName} train leaving now, platform ${dep.platformCode}`
                             : `${dep.destinationName} ${lineName} train in ${dep.estimated ? "about " : ""}${minsLeft} minutes, platform ${dep.platformCode}`) +
+                          (dep.platformChanged ? " (changed)" : "") +
                           (dep.fromSchedule
                             ? ", scheduled time"
                             : dep.estimated
@@ -231,6 +232,18 @@ export function DepartureBoard({
                                 {dep.fromSchedule && (
                                   <span className={metaClass} style={{ color: "var(--text-2)" }}>
                                     Scheduled
+                                  </span>
+                                )}
+                                {dep.platformChanged && (
+                                  <span
+                                    className={styles.platformChangedBadge}
+                                    title={
+                                      dep.scheduledPlatformCode
+                                        ? `Normally Platform ${dep.scheduledPlatformCode}`
+                                        : undefined
+                                    }
+                                  >
+                                    Platform {dep.platformCode} (changed)
                                   </span>
                                 )}
                                 {delayText && (
