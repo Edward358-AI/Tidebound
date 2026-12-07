@@ -56,7 +56,11 @@ test.describe("Smoke suite", () => {
       const main = page.locator("main");
       await expect(main).toBeVisible();
       await expect(main).toContainText(route.landmarkText);
-      if (mapWorkerResponse) await mapWorkerResponse;
+      if (route.path === "/map") {
+        await expect(page.locator("canvas.maplibregl-canvas").first()).toBeVisible();
+        if (mapWorkerResponse) await mapWorkerResponse;
+        await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+      }
     }
 
     expect(pageErrors, `Uncaught pageerrors: ${pageErrors.join(" | ")}`).toEqual([]);

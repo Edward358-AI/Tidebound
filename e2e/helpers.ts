@@ -11,8 +11,12 @@ export const DISCLAIMER_STORAGE_KEY = "tidebound.disclaimer";
 export const DISCLAIMER_VERSION = "2026-12-02";
 
 export function isBenignWebKitPrefetchError(err: Error): boolean {
-  // WebKit emits a benign "due to access control checks" pageerror when navigation aborts an in-flight Next.js RSC prefetch.
-  return err.message.includes("?_rsc=") && err.message.includes("due to access control checks");
+  // WebKit emits a benign "due to access control checks" pageerror when navigation aborts
+  // an in-flight Next.js RSC prefetch or cross-origin localhost API request.
+  return (
+    err.message.includes("due to access control checks") &&
+    (err.message.includes("?_rsc=") || err.message.includes("127.0.0.1:4399/v1/"))
+  );
 }
 
 export function buildContextOptions(testInfo: TestInfo): BrowserContextOptions {
