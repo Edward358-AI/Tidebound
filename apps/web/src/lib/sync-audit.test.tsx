@@ -608,4 +608,15 @@ describe("SYNC_AUDIT regressions (web)", () => {
       }
     }
   });
+
+  it("T-54: SyncStatusBanner renders Sync paused and a 1-tap Resume sync button", () => {
+    const itin = makeSampleItinerary(30_600, 30_600);
+    const sess = makeSession("PAUSED", "BOARDED", itin);
+    sess.riders[0]!.progress = "WAITING";
+    const html = renderToStaticMarkup(
+      <SyncStatusBanner session={sess} myRiderId="r1" onFindNewPlan={() => {}} />,
+    );
+    expect(html).toContain("Sync paused");
+    expect(html).toContain("Resume sync");
+  });
 });

@@ -128,6 +128,7 @@ export type SyncSessionStatus =
   | "WAITING"
   | "SYNC_OK"
   | "ADJUSTED"
+  | "PAUSED"
   | "BROKEN"
   | "NO_SERVICE"
   | "NO_SERVICE_REMAINING"
@@ -158,6 +159,8 @@ export interface SyncSession {
   unplannableReason?: SyncAvailabilityIssue | null;
   lastReevalAtMs?: number;
   lastNexusChangeAtMs?: number;
+  /** Consecutive unconfirmed auto-misses while no rider is boarded/arriving; >= 2 pauses the room. */
+  consecutiveAutoMisses?: number;
 }
 
 export interface SessionStore {

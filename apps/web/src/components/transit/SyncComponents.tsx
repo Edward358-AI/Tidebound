@@ -193,6 +193,12 @@ export function SyncStatusBanner({
         supporting = `Meet at ${getStationName(session.itinerary.meetStationId)} at ${formatClockTime(session.itinerary.meetTimeSec)}.`;
       }
     }
+  } else if (session.status === "PAUSED") {
+    tone = "muted";
+    borderColor = "var(--border-strong)";
+    headline = "Sync paused";
+    supporting =
+      "Paused after missed departures without check-in. Tap Resume sync when you're ready.";
   } else if (session.status === "BROKEN") {
     tone = "critical";
     borderColor = "var(--signal-critical)";
@@ -288,12 +294,18 @@ export function SyncStatusBanner({
           {supporting}
         </p>
       )}
-      {(session.status === "BROKEN" || session.status === "NO_SERVICE") &&
+      {(session.status === "BROKEN" ||
+        session.status === "NO_SERVICE" ||
+        session.status === "PAUSED") &&
         !session.brokenReplacementItinerary &&
         onFindNewPlan && (
           <div style={{ paddingTop: "4px" }}>
             <Button variant="primary" onClick={onFindNewPlan}>
-              {session.status === "NO_SERVICE" ? "Check again" : "Find a new plan"}
+              {session.status === "PAUSED"
+                ? "Resume sync"
+                : session.status === "NO_SERVICE"
+                  ? "Check again"
+                  : "Find a new plan"}
             </Button>
           </div>
         )}
@@ -362,8 +374,7 @@ function LiveCountdownHeadline({
       </ChangedValue>
     );
   }
-  const minutes =
-    deltaSec !== undefined ? Math.max(1, Math.round(deltaSec / 60)) : fallbackMinutes;
+  const minutes = deltaSec !== undefined ? Math.max(1, Math.round(deltaSec / 60)) : fallbackMinutes;
   return (
     <>
       <span className="type-heading">{label} </span>

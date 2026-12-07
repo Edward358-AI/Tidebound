@@ -218,7 +218,7 @@ export function buildUpcomingAlerts(opts: {
           ? (session.riders.find((r) => r.id === opts.myRiderId) ?? null)
           : null;
 
-      if (session && localPlan && localPlan.legs.length > 0) {
+      if (session && session.status !== "PAUSED" && localPlan && localPlan.legs.length > 0) {
         const legIdx = Math.min(
           Math.max(0, myRider?.activeLegIndex ?? 0),
           localPlan.legs.length - 1,

@@ -24,6 +24,9 @@ export function formatActiveSyncSummary(
   if (session.status === "WAITING") {
     return { tone: "muted", line: "Waiting for another rider" };
   }
+  if (session.status === "PAUSED") {
+    return { tone: "muted", line: "Sync paused" };
+  }
   if (session.status === "NO_SERVICE") {
     return { tone: "critical", line: "No service right now" };
   }

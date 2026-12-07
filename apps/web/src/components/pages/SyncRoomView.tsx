@@ -104,7 +104,7 @@ export function SyncRoomView({ code }: { code: string }) {
         <div className={styles.expiredBox}>
           <h1 className="type-title">{expiredRoom ? "Sync expired" : "Sync unavailable"}</h1>
           <p className="type-body" style={{ color: "var(--text-2)" }}>
-            {expiredRoom ? "This sync expired after 4 hours." : ERROR_COPY.invalidOrExpiredSyncCode}
+            {expiredRoom ? "This sync has expired." : ERROR_COPY.invalidOrExpiredSyncCode}
           </p>
           <div>
             <Link href="/sync" className="type-small-strong hairline-link">
@@ -148,7 +148,8 @@ export function SyncRoomView({ code }: { code: string }) {
     myRider &&
     !SAMPLE_DATA_ONLY &&
     session.status !== "COMPLETED" &&
-    session.status !== "NO_SERVICE_REMAINING"
+    session.status !== "NO_SERVICE_REMAINING" &&
+    session.status !== "PAUSED"
       ? (() => {
           const timeToDepSec =
             activeDisplayLeg && nowSec !== null ? activeDisplayLeg.departureSec - nowSec : null;

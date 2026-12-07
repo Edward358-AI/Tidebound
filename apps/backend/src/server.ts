@@ -57,7 +57,9 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
   const nowMs = options.nowMs ?? Date.now;
   const syncTransitionLogger =
     options.syncTransitionLogger ??
-    (config.syncLogDir ? new FileSyncTransitionLogger(config.syncLogDir) : new NoopSyncTransitionLogger());
+    (config.syncLogDir
+      ? new FileSyncTransitionLogger(config.syncLogDir)
+      : new NoopSyncTransitionLogger());
   const sessionStore =
     options.sessionStore ??
     new InMemorySessionStore({
@@ -71,6 +73,9 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
 
   const broadcastRef: {
     fn?: (session: SyncSession, snapshot: RealtimeSnapshot, meta?: SyncBroadcastMeta) => void;
+  } = {};
+  const evaluateSessionRef: {
+    fn?: (code: string) => SyncSession | null;
   } = {};
 
   const disruptionWatcher =
@@ -103,6 +108,7 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
     onSessionPlanned: (session, snapshot, meta) => {
       broadcastRef.fn?.(session, snapshot, meta);
     },
+    onEvaluateSession: (code) => evaluateSessionRef.fn?.(code) ?? null,
   });
 
   const httpServer = createServer(app);
@@ -110,8 +116,10 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
     staticData,
     snapshotStore,
     sessionStore,
+    sessionTtlMs: config.sessionTtlMs,
     corsOrigin: config.corsOrigin,
     nowMs,
+    syncWatcherCount: (code) => pushService.syncWatcherCount(code),
     heldTrains: () => disruptionWatcher.heldTrains(),
     etdPinnedStations: () => disruptionWatcher.etdPinnedStations(),
     observedDepartures: () => disruptionWatcher.observedDepartures(),
@@ -121,6 +129,7 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
     },
   });
   broadcastRef.fn = realtime.broadcastPlanned;
+  evaluateSessionRef.fn = realtime.evaluateSessionNow;
 
   const poller = new BartPoller({
     staticData,

@@ -144,7 +144,7 @@ export function formatSyncBreakReason(
 
 export const ERROR_COPY = {
   offlineWithAge: (ageLabel: string) => `Can't reach Tidebound. Showing trains from ${ageLabel}.`,
-  invalidOrExpiredSyncCode: "That code doesn't exist or has expired. Codes last 4 hours.",
+  invalidOrExpiredSyncCode: "That code doesn't exist or has expired.",
   sameStations: "Pick two different stations.",
   noTripsFound: "No trains found in the next 4 hours. Try a different time.",
   notFound: "This page doesn't exist.",

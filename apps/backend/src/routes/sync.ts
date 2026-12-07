@@ -12,7 +12,7 @@ import {
 import { Router } from "express";
 
 import { getClientIp } from "../rate-limit";
-import { generateShareCode } from "../stores/session-store";
+import { generateShareCode, resolveSessionExpiresAtMs } from "../stores/session-store";
 import { buildSnapshotMeta } from "../stores/snapshot-store";
 import type { SyncDestinationRequest, SyncSession } from "../stores/types";
 import { withLockOrigins } from "../sync-reconcile";
@@ -198,9 +198,23 @@ export function createSyncRouter(ctx: V1Context): Router {
     }
 
     sessionStore.pruneExpired(now);
-    if (sessionStore.listActive(now).length >= MAX_ACTIVE_SYNC_SESSIONS) {
-      res.status(503).json({ error: "Too many active sync sessions. Try again shortly." });
-      return;
+    const activeSessions = sessionStore.listActive(now);
+    if (activeSessions.length >= MAX_ACTIVE_SYNC_SESSIONS) {
+      const evictable = activeSessions
+        .filter((s) => s.status === "COMPLETED" || (s.status === "WAITING" && s.riders.length < 2))
+        .sort((a, b) => a.updatedAtMs - b.updatedAtMs);
+      let remaining = activeSessions.length;
+      for (const candidate of evictable) {
+        if (remaining < MAX_ACTIVE_SYNC_SESSIONS) break;
+        if (sessionStore.delete(candidate.code)) {
+          deps.pushService?.removeSyncWatchersForCode(candidate.code);
+          remaining -= 1;
+        }
+      }
+      if (remaining >= MAX_ACTIVE_SYNC_SESSIONS) {
+        res.status(503).json({ error: "Too many active sync sessions. Try again shortly." });
+        return;
+      }
     }
     const clock = resolveClockInput(now);
     if (
@@ -224,27 +238,29 @@ export function createSyncRouter(ctx: V1Context): Router {
     const code = generateShareCode((c) => sessionStore.get(c, now) !== null);
     const riderId = "rider-1";
     const riderToken = randomUUID();
+    const initialRider = {
+      id: riderId,
+      label: body.label ?? "Rider 1",
+      origin,
+      initialOrigin: origin,
+      earliestDepartureSec: body.earliestDepartureSec,
+      joinedAtMs: now,
+    };
     const session: SyncSession = {
       code,
       createdAtMs: now,
       updatedAtMs: now,
-      expiresAtMs: now + sessionTtlMs,
+      expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+        riders: [initialRider],
+        status: "WAITING",
+      }),
       hostRiderId: riderId,
       isLocked: false,
       revision: 1,
       nextRiderSeq: 2,
       lastChangeSummary: null,
       pendingRequests: [],
-      riders: [
-        {
-          id: riderId,
-          label: body.label ?? "Rider 1",
-          origin,
-          initialOrigin: origin,
-          earliestDepartureSec: body.earliestDepartureSec,
-          joinedAtMs: now,
-        },
-      ],
+      riders: [initialRider],
       destination,
       nexusHint,
       priority: body.priority ?? "meet-asap",
@@ -374,6 +390,11 @@ export function createSyncRouter(ctx: V1Context): Router {
     const updated: SyncSession = {
       ...withNewRider,
       ...recomputed,
+      consecutiveAutoMisses: 0,
+      expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+        riders: recomputed.riders,
+        status: recomputed.status,
+      }),
     };
 
     const saved = sessionStore.save(updated);
@@ -415,8 +436,9 @@ export function createSyncRouter(ctx: V1Context): Router {
       return;
     }
     const snapshot = snapshotStore.get();
+    const freshSession = deps.onEvaluateSession?.(code) ?? session;
     res.json({
-      session,
+      session: freshSession,
       snapshot: buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs),
     });
   });
@@ -586,7 +608,9 @@ export function createSyncRouter(ctx: V1Context): Router {
       });
       return;
     }
-    const updated: SyncSession = recomputed ? { ...baseUpdated, ...recomputed } : baseUpdated;
+    const updated: SyncSession = recomputed
+      ? { ...baseUpdated, ...recomputed, consecutiveAutoMisses: 0 }
+      : { ...baseUpdated, consecutiveAutoMisses: 0 };
 
     const saved = sessionStore.save(updated);
     const eventKind =
@@ -1011,7 +1035,8 @@ export function createSyncRouter(ctx: V1Context): Router {
           !nextR ||
           (nextR.progress !== "BOARDED" && nextR.progress !== "ARRIVAL_PROMPT") ||
           nextR.boardedTripId !== prevR.boardedTripId ||
-          (prevLeg !== undefined && nextLeg?.destinationStationId !== prevLeg.destinationStationId) ||
+          (prevLeg !== undefined &&
+            nextLeg?.destinationStationId !== prevLeg.destinationStationId) ||
           (prevPlan !== undefined &&
             nextPlan !== undefined &&
             nextPlan.legs.length > prevPlan.legs.length)
@@ -1032,7 +1057,9 @@ export function createSyncRouter(ctx: V1Context): Router {
       res.status(409).json({ error: "No later train connects with the group right now." });
       return;
     }
-    const updated: SyncSession = recomputed ? { ...baseUpdated, ...recomputed } : baseUpdated;
+    const updated: SyncSession = recomputed
+      ? { ...baseUpdated, ...recomputed, consecutiveAutoMisses: 0 }
+      : { ...baseUpdated, consecutiveAutoMisses: 0 };
 
     const saved = sessionStore.save(updated);
     const carOnlyUpdate = !transitChanged && nextLabel === existingRider.label && carChanged;
@@ -1121,9 +1148,20 @@ export function createSyncRouter(ctx: V1Context): Router {
       lastChangeSummary: summary,
     };
 
+    const recomputedLeave = recomputeSyncFields(baseUpdated, snapshot, clock);
     const updated: SyncSession = {
       ...baseUpdated,
-      ...recomputeSyncFields(baseUpdated, snapshot, clock),
+      ...recomputedLeave,
+      consecutiveAutoMisses: 0,
+      ...(remaining.length < 2
+        ? {
+            expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+              riders: remaining,
+              status: recomputedLeave.status,
+              expiresAtMs: session.expiresAtMs,
+            }),
+          }
+        : {}),
     };
 
     const saved = sessionStore.save(updated);
@@ -1551,15 +1589,40 @@ export function createSyncRouter(ctx: V1Context): Router {
     const snapshot = snapshotStore.get();
 
     try {
+      const nextRiders =
+        session.status === "PAUSED"
+          ? session.riders.map((r) =>
+              r.progress === "BOARDED" ||
+              r.progress === "ARRIVAL_PROMPT" ||
+              r.progress === "ARRIVED"
+                ? r
+                : {
+                    ...r,
+                    progress: "WAITING" as const,
+                    assumedMissedAtMs: null,
+                    assumedMissedTripId: null,
+                    ...(r.earliestDepartureSec !== undefined &&
+                    r.earliestDepartureSec < clock.timeSec
+                      ? { earliestDepartureSec: undefined }
+                      : {}),
+                  },
+            )
+          : session.riders;
       const baseUpdated: SyncSession = {
         ...session,
         updatedAtMs: now,
         revision: (session.revision ?? 1) + 1,
+        riders: nextRiders,
         destination,
         nexusHint,
         priority,
         padding,
-        lastChangeSummary: overridesRoomSettings ? "Plan updated" : null,
+        consecutiveAutoMisses: 0,
+        lastChangeSummary: overridesRoomSettings
+          ? "Plan updated"
+          : session.status === "PAUSED"
+            ? "Sync resumed"
+            : null,
       };
       const updated: SyncSession = {
         ...baseUpdated,

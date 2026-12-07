@@ -696,7 +696,7 @@ export function useSyncRoom(code: string) {
   }, [activeLeg, displayRider, nowSec]);
 
   const countdownState = useMemo<SyncCountdownState | null>(() => {
-    if (!session || session.status === "WAITING") return null;
+    if (!session || session.status === "WAITING" || session.status === "PAUSED") return null;
     if (session.status === "COMPLETED" && !myRider) return null;
     if (!displayRider || !activeLeg) {
       if (myRider?.progress === "ARRIVED" || myRider?.progress === "LIKELY_ARRIVED") {
@@ -892,6 +892,8 @@ export function useSyncRoom(code: string) {
       document.title = "No trains left tonight | Tidebound";
     } else if (session.status === "COMPLETED") {
       document.title = "Everyone arrived | Tidebound";
+    } else if (session.status === "PAUSED") {
+      document.title = "Sync paused | Tidebound";
     } else if (session.status === "BROKEN") {
       document.title = "Plan no longer works | Tidebound";
     }

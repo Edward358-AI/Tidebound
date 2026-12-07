@@ -37,6 +37,8 @@ export interface V1RouterDeps {
     snapshot: RealtimeSnapshot,
     meta?: SyncBroadcastMeta,
   ) => void;
+  /** Lazily catch up an unobserved room before returning it over REST. */
+  onEvaluateSession?: (code: string) => SyncSession | null;
   /** The disruption watcher's current list (docs/DISRUPTIONS.md). */
   disruptions?: () => Disruption[];
   /** Currently held trains tracked by the disruption watcher. */

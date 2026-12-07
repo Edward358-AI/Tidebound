@@ -16,10 +16,11 @@ import { findActiveWeekday } from "../test-helpers";
 import { attachRealtime } from "./socket";
 
 function waitForEvent<T>(socket: Socket, event: string, timeoutMs = 4_000): Promise<T> {
+  const timeoutErr = new Error(`Timed out waiting for socket event "${event}"`);
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       socket.off(event, handler);
-      reject(new Error(`Timed out waiting for socket event "${event}"`));
+      reject(timeoutErr);
     }, timeoutMs);
     const handler = (payload: T) => {
       clearTimeout(timer);
@@ -682,7 +683,12 @@ describe("socket.io realtime sync & train tracking", () => {
           itinerary: {
             riders: Array<{
               riderId: string;
-              legs: Array<{ tripId: string; lineId: string; departureSec: number; originPlatformCode: string }>;
+              legs: Array<{
+                tripId: string;
+                lineId: string;
+                departureSec: number;
+                originPlatformCode: string;
+              }>;
             }>;
           };
         };
@@ -698,7 +704,8 @@ describe("socket.io realtime sync & train tracking", () => {
       await initP;
 
       // Alex taps BOARDED 3 minutes early while ETD says 3 min -> departedLegTripId stays null
-      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: alexLeg.departureSec - 180 }) * 1000;
+      currentMs =
+        serviceClockToEpochSec({ serviceDate, timeSec: alexLeg.departureSec - 180 }) * 1000;
       snapshotStore.update((cur) => ({
         ...cur,
         version: cur.version + 1,
@@ -759,9 +766,9 @@ describe("socket.io realtime sync & train tracking", () => {
       }>(client, "sync:update");
       realtime.evaluateNow();
       const latchEvt = await latchP;
-      expect(
-        latchEvt.session.riders.find((r) => r.id === created.riderId)?.departedLegTripId,
-      ).toBe(alexLeg.tripId);
+      expect(latchEvt.session.riders.find((r) => r.id === created.riderId)?.departedLegTripId).toBe(
+        alexLeg.tripId,
+      );
 
       // ETD drops Leaving on next poll -> departedLegTripId remains latched
       currentMs += 15_000;

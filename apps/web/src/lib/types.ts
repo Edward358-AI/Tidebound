@@ -137,6 +137,7 @@ export type SyncSessionStatus =
   | "WAITING"
   | "SYNC_OK"
   | "ADJUSTED"
+  | "PAUSED"
   | "BROKEN"
   | "NO_SERVICE"
   | "NO_SERVICE_REMAINING"
@@ -176,6 +177,7 @@ export interface SyncSession {
   standbyItinerary?: SyncItinerary | null;
   lastReevalAtMs?: number | null;
   lastNexusChangeAtMs?: number | null;
+  consecutiveAutoMisses?: number;
 }
 
 export interface StopAlarm {

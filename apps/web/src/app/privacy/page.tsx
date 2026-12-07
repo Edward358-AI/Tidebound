@@ -85,7 +85,7 @@ const SECTIONS: readonly LegalSection[] = [
           sync code temporarily (up to 4 hours) so it can wake your device or installed home-screen
           app when your stop approaches or your sync changes—even across routine server restarts.
           Registrations are automatically deleted as soon as the alarm fires, you cancel or leave,
-          you disable background alerts, or after 4 hours.
+          you disable background alerts, or within 4 hours.
         </p>
         <p>
           When you start or join a Train Sync, the server holds that sync temporarily so live
@@ -95,8 +95,8 @@ const SECTIONS: readonly LegalSection[] = [
           so only you can send your check-ins or host actions. It also keeps the destination, the
           meeting station and buffer time if chosen, lock status, the planned trip, and ephemeral
           check-in details (such as boarded or arrived status, optional train car position, and
-          pending destination suggestions). Every sync is deleted automatically 4 hours after it
-          starts, with no accounts or long-term history.
+          pending destination suggestions). Every sync is deleted automatically within 4 hours (and
+          sooner when idle or finished), with no accounts or long-term history.
         </p>
         <p>
           Anyone who has a sync&apos;s code can see its riders, stations, and plan. Share a code

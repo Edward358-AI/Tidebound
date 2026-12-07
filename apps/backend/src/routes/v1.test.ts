@@ -441,9 +441,12 @@ describe("REST /v1 routes", () => {
           hostRiderId: "rider-1",
           isLocked: false,
           revision: 1,
-          riders: [{ id: "rider-1", label: "R1", origin: "ROCK", joinedAtMs: now }],
+          riders: [
+            { id: "rider-1", label: "R1", origin: "ROCK", joinedAtMs: now },
+            { id: "rider-2", label: "R2", origin: "19TH", joinedAtMs: now },
+          ],
           padding: { minMinutes: 5, maxMinutes: 8 },
-          status: "WAITING",
+          status: "SYNC_OK",
           itinerary: null,
           lastSnapshotVersion: 1,
           lastBreakReasons: [],
@@ -2521,7 +2524,9 @@ describe("REST /v1 routes", () => {
       // /v1/trains: Cache-Control prevents browser SWR caching, NO ETag, returns fresh interpolated 200 when nowMs advances at same snapshot.version
       const trainsRes1 = await fetch(`${baseUrl}/v1/trains`);
       expect(trainsRes1.status).toBe(200);
-      expect(trainsRes1.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=5, must-revalidate");
+      expect(trainsRes1.headers.get("cache-control")).toBe(
+        "public, max-age=0, s-maxage=5, must-revalidate",
+      );
       expect(trainsRes1.headers.get("etag")).toBeNull();
       const trainsBody1 = (await trainsRes1.json()) as {
         trains: Array<{ computedAtMs?: number }>;

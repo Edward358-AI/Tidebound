@@ -26,6 +26,7 @@ export interface CreateAppOptions {
     snapshot: RealtimeSnapshot,
     meta?: SyncBroadcastMeta,
   ) => void;
+  onEvaluateSession?: (code: string) => SyncSession | null;
   /** Started by the caller. Without one, the app starts its own. */
   disruptionWatcher?: DisruptionWatcher;
   pushService?: WebPushService;
@@ -68,6 +69,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       sessionTtlMs,
       nowMs: options.nowMs,
       onSessionPlanned: options.onSessionPlanned,
+      onEvaluateSession: options.onEvaluateSession,
       disruptions: () => disruptionWatcher.current(),
       heldTrains: () => disruptionWatcher.heldTrains(),
       etdPinnedStations: () => disruptionWatcher.etdPinnedStations(),

@@ -11,6 +11,7 @@ import {
 } from "@tidebound/bart-math";
 import { Router } from "express";
 
+import { resolveSessionExpiresAtMs } from "../stores/session-store";
 import { buildSnapshotMeta } from "../stores/snapshot-store";
 import type { SyncSession } from "../stores/types";
 import type { V1Context } from "./v1-context";
@@ -23,6 +24,7 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
     staticData,
     snapshotStore,
     sessionStore,
+    sessionTtlMs,
     nowMs,
     index,
     syncLookupIpLimiter,
@@ -818,11 +820,20 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
         }
         const restoredProgress = rider.progress === "LIKELY_ARRIVED" ? "ARRIVAL_PROMPT" : "BOARDED";
         changeSummary = `${rider.label} returned to their ride step`;
+        const reopened = session.status === "COMPLETED" && Boolean(session.itinerary);
         updated = {
           ...session,
           updatedAtMs: now,
           revision: (session.revision ?? 1) + 1,
-          status: session.status === "COMPLETED" && session.itinerary ? "SYNC_OK" : session.status,
+          status: reopened ? "SYNC_OK" : session.status,
+          ...(reopened
+            ? {
+                expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+                  riders: session.riders,
+                  status: "SYNC_OK",
+                }),
+              }
+            : {}),
           riders: session.riders.map((r) =>
             r.id === rider.id
               ? {
@@ -910,6 +921,15 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
           updatedAtMs: now,
           revision: (session.revision ?? 1) + 1,
           status: allDone ? "COMPLETED" : session.status,
+          ...(allDone
+            ? {
+                expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+                  riders: updatedRiders,
+                  status: "COMPLETED",
+                  expiresAtMs: session.expiresAtMs,
+                }),
+              }
+            : {}),
           riders: updatedRiders,
           lastChangeSummary: changeSummary,
         };
@@ -917,7 +937,10 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
       }
     }
 
-    const saved = sessionStore.save(updated);
+    const saved = sessionStore.save({
+      ...updated,
+      consecutiveAutoMisses: 0,
+    });
     const shouldPushStatus =
       broadcastKind === "NO_SERVICE_REMAINING" ||
       broadcastKind === "COMPLETED" ||

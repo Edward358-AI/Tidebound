@@ -9,6 +9,32 @@ export const SHARE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export const SHARE_CODE_LENGTH = 6;
 
+/** TTL for solo WAITING rooms (35 min) before a 2nd rider joins. */
+export const SOLO_SESSION_TTL_MS = 35 * 60_000;
+
+/** Post-arrival retention window (25 min) preserving 5-min undo + Return Sync. */
+export const COMPLETED_SESSION_TTL_MS = 25 * 60_000;
+
+const DEFAULT_GROUP_TTL_MS = 4 * 3600_000;
+
+export function resolveSessionExpiresAtMs(
+  now: number,
+  sessionTtlMs: number,
+  session: { riders: readonly unknown[]; status: SyncSessionStatus; expiresAtMs?: number },
+): number {
+  // Preserve explicit >4h TTL offsets used when the backend runs on a pinned historical clock.
+  const clockShiftMs = Math.max(0, sessionTtlMs - DEFAULT_GROUP_TTL_MS);
+  if (session.status === "COMPLETED") {
+    const capped = now + Math.min(sessionTtlMs, COMPLETED_SESSION_TTL_MS + clockShiftMs);
+    return session.expiresAtMs !== undefined ? Math.min(session.expiresAtMs, capped) : capped;
+  }
+  if (session.riders.length < 2) {
+    const capped = now + Math.min(sessionTtlMs, SOLO_SESSION_TTL_MS + clockShiftMs);
+    return session.expiresAtMs !== undefined ? Math.min(session.expiresAtMs, capped) : capped;
+  }
+  return now + sessionTtlMs;
+}
+
 export interface SessionStoreOptions {
   filePath?: string | null;
   nowMs?: () => number;
@@ -25,6 +51,7 @@ const VALID_SYNC_STATUSES = new Set<SyncSessionStatus>([
   "WAITING",
   "SYNC_OK",
   "ADJUSTED",
+  "PAUSED",
   "BROKEN",
   "NO_SERVICE",
   "NO_SERVICE_REMAINING",

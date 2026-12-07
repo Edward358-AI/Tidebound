@@ -312,10 +312,12 @@
     <div class="status-strip">
       <span
         ><strong>Done:</strong> Phase 0, Phase 1a (<code>97a3bb6</code> / <code>98fa576</code>,
-        BART's <code>_v04</code> file + <code>segment-profiles.json</code>), Phase 1b
-        (<code>05a217a</code> + Train Sync v2 + <code>T-40</code>/<code>T-56</code>), Phase 1c
-        (live-verified), <code>bart-ui</code> + <code>apps/web</code> (offline mode + Train Sync v2
-        Slices A–D + dead-reckoning <code>T-40</code> on <code>neon</code>)</span
+        BART's <code>_v04</code> file + <code>segment-profiles.json</code>), Phase 1b (<code
+          >05a217a</code
+        >
+        + Train Sync v2 + <code>T-40</code>/<code>T-56</code>), Phase 1c (live-verified),
+        <code>bart-ui</code> + <code>apps/web</code> (offline mode + Train Sync v2 Slices A–D +
+        dead-reckoning <code>T-40</code> on <code>neon</code>)</span
       >
       <span><strong>Next:</strong> Maintainer final Privacy / Terms read &amp; merge review</span>
       <span><strong>Target:</strong> web app live by Jan 10, 2027</span>
@@ -409,8 +411,9 @@
             Done (live BART feeds verified; <code>upcomingStops</code>,
             <code>DisruptionWatcher</code>, stuck-<code>"Leaving"</code> held-train detection,
             <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push, Train Sync v2
-            5-rider Host/check-in engine, and <code>T-43</code> gzip/CORS/snapshot caching + weak
-            <code>ETag</code>/<code>304</code>)
+            5-rider Host/check-in engine, <code>T-43</code> gzip/CORS/snapshot caching + weak
+            <code>ETag</code>/<code>304</code>, and <code>T-54</code>/<code>T-55</code> idle
+            auto-pause, 0-observer skip/lazy catch-up, &amp; tiered TTL cleanup)
           </td>
           <td>Dec 6, 2026</td>
         </tr>
@@ -422,7 +425,8 @@
             fixes, shared-track offsets, peak crowding, map disruptions <code>T-29</code>,
             <code>Held (+Nm)</code> <code>T-32</code>, offline mode
             <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
-            clock compensation; Train Sync v2 Slices A–D)
+            clock compensation, and <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> +
+            expiry copy; Train Sync v2 Slices A–D)
           </td>
           <td>Dec 6, 2026</td>
         </tr>
@@ -755,9 +759,11 @@
       <code>deriveTrainPositions(data, overlay, now)</code> and
       <code>deriveTrainPosition(data, overlay, tripId, now)</code>. Positions are never stored;
       they're recomputed from timetable + overlay + clock, and the full active set is derived on
-      every snapshot. Implemented with <code>docs/TRAIN-TRACKING.md</code> Layers 1–2
-      (<code>T-40</code> / <code>T-56</code>): precomputed curvature/ATO <code>d(t)</code> speed
-      profiles (<code>kinematics.ts</code>), modeled intermediate dwells (<code>30 s</code> /
+      every snapshot. Implemented with <code>docs/TRAIN-TRACKING.md</code> Layers 1–2 (<code
+        >T-40</code
+      >
+      / <code>T-56</code>): precomputed curvature/ATO <code>d(t)</code> speed profiles
+      (<code>kinematics.ts</code>), modeled intermediate dwells (<code>30 s</code> /
       <code>36 s</code>, overridden by calibrated <code>originDwellSec</code>), 3-phase ETD
       &ldquo;Leaving&rdquo; + GTFS-RT <code>stopTimeUpdate[0]</code> berth pins, first-clear
       <code>observedDepartures</code>, same-track <code>&gt;= 220 m</code> non-overtaking clamps,
@@ -846,9 +852,14 @@
       trains/:tripId, alerts, and overlay. Every realtime response includes the snapshot's age.
     </li>
     <li>
-      <strong>Sync sessions</strong> (in memory, 6-character code, about a 4-hour time-to-live):
-      create, join, get, plan. One socket.io room per code. When the snapshot changes, a watcher
-      re-runs <code>replanSync</code> and broadcasts <code>ADJUSTED</code> / <code>BROKEN</code>.
+      <strong>Sync sessions</strong> (in memory, 6-character code, tiered TTL: 35 min while solo
+      <code>WAITING</code>, up to 4 hours once a 2nd rider joins, 25 min
+      post-<code>COMPLETED</code>; evicts oldest solo/finished rooms before returning
+      <code>503</code> at the 1,000-room cap): create, join, get, plan. One socket.io room per code;
+      observed rooms re-run <code>replanSync</code> and auto-pause (<code>PAUSED</code>) after 2
+      consecutive unconfirmed auto-misses with 0 boarded riders (1-tap <code>Resume sync</code> via
+      <code>POST /plan</code>), while unobserved rooms skip background ticks and catch up lazily on
+      <code>sync:subscribe</code> or <code>GET</code>.
     </li>
     <li>
       <strong>Planned for Phase 2:</strong> add <code>upcomingStops</code> to train payloads (<code
@@ -1026,16 +1037,20 @@
       user-tap <code>tidebound://</code> button back into the native app).
     </li>
     <li>
-      <strong>Phase 4 &amp; Layer 3 tracking (<code>T-57</code>, <code>docs/TRAIN-TRACKING.md</code>):</strong>
-      tune the boarding-detection heuristics and geofence radii from field data; profile battery use;
-      refine geofences at tricky stations; add the learned-data layer from raw logs
+      <strong
+        >Phase 4 &amp; Layer 3 tracking (<code>T-57</code>,
+        <code>docs/TRAIN-TRACKING.md</code>):</strong
+      >
+      tune the boarding-detection heuristics and geofence radii from field data; profile battery
+      use; refine geofences at tricky stations; add the learned-data layer from raw logs
       (<code>T-56</code>); and add optional <strong>Layer 3 crowdsourced live GPS assist</strong> in
       the native mobile app once active rider volume exists: explicit opt-in only while
       <code>Boarded</code>, on-device track snapping sending solely
-      <code>(tripId, trackDistM, speedMps, accuracyM)</code> (zero raw <code>lat</code>/<code>lng</code>,
-      zero device/account IDs), ephemeral 60 s in-memory backend consensus + anti-spoofing
-      plausibility gate (<code>&gt; 38 m/s</code> / jump rejection), Privacy &amp; Terms updates,
-      and automatic fallback to Layers 1+2 underground or when no opt-in riders are aboard. No accounts.
+      <code>(tripId, trackDistM, speedMps, accuracyM)</code> (zero raw
+      <code>lat</code>/<code>lng</code>, zero device/account IDs), ephemeral 60 s in-memory backend
+      consensus + anti-spoofing plausibility gate (<code>&gt; 38 m/s</code> / jump rejection),
+      Privacy &amp; Terms updates, and automatic fallback to Layers 1+2 underground or when no
+      opt-in riders are aboard. No accounts.
     </li>
   </ul>
 
@@ -1092,6 +1107,37 @@
   <div class="log-date">Dec 6, 2026</div>
   <ul>
     <li>
+      Added Train Sync idle active-room pause, 0-observer skip, and tiered TTL / slot cleanup
+      (<code>T-54</code>, <code>T-55</code>, <code>neon</code> pending review):
+      <ul>
+        <li>
+          <code>T-55</code> (<code>session-store.ts</code>, <code>routes/sync.ts</code>,
+          <code>routes/sync-progress.ts</code>, <code>realtime/socket.ts</code>,
+          <code>SyncRoomView.tsx</code>, <code>bart-ui/copy.ts</code>,
+          <code>privacy/page.tsx</code>): solo <code>WAITING</code> rooms (<code
+            >riders.length &lt; 2</code
+          >) now use a 35 min TTL, expand to <code>SESSION_TTL_MS</code> (4h) on join (shrinking
+          back if left solo), and shrink post-<code>COMPLETED</code> retention to 25 min (preserving
+          the 5-min undo window and Return Sync, and restoring 4h if reopened via
+          <code>UNDO_TRANSFER</code>). At <code>MAX_ACTIVE_SYNC_SESSIONS</code> (1,000),
+          <code>POST /v1/sync</code> evicts oldest solo <code>WAITING</code> /
+          <code>COMPLETED</code> rooms and their push watchers before returning <code>503</code>;
+          updated hardcoded "4 hours" expiry strings in UI copy and Privacy.
+        </li>
+        <li>
+          <code>T-54</code> (<code>stores/types.ts</code>, <code>socket.ts</code>,
+          <code>routes/sync.ts</code>, <code>routes/sync-progress.ts</code>, <code>apps/web</code>):
+          added <code>PAUSED</code> status and <code>consecutiveAutoMisses</code> so active rooms
+          auto-pause after 2 consecutive unconfirmed auto-misses while 0 riders are
+          boarded/arriving, with 1-tap <code>Resume sync</code> via
+          <code>POST /v1/sync/:code/plan</code> and counter resets on manual actions; background
+          ticks and <code>snapshotStore</code> replans skip rooms with 0 connected sockets and 0 Web
+          Push watchers, catching up lazily on <code>sync:subscribe</code> and
+          <code>GET /v1/sync/:code</code>.
+        </li>
+      </ul>
+    </li>
+    <li>
       Added HTTP caching, gzip compression, CORS preflight caching, and snapshot
       <code>ETag</code>/<code>304</code> validation (<code>T-43</code>, <code>neon</code> pending
       review):
@@ -1103,11 +1149,11 @@
           <code>app.set("etag", false)</code>; set
           <code>Cache-Control: public, max-age=5, stale-while-revalidate=10</code> on fresh
           <code>/v1/overlay</code>, <code>/v1/trains</code>, <code>/v1/alerts</code>, and
-          <code>/v1/departures/:station</code> (switching to <code>Cache-Control: no-store</code>
-          without <code>ETag</code>/<code>304</code> when <code>snapshot.stale</code> is
-          <code>true</code>, and never caching <code>404</code>s); added weak
-          <code>ETag</code> + RFC 9110 <code>If-None-Match</code> <code>304</code> handling on
-          <code>/v1/overlay</code>, <code>/v1/alerts</code>, and
+          <code>/v1/departures/:station</code> (switching to
+          <code>Cache-Control: no-store</code> without <code>ETag</code>/<code>304</code> when
+          <code>snapshot.stale</code> is <code>true</code>, and never caching <code>404</code>s);
+          added weak <code>ETag</code> + RFC 9110 <code>If-None-Match</code>
+          <code>304</code> handling on <code>/v1/overlay</code>, <code>/v1/alerts</code>, and
           <code>/v1/departures/:station</code> (omitting <code>ETag</code>/<code>304</code> on
           <code>/v1/trains</code> so <code>nowMs()</code> interpolation stays live); and set
           <code>Cache-Control: no-store</code> on all <code>/v1/sync/*</code> routes.
@@ -1116,29 +1162,31 @@
           <code>apps/web</code> (<code>api.ts</code>, <code>server-clock.ts</code>,
           <code>format.ts</code>, <code>offline-store.ts</code>, <code>types.ts</code>): removed
           unconditional <code>cache: "no-store"</code> in <code>requestJson</code>, attached
-          <code>snapshot.httpAgeMs</code> from <code>Age</code> and bounded
-          <code>ETag</code>+<code>Date</code> revalidation deltas without mutating
-          <code>snapshot.ageMs</code>, and factored <code>httpAgeMs</code> into
-          <code>noteServerTime</code>, <code>snapshotAgeMs</code>, and
+          <code>snapshot.httpAgeMs</code> from <code>Age</code> and bounded <code>ETag</code>+<code
+            >Date</code
+          >
+          revalidation deltas without mutating <code>snapshot.ageMs</code>, and factored
+          <code>httpAgeMs</code> into <code>noteServerTime</code>, <code>snapshotAgeMs</code>, and
           <code>writeStoredOverlay</code>.
         </li>
       </ul>
     </li>
     <li>
       Tuned Layer 1 ATO speed profiles &amp; Layer 2 calibration (<code>T-40</code> /
-      <code>T-56</code>, <code>docs/TRAIN-TRACKING.md</code>) from SCOA, OSM, and 16,845 logged
-      ETD &ldquo;Leaving&rdquo; intervals (empirical notes and scripts committed in
+      <code>T-56</code>, <code>docs/TRAIN-TRACKING.md</code>) from SCOA, OSM, and 16,845 logged ETD
+      &ldquo;Leaving&rdquo; intervals (empirical notes and scripts committed in
       <code>docs/research/</code>):
       <ul>
         <li>
           Updated <code>STATIC_ZONE_CAPS</code> in <code>kinematics.ts</code> with Oakland Wye
-          <code>7.2 m/s</code> (18-code) curves, <strong>per-line <code>WOAK-&gt;12TH</code></strong>
-          dispatch (<code>yellow</code> CX <code>15.4 m/s</code> vs <code>red</code> C1
-          <code>7.2 m/s</code>, keying <code>index.segmentCurveCache</code> by
-          <code>lineId</code>), Market/Glen Park/Oakland/Berkeley subway limits, I-580
-          <code>CAST&harr;WDUB</code> + <code>CAST-&gt;BAYF</code> (<code>21.5</code>/<code>15.4 m/s</code>),
-          SFO Wye partial caps + <code>MLBR</code> <code>7.2 m/s</code> stub approach, active
-          temporary <code>BALB&harr;DALY</code> slow order, 27-code interlocking approaches, OAC
+          <code>7.2 m/s</code> (18-code) curves,
+          <strong>per-line <code>WOAK-&gt;12TH</code></strong> dispatch (<code>yellow</code> CX
+          <code>15.4 m/s</code> vs <code>red</code> C1 <code>7.2 m/s</code>, keying
+          <code>index.segmentCurveCache</code> by <code>lineId</code>), Market/Glen
+          Park/Oakland/Berkeley subway limits, I-580 <code>CAST&harr;WDUB</code> +
+          <code>CAST-&gt;BAYF</code> (<code>21.5</code>/<code>15.4 m/s</code>), SFO Wye partial caps
+          + <code>MLBR</code> <code>7.2 m/s</code> stub approach, active temporary
+          <code>BALB&harr;DALY</code> slow order, 27-code interlocking approaches, OAC
           (<code>COLS&harr;OAKL</code>, <code>13.4 m/s</code>, <code>skipWaysideStepdown</code>),
           and eBART (<code>PCTR&harr;ANTC</code>, <code>33.5 m/s</code>), dropping
           <code>|med - sim| &gt;= 20 s</code> ETD outliers from <code>41</code> to
@@ -1146,9 +1194,10 @@
         </li>
         <li>
           Restricted <code>buildCalibratedMotion</code> in <code>positions.ts</code> to override
-          curves only for <code>gps-calibrated</code> profiles so <code>"log-calibrated"</code>
-          segments retain live/per-line Layer 1 <code>d(t)</code> curves alongside
-          <code>medianRunSec</code>/<code>originDwellSec</code> padding compensation.
+          curves only for <code>gps-calibrated</code> profiles so
+          <code>"log-calibrated"</code> segments retain live/per-line Layer 1
+          <code>d(t)</code> curves alongside <code>medianRunSec</code>/<code>originDwellSec</code>
+          padding compensation.
         </li>
         <li>
           Added Oakland/Berkeley subway pairs (<code>12TH&harr;19TH</code>,
@@ -1170,46 +1219,57 @@
       <code>T-57</code> Layer 3 remaining on the Phase 3/4 roadmap):
       <ul>
         <li>
-          <strong>Layer 1A (<code>1ad9ed0</code>, <code>bart-math</code> + <code>apps/backend</code>):</strong>
+          <strong
+            >Layer 1A (<code>1ad9ed0</code>, <code>bart-math</code> +
+            <code>apps/backend</code>):</strong
+          >
           added <code>kinematics.ts</code> (<code>solveAtoMotionCurve</code>,
           <code>getSegmentMotionCurve</code>, <code>evaluateMotionCurve</code>,
           <code>formatTrainMicroLocation</code>), <code>30 s</code> / <code>36 s</code>
           station-tier intermediate dwells, 3-phase ETD &ldquo;Leaving&rdquo; + GTFS-RT
           <code>stopTimeUpdate[0]</code> berth pins (<code>etdPinnedStations</code>), first-clear
-          <code>observedDepartures</code> (<code>11 s</code> <code>departureClearOffsetSec</code>
-          default), stuck-&ldquo;Leaving&rdquo; <code>Held</code> detection in
-          <code>DisruptionWatcher</code> / <code>deriveHeldTrains</code>, same-track
-          <code>&gt;= 220 m</code> non-overtaking clamps, and optional
-          <code>speedMps</code>/<code>computedAtMs</code> on <code>TrainPosition</code>.
+          <code>observedDepartures</code> (<code>11 s</code>
+          <code>departureClearOffsetSec</code> default), stuck-&ldquo;Leaving&rdquo;
+          <code>Held</code> detection in <code>DisruptionWatcher</code> /
+          <code>deriveHeldTrains</code>, same-track <code>&gt;= 220 m</code> non-overtaking clamps,
+          and optional <code>speedMps</code>/<code>computedAtMs</code> on
+          <code>TrainPosition</code>.
         </li>
         <li>
           <strong>Layer 1B (<code>a712eb8</code>, <code>apps/web</code>):</strong> upgraded
           <code>MapCanvas.tsx</code> and <code>track-snap.ts</code> to forward dead-reckon along
           <code>StitchedTrack</code> (<code>12 s</code> cap, clamped at <code>nextStationId</code>)
-          with <code>1.5 s</code> poll-correction blending, instant snap + <code>350 ms</code>
-          micro-fade on tab wake (<code>&gt; 15 s</code> gap), and micro-location labels in
-          <code>MapView.tsx</code>.
+          with <code>1.5 s</code> poll-correction blending, instant snap +
+          <code>350 ms</code> micro-fade on tab wake (<code>&gt; 15 s</code> gap), and
+          micro-location labels in <code>MapView.tsx</code>.
         </li>
         <li>
-          <strong>Layer 2A (<code>98fa576</code>, <code>bart-data</code> + <code>bart-math</code>):</strong>
+          <strong
+            >Layer 2A (<code>98fa576</code>, <code>bart-data</code> +
+            <code>bart-math</code>):</strong
+          >
           added <code>segmentProfileSchema</code> / <code>segmentProfilesSchema</code>, Pass A
-          streaming NDJSON log calibrator (<code>calibrate-profiles.ts</code>) generating
-          checked-in 23.6 KB <code>generated/segment-profiles.json</code> (<code>84/101</code>
-          calibrated rail segments), and bounded timetable-padding compensation
-          (<code>&lt;= 0.98</code> clamp) in <code>positions.ts</code>.
+          streaming NDJSON log calibrator (<code>calibrate-profiles.ts</code>) generating checked-in
+          23.6 KB <code>generated/segment-profiles.json</code> (<code>84/101</code> calibrated rail
+          segments), and bounded timetable-padding compensation (<code>&lt;= 0.98</code> clamp) in
+          <code>positions.ts</code>.
         </li>
         <li>
-          <strong>Layer 2B (<code>24b3ff1</code>, <code>bart-data</code> + <code>.gitignore</code>):</strong>
-          extended <code>calibrate-profiles.ts</code> with <code>--traces &lt;dir-or-file&gt;</code>
-          Pass B <code>.gpx</code>/<code>.json</code> ingestion (<code>accuracyM &lt;= 30</code>,
-          <code>&lt;= 100 m</code> on-track snap, <code>&lt;= 15 s</code> gaps,
-          <code>&lt;= 1.35 * medianRunSec</code>, <code>samples &gt;= 3</code> point-wise median
-          monotonic 21-sample <code>gps-calibrated</code> curves while preserving Pass A + Layer 1
-          physics on underground segments) and <code>--align-logs</code> paired NDJSON lag
-          cross-alignment summary (<code>v &lt; 0.5 m/s</code> dwell, ETD &ldquo;Leaving&rdquo;
-          onset lead, and <code>departureClearOffsetSec</code>). <code>.gitignore</code> ignores
-          <code>*.gpx</code>, <code>*.trace.json</code>, and <code>traces/</code>, and
-          <code>apps/web</code> remains 100% free of geolocation UI.
+          <strong
+            >Layer 2B (<code>24b3ff1</code>, <code>bart-data</code> +
+            <code>.gitignore</code>):</strong
+          >
+          extended <code>calibrate-profiles.ts</code> with
+          <code>--traces &lt;dir-or-file&gt;</code> Pass B <code>.gpx</code>/<code>.json</code>
+          ingestion (<code>accuracyM &lt;= 30</code>, <code>&lt;= 100 m</code> on-track snap,
+          <code>&lt;= 15 s</code> gaps, <code>&lt;= 1.35 * medianRunSec</code>,
+          <code>samples &gt;= 3</code> point-wise median monotonic 21-sample
+          <code>gps-calibrated</code> curves while preserving Pass A + Layer 1 physics on
+          underground segments) and <code>--align-logs</code> paired NDJSON lag cross-alignment
+          summary (<code>v &lt; 0.5 m/s</code> dwell, ETD &ldquo;Leaving&rdquo; onset lead, and
+          <code>departureClearOffsetSec</code>). <code>.gitignore</code> ignores <code>*.gpx</code>,
+          <code>*.trace.json</code>, and <code>traces/</code>, and <code>apps/web</code> remains
+          100% free of geolocation UI.
         </li>
         <li>
           <strong>Live-QA Hardening (<code>70bd0f1</code>&ndash;<code>neon</code>):</strong>
@@ -1224,8 +1284,9 @@
       </ul>
     </li>
     <li>
-      Drafted 3-layer high-accuracy train tracking specification (<code>docs/TRAIN-TRACKING.md</code>)
-      and updated Phase 2/3/4 roadmap (<code>T-40</code>, <code>T-56</code>, <code>T-57</code>):
+      Drafted 3-layer high-accuracy train tracking specification
+      (<code>docs/TRAIN-TRACKING.md</code>) and updated Phase 2/3/4 roadmap (<code>T-40</code>,
+      <code>T-56</code>, <code>T-57</code>):
       <ul>
         <li>
           <strong>Root causes identified</strong> from live BART riding (~15–20 s marker lag on
@@ -1234,22 +1295,23 @@
           &ldquo;Leaving&rdquo; while the map drifted toward Coliseum): 10 s backward
           <code>prev &rarr; next</code> tweening (<code>MapCanvas.tsx</code>) and 300 mph tab-wake
           catch-up zooms, linear constant-speed interpolation (<code>positions.ts</code>), zero
-          modeled dwell on intermediate stops (<code>arrivalSec === departureSec</code>) + ignored ETD
-          &ldquo;Leaving&rdquo; platform pins, and asymmetric timetable padding.
+          modeled dwell on intermediate stops (<code>arrivalSec === departureSec</code>) + ignored
+          ETD &ldquo;Leaving&rdquo; platform pins, and asymmetric timetable padding.
         </li>
         <li>
-          <strong>Layer 1 (<code>T-40</code>, zero data):</strong> precomputed GTFS curvature +
-          ATO speed profiles (wayside MUX limits, PL2 70 mph cruise, tapered <code>3.0 mph/s</code>
-          accel; 1:1 geographic scaling), station-tier intermediate dwells (<code>22 s</code>
-          standard / <code>32 s</code> downtown hubs) + <strong>inverted ETD &ldquo;Leaving&rdquo;
-          platform-pin</strong> (hold at <code>AT_STATION</code> while &ldquo;Leaving&rdquo; stays
-          active, release when &ldquo;Leaving&rdquo; clears, plus stuck-&ldquo;Leaving&rdquo;
-          <code>Held</code> fix for <code>T-32</code>), optional
-          <code>speedMps</code>/<code>computedAtMs</code> on <code>TrainPosition</code>,
-          <code>MapCanvas</code> forward dead-reckoning with ~1.5 s correction blending + instant
-          snap &amp; <code>0.3–0.4 s</code> fade on tab wake, and folded micro-location labels
-          (<code>At &lt;Station&gt; Platform</code>, <code>In Transbay Tube</code>,
-          <code>Approaching &lt;Station&gt;</code>) in <code>MapView</code>.
+          <strong>Layer 1 (<code>T-40</code>, zero data):</strong> precomputed GTFS curvature + ATO
+          speed profiles (wayside MUX limits, PL2 70 mph cruise, tapered
+          <code>3.0 mph/s</code> accel; 1:1 geographic scaling), station-tier intermediate dwells
+          (<code>22 s</code> standard / <code>32 s</code> downtown hubs) +
+          <strong>inverted ETD &ldquo;Leaving&rdquo; platform-pin</strong> (hold at
+          <code>AT_STATION</code> while &ldquo;Leaving&rdquo; stays active, release when
+          &ldquo;Leaving&rdquo; clears, plus stuck-&ldquo;Leaving&rdquo; <code>Held</code> fix for
+          <code>T-32</code>), optional <code>speedMps</code>/<code>computedAtMs</code> on
+          <code>TrainPosition</code>, <code>MapCanvas</code> forward dead-reckoning with ~1.5 s
+          correction blending + instant snap &amp; <code>0.3–0.4 s</code> fade on tab wake, and
+          folded micro-location labels (<code>At &lt;Station&gt; Platform</code>,
+          <code>In Transbay Tube</code>, <code>Approaching &lt;Station&gt;</code>) in
+          <code>MapView</code>.
         </li>
         <li>
           <strong>Layer 2 (<code>T-56</code>, offline calibration):</strong> Zod-validated

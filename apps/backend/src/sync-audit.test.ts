@@ -1,7 +1,11 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { serviceClockToEpochSec, type SyncItinerary } from "@tidebound/bart-math";
+import {
+  DEFAULT_SYNC_PADDING,
+  serviceClockToEpochSec,
+  type SyncItinerary,
+} from "@tidebound/bart-math";
 import express from "express";
 import { io as createClient, type Socket } from "socket.io-client";
 import { describe, expect, it } from "vitest";
@@ -69,6 +73,7 @@ async function createAuditHarness(initialMs: number) {
   const broadcastRef: {
     fn?: (s: SyncSession, snap: RealtimeSnapshot, meta?: Record<string, unknown>) => void;
   } = {};
+  const evaluateSessionRef: { fn?: (code: string) => SyncSession | null } = {};
 
   app.use(
     "/v1",
@@ -81,6 +86,7 @@ async function createAuditHarness(initialMs: number) {
       nowMs: () => currentMs,
       onSessionPlanned: (s, snap, meta) =>
         broadcastRef.fn?.(s, snap, meta as Record<string, unknown> | undefined),
+      onEvaluateSession: (code) => evaluateSessionRef.fn?.(code) ?? null,
     }),
   );
 
@@ -89,14 +95,17 @@ async function createAuditHarness(initialMs: number) {
     staticData,
     snapshotStore,
     sessionStore,
+    sessionTtlMs: 14_400_000,
     corsOrigin: true,
     nowMs: () => currentMs,
     progressIntervalMs: 600_000,
+    syncWatcherCount: (code) => pushService.syncWatcherCount(code),
     onSyncEvent: (evt) => {
       void pushService.notifySyncEvent(evt);
     },
   });
   broadcastRef.fn = realtime.broadcastPlanned;
+  evaluateSessionRef.fn = realtime.evaluateSessionNow;
 
   await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
   const { port } = httpServer.address() as AddressInfo;
@@ -120,6 +129,7 @@ async function createAuditHarness(initialMs: number) {
     staticData,
     snapshotStore,
     sessionStore,
+    pushService,
     sentPushes,
     realtime,
     baseUrl,
@@ -166,12 +176,7 @@ async function createAuditHarness(initialMs: number) {
         body,
         token,
       ),
-    progress: (
-      code: string,
-      riderId: string,
-      body: Record<string, unknown>,
-      token: string,
-    ) =>
+    progress: (code: string, riderId: string, body: Record<string, unknown>, token: string) =>
       reqJson<{ session: SyncSession; error?: string }>(
         "POST",
         `/v1/sync/${code}/riders/${riderId}/progress`,
@@ -246,7 +251,9 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       const r3Legs = r3.session.itinerary!.riders.find((r) => r.riderId === r3.riderId)!.legs;
 
       for (let i = 0; i < r3Legs.length; i++) {
-        h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: r3Legs[i]!.departureSec - 300 }) * 1000);
+        h.setNow(
+          serviceClockToEpochSec({ serviceDate, timeSec: r3Legs[i]!.departureSec - 300 }) * 1000,
+        );
         await h.progress(code, r3.riderId, { action: "BOARDED" }, r3.riderToken);
         await h.progress(code, r3.riderId, { action: "ARRIVED" }, r3.riderToken);
       }
@@ -459,9 +466,7 @@ describe("SYNC_AUDIT regressions (backend)", () => {
         expect(sug.status).toBe(201);
         await new Promise((r) => setTimeout(r, 30));
         expect(
-          h.sentPushes.some(
-            (p) => p.endpoint === "https://fcm.googleapis.com/fcm/send/attacker",
-          ),
+          h.sentPushes.some((p) => p.endpoint === "https://fcm.googleapis.com/fcm/send/attacker"),
         ).toBe(false);
       } else {
         expect(reg.status).toBeGreaterThanOrEqual(401);
@@ -519,8 +524,8 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       const r1 = (await h.createRoom("ROCK", "EMBR", "Alice")).data;
       const code = r1.session.code;
       const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
-      const oldTripId = r2.session.itinerary!.riders.find((r) => r.riderId === r1.riderId)!
-        .legs[0]!.tripId;
+      const oldTripId = r2.session.itinerary!.riders.find((r) => r.riderId === r1.riderId)!.legs[0]!
+        .tripId;
 
       await h.progress(code, r1.riderId, { action: "BOARDED" }, r1.riderToken);
       await h.patchRider(code, r2.riderId, { origin: "MCAR" }, r2.riderToken);
@@ -957,8 +962,15 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: leg0.arrivalSec + 40 }) * 1000);
       await h.progress(code, r2.riderId, { action: "ARRIVED" }, r2.riderToken);
       h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: leg1.departureSec - 300 }) * 1000);
-      const boardTransfer = await h.progress(code, r2.riderId, { action: "BOARDED" }, r2.riderToken);
-      expect(boardTransfer.data.session.lastChangeSummary).toContain("boarded their transfer train");
+      const boardTransfer = await h.progress(
+        code,
+        r2.riderId,
+        { action: "BOARDED" },
+        r2.riderToken,
+      );
+      expect(boardTransfer.data.session.lastChangeSummary).toContain(
+        "boarded their transfer train",
+      );
 
       // Host replans via POST /plan -> stale transfer summary must clear
       const replanRes = await h.reqJson<{ session: SyncSession }>(
@@ -1268,6 +1280,253 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       const r1AfterEdit = editRes.data.session.riders.find((r) => r.id === r1.riderId)!;
       expect(r1AfterEdit.origin).toBe("COLS");
       expect((r1AfterEdit as { initialOrigin?: string }).initialOrigin).toBe("COLS");
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  // T-55: Idle slot & TTL cleanup
+  it("T-55: scales TTL across solo WAITING, active group, leave-to-solo, COMPLETED, and UNDO_TRANSFER", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("ROCK", "EMBR", "Alice")).data;
+      const code = r1.session.code;
+      const soloLifetime = r1.session.expiresAtMs - h.getNow();
+      expect(soloLifetime).toBeGreaterThanOrEqual(30 * 60_000);
+      expect(soloLifetime).toBeLessThanOrEqual(45 * 60_000);
+
+      h.advanceMs(60_000);
+      const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
+      expect(r2.session.expiresAtMs).toBe(h.getNow() + 14_400_000);
+
+      // Leave back to solo WAITING shrinks TTL down into solo range
+      h.advanceMs(60_000);
+      const kick = await h.reqJson<{ session: SyncSession }>(
+        "DELETE",
+        `/v1/sync/${code}/riders/${r2.riderId}`,
+        undefined,
+        r1.riderToken,
+      );
+      expect(kick.status).toBe(200);
+      const backToSoloLifetime = kick.data.session.expiresAtMs - h.getNow();
+      expect(backToSoloLifetime).toBeGreaterThanOrEqual(30 * 60_000);
+      expect(backToSoloLifetime).toBeLessThanOrEqual(45 * 60_000);
+
+      // Rejoin and complete -> COMPLETED shrinks TTL to 20-30 min, UNDO_TRANSFER restores 4h window
+      h.advanceMs(60_000);
+      const r3 = (await h.joinRoom(code, "19TH", "Carol")).data;
+      const dep0 = r3.session.itinerary!.riders[0]!.legs[0]!.departureSec;
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: dep0 - 120 }) * 1000);
+      await h.progress(code, r1.riderId, { action: "BOARDED" }, r1.riderToken);
+      await h.progress(code, r3.riderId, { action: "BOARDED" }, r3.riderToken);
+      await h.progress(code, r1.riderId, { action: "ARRIVED" }, r1.riderToken);
+      const done = await h.progress(code, r3.riderId, { action: "ARRIVED" }, r3.riderToken);
+      expect(done.data.session.status).toBe("COMPLETED");
+      const completedLifetime = done.data.session.expiresAtMs - h.getNow();
+      expect(completedLifetime).toBeGreaterThanOrEqual(20 * 60_000);
+      expect(completedLifetime).toBeLessThanOrEqual(30 * 60_000);
+
+      const undoRes = await h.progress(
+        code,
+        r3.riderId,
+        { action: "UNDO_TRANSFER" },
+        r3.riderToken,
+      );
+      expect(undoRes.status).toBe(200);
+      expect(undoRes.data.session.status).toBe("SYNC_OK");
+      expect(undoRes.data.session.expiresAtMs).toBeGreaterThan(h.getNow() + 60 * 60_000);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("T-55: evicts oldest solo WAITING or COMPLETED room at MAX_ACTIVE_SYNC_SESSIONS before 503", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      // Seed 999 active 2-rider rooms + 1 stale solo WAITING room in sessionStore
+      for (let i = 0; i < 999; i++) {
+        const code = `A${String(i).padStart(5, "0")}`;
+        h.sessionStore.create({
+          code,
+          createdAtMs: baseEpochMs,
+          updatedAtMs: baseEpochMs + i,
+          expiresAtMs: baseEpochMs + 14_400_000,
+          hostRiderId: "r1",
+          isLocked: false,
+          revision: 1,
+          riders: [
+            { id: "r1", label: "A", origin: "ROCK", joinedAtMs: baseEpochMs },
+            { id: "r2", label: "B", origin: "19TH", joinedAtMs: baseEpochMs },
+          ],
+          padding: { ...DEFAULT_SYNC_PADDING },
+          status: "SYNC_OK",
+          itinerary: null,
+          lastSnapshotVersion: 1,
+          lastBreakReasons: [],
+        });
+      }
+      h.sessionStore.create({
+        code: "OLDEST",
+        createdAtMs: baseEpochMs - 60_000,
+        updatedAtMs: baseEpochMs - 60_000,
+        expiresAtMs: baseEpochMs + 30 * 60_000,
+        hostRiderId: "r1",
+        isLocked: false,
+        revision: 1,
+        riders: [{ id: "r1", label: "Solo", origin: "ROCK", joinedAtMs: baseEpochMs - 60_000 }],
+        padding: { ...DEFAULT_SYNC_PADDING },
+        status: "WAITING",
+        itinerary: null,
+        lastSnapshotVersion: 1,
+        lastBreakReasons: [],
+      });
+
+      const created = await h.createRoom("ROCK", "EMBR", "Fresh");
+      expect(created.status).toBe(201);
+      expect(h.sessionStore.get("OLDEST", h.getNow())).toBeNull();
+
+      // Upgrade the newly created solo room to a 2-rider active room -> now all 1,000 are active 2+ rider rooms -> next create returns 503
+      await h.joinRoom(created.data.session.code, "19TH", "Partner");
+      const fullRes = await h.createRoom("ROCK", "EMBR", "Blocked");
+      expect(fullRes.status).toBe(503);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  // T-54: Auto-pause & 0-watcher skip + lazy catch-up
+  it("T-54: pauses room after 2 unconfirmed auto-misses with 0 boarded riders and resumes cleanly via POST /plan", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("ROCK", "EMBR", "Alice")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
+
+      // Miss 1: advance past both riders' leg0 + grace window -> ASSUMED_MISSED -> commit -> ADJUSTED (consecutiveAutoMisses = 1)
+      const plan1 = r2.session.itinerary!;
+      const maxDep1 = Math.max(...plan1.riders.map((rp) => rp.legs[0]?.departureSec ?? nowSec));
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: maxDep1 + 100 }) * 1000);
+      h.realtime.evaluateNow();
+      h.advanceMs(80_000);
+      h.realtime.evaluateNow();
+
+      const afterFirstMiss = (await h.getRoom(code)).data.session;
+      expect(afterFirstMiss.status).toBe("ADJUSTED");
+      expect(afterFirstMiss.consecutiveAutoMisses).toBe(1);
+
+      // Miss 2: advance past new plan departures + grace window -> auto-pauses into PAUSED
+      const plan2 = afterFirstMiss.itinerary!;
+      const maxDep2 = Math.max(...plan2.riders.map((rp) => rp.legs[0]?.departureSec ?? nowSec));
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: maxDep2 + 100 }) * 1000);
+      h.realtime.evaluateNow();
+      h.advanceMs(80_000);
+      h.realtime.evaluateNow();
+
+      const paused = (await h.getRoom(code)).data.session;
+      expect(paused.status).toBe("PAUSED");
+      expect(paused.consecutiveAutoMisses).toBeGreaterThanOrEqual(2);
+
+      // Subsequent ticks do nothing while PAUSED
+      const pausedRev = paused.revision;
+      h.advanceMs(120_000);
+      h.realtime.evaluateNow();
+      expect((await h.getRoom(code)).data.session.revision).toBe(pausedRev);
+
+      // 1-tap Resume via POST /v1/sync/:code/plan unpauses back to live sync
+      const resumed = await h.reqJson<{ session: SyncSession }>(
+        "POST",
+        `/v1/sync/${code}/plan`,
+        {},
+        r1.riderToken,
+      );
+      expect(resumed.status).toBe(200);
+      expect(["SYNC_OK", "ADJUSTED"]).toContain(resumed.data.session.status);
+      expect(resumed.data.session.consecutiveAutoMisses).toBe(0);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("T-54: skips background ticks when 0 sockets and 0 push watchers exist, and lazily catches up on subscribe or GET", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("ROCK", "EMBR", "Alice")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
+      const tripId = r2.session.itinerary!.riders[0]!.legs[0]!.tripId;
+      const depSec = r2.session.itinerary!.riders[0]!.legs[0]!.departureSec;
+
+      // Update snapshot overlay while 0 sockets & 0 push watchers are attached
+      const initialRev = r2.session.revision;
+      const initialSnapVer = r2.session.lastSnapshotVersion;
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: depSec - 300 }) * 1000);
+      h.pushOverlay(initialSnapVer + 1, {
+        [tripId]: { tripId, serviceDate, delaySec: 180 },
+      });
+      h.realtime.evaluateNow({ respectObservers: true });
+
+      // Raw store must remain untouched while unobserved
+      const inStore = h.sessionStore.get(code, h.getNow())!;
+      expect(inStore.revision).toBe(initialRev);
+      expect(inStore.lastSnapshotVersion).toBe(initialSnapVer);
+
+      // GET /v1/sync/:code lazily catches up and surfaces the +180s delay
+      const fetched = (await h.getRoom(code)).data.session;
+      expect(fetched.lastSnapshotVersion).toBe(initialSnapVer + 1);
+      expect(fetched.status).toBe("ADJUSTED");
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("T-54: keeps background ticks active when a push watcher is registered, and catches up on sync:subscribe", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("ROCK", "EMBR", "Alice")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "19TH", "Bob")).data;
+      const tripId1 = r2.session.itinerary!.riders[0]!.legs[0]!.tripId;
+      const depSec1 = r2.session.itinerary!.riders[0]!.legs[0]!.departureSec;
+
+      // Register a push watcher -> background tick MUST still run even with 0 sockets
+      h.pushService.registerSyncWatcher({
+        code,
+        riderId: r1.riderId,
+        subscription: {
+          endpoint: "https://push.example/watcher-t54",
+          keys: { p256dh: "k1", auth: "a1" },
+        },
+        expiresAtMs: h.getNow() + 300_000,
+      });
+      const v0 = r2.session.lastSnapshotVersion;
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: depSec1 - 300 }) * 1000);
+      h.pushOverlay(v0 + 1, {
+        [tripId1]: { tripId: tripId1, serviceDate, delaySec: 180 },
+      });
+      h.realtime.evaluateNow({ respectObservers: true });
+      const watchedAfter = h.sessionStore.get(code, h.getNow())!;
+      expect(watchedAfter.lastSnapshotVersion).toBe(v0 + 1);
+
+      // Remove push watcher -> next overlay change is skipped while unobserved, then caught up on sync:subscribe
+      h.pushService.removeSyncWatchersForCode(code);
+      const revBeforeSkip = watchedAfter.revision;
+      h.advanceMs(5_000);
+      h.pushOverlay(v0 + 2, {
+        [tripId1]: { tripId: tripId1, serviceDate, delaySec: 240 },
+      });
+      h.realtime.evaluateNow({ respectObservers: true });
+      expect(h.sessionStore.get(code, h.getNow())!.revision).toBe(revBeforeSkip);
+
+      const client = createClient(h.baseUrl, { transports: ["websocket"] });
+      try {
+        await waitForConnect(client);
+        const stateP = waitForEvent<{ session: SyncSession }>(client, "sync:state");
+        client.emit("sync:subscribe", { code });
+        const subState = await stateP;
+        expect(subState.session.lastSnapshotVersion).toBe(v0 + 2);
+      } finally {
+        client.disconnect();
+      }
     } finally {
       await h.dispose();
     }
