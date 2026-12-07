@@ -16,7 +16,7 @@ import {
   type TripItinerary,
 } from "@tidebound/bart-math";
 
-import { fareTable, getStationName } from "./bart-static";
+import { getStationName, loadFareTable } from "./bart-static";
 import { serverNowMs } from "./server-clock";
 import type {
   EnrichedDeparture,
@@ -322,24 +322,27 @@ export async function fetchTrips(params: {
   fareCategory?: FareCategoryKey;
   signal?: AbortSignal;
 }): Promise<{ itineraries: ItineraryWithWarnings[]; snapshot: SnapshotMeta }> {
-  const res = await requestJson<{
-    itineraries: BackendTripItinerary[];
-    snapshot: SnapshotMeta;
-  }>("/v1/trip", {
-    method: "POST",
-    signal: params.signal,
-    body: JSON.stringify({
-      origin: params.origin,
-      destination: params.destination,
-      mode: params.mode,
-      serviceDate: params.serviceDate,
-      timeSec: params.timeSec,
-      maxResults: params.maxResults ?? 4,
-      fareCategory: params.fareCategory,
+  const [res, fares] = await Promise.all([
+    requestJson<{
+      itineraries: BackendTripItinerary[];
+      snapshot: SnapshotMeta;
+    }>("/v1/trip", {
+      method: "POST",
+      signal: params.signal,
+      body: JSON.stringify({
+        origin: params.origin,
+        destination: params.destination,
+        mode: params.mode,
+        serviceDate: params.serviceDate,
+        timeSec: params.timeSec,
+        maxResults: params.maxResults ?? 4,
+        fareCategory: params.fareCategory,
+      }),
     }),
-  });
+    loadFareTable(),
+  ]);
 
-  const allFares = calculateAllFares(fareTable, params.origin, params.destination);
+  const allFares = calculateAllFares(fares, params.origin, params.destination);
 
   const itineraries: ItineraryWithWarnings[] = res.itineraries.map((item, idx) => {
     const legKey = item.legs.map((l) => `${l.tripId}:${l.departureSec}`).join("|");

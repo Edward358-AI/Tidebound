@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { FreshnessPill } from "@/components/shell/FreshnessPill";
 import { LiveDataProvider, useLiveData, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
+import * as offlineLoader from "@/lib/offline-loader";
 import { loadOfflineEngine } from "@/lib/offline-loader";
 import { PreferencesProvider } from "@/lib/preferences";
 import { resetServerClockForTest } from "@/lib/server-clock";
@@ -241,6 +242,10 @@ describe("LiveDataProvider and live hooks", () => {
     );
 
     await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+
+    await act(async () => {
       resolveTrainsFirst({
         trains: [makeTrain("T-LIVE")],
         disruptions: [],
@@ -297,7 +302,7 @@ describe("LiveDataProvider and live hooks", () => {
     );
 
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(600);
       reportLiveOnce?.();
     });
     expect(screen.getByTestId("alerts-snap").getAttribute("data-source")).toBe("live");
@@ -347,7 +352,7 @@ describe("LiveDataProvider and live hooks", () => {
     );
 
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(600);
     });
     expect(screen.getByTestId("offline-probe").getAttribute("data-offline")).toBe("false");
     expect(screen.getByTestId("offline-probe").getAttribute("data-has-overlay")).toBe("true");
@@ -446,7 +451,7 @@ describe("LiveDataProvider and live hooks", () => {
     );
 
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(600);
     });
 
     expect(mockFetchAlerts).toHaveBeenCalledTimes(1);
@@ -637,5 +642,97 @@ describe("LiveDataProvider and live hooks", () => {
     expect(screen.getByTestId("count").textContent).toBe("2");
     expect(screen.getByTestId("detail").textContent).toBe("120");
     expect(trainSubscribers.get("T1")?.size ?? 0).toBe(1);
+  });
+
+  it("defers /v1/alerts and /v1/overlay on non-/alerts routes but fetches immediately on /alerts", async () => {
+    window.history.pushState({}, "", "/departures");
+    render(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <div />
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockFetchAlerts).not.toHaveBeenCalled();
+    expect(mockFetchOverlay).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(mockFetchAlerts).toHaveBeenCalledTimes(1);
+    expect(mockFetchOverlay).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    mockFetchAlerts.mockClear();
+    mockFetchOverlay.mockClear();
+    window.history.pushState({}, "", "/alerts");
+
+    render(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <div />
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockFetchAlerts).toHaveBeenCalledTimes(1);
+    expect(mockFetchOverlay).toHaveBeenCalledTimes(1);
+    window.history.pushState({}, "", "/");
+  });
+
+  it("skips eager offline-engine warm-up when Save-Data or 2G connection is reported", async () => {
+    const warmSpy = vi.spyOn(offlineLoader, "loadOfflineEngine");
+    const prevConnection = (navigator as Navigator & { connection?: unknown }).connection;
+
+    try {
+      Object.defineProperty(navigator, "connection", {
+        configurable: true,
+        value: { saveData: true, effectiveType: "4g" },
+      });
+
+      render(
+        <PreferencesProvider>
+          <LiveDataProvider>
+            <div />
+          </LiveDataProvider>
+        </PreferencesProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(warmSpy).not.toHaveBeenCalled();
+
+      cleanup();
+      Object.defineProperty(navigator, "connection", {
+        configurable: true,
+        value: { saveData: false, effectiveType: "2g" },
+      });
+
+      render(
+        <PreferencesProvider>
+          <LiveDataProvider>
+            <div />
+          </LiveDataProvider>
+        </PreferencesProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(warmSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "connection", {
+        configurable: true,
+        value: prevConnection,
+      });
+    }
   });
 });

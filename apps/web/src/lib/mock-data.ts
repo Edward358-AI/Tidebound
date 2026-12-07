@@ -1,4 +1,5 @@
-import type { StationId } from "@tidebound/bart-data";
+import { fares as fareTable } from "@tidebound/bart-data/fares";
+import type { StationId } from "@tidebound/bart-data/stations";
 import {
   calculateAllFares,
   calculateFare,
@@ -7,7 +8,7 @@ import {
   type TripLeg,
 } from "@tidebound/bart-math";
 
-import { fareTable, getStationName, stationById } from "./bart-static";
+import { getStationName, stationById } from "./bart-static";
 import { formatClockTime } from "./format";
 import { MOCK_NOW_SEC } from "./sample-mode";
 import type {
@@ -19,7 +20,7 @@ import type {
   TrackedTrain,
 } from "./types";
 
-export { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "./sample-mode";
+export { MOCK_NOW_SEC, SAMPLE_DATA_ONLY, SYNC_PREVIEW_LINKS } from "./sample-mode";
 export const MOCK_SERVICE_DATE = "20261202";
 export const MOCK_SNAPSHOT_EPOCH_MS = Date.UTC(2026, 11, 2, 17 + 8, 41, 0);
 
@@ -1680,16 +1681,6 @@ export const MOCK_SYNC_SESSIONS: Readonly<Record<string, SyncSession>> = {
     lastBreakReasons: [],
   },
 };
-
-export const SYNC_PREVIEW_LINKS = [
-  { code: "K7P4M2", label: "In sync (nexus)" },
-  { code: "S6M2T4", label: "Same train" },
-  { code: "N3X8M1", label: "Meet only" },
-  { code: "A4D9R3", label: "Adjusted" },
-  { code: "B2K7X5", label: "Broken" },
-  { code: "W8T2N9", label: "Waiting" },
-  { code: "EXPIRE", label: "Expired" },
-] as const;
 
 export function getAlertStationNames(alert: ServiceAlert): string[] {
   return alert.affectedStationIds.map((id) => getStationName(id));

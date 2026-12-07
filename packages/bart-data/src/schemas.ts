@@ -1,14 +1,15 @@
 import { z } from "zod";
 
+import { FORMAT_VERSION } from "./format-version";
+
+export { FORMAT_VERSION };
+
 /**
  * Zod schemas for every generated dataset file. These are the single source
  * of truth for the data model: the refresh pipeline validates its output
  * against them, tests re-validate the checked-in JSON, and consumers get the
  * inferred TypeScript types.
  */
-
-/** Version of the generated data format (bump on breaking shape changes). */
-export const FORMAT_VERSION = "1.0.0";
 
 /** "YYYYMMDD", GTFS-native date encoding (kept as-is for exact round-trips). */
 export const gtfsDateSchema = z.string().regex(/^\d{8}$/);

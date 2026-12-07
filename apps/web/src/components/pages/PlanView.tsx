@@ -11,7 +11,7 @@ import {
 import { ERROR_COPY } from "@tidebound/bart-ui";
 import { ArrowUpDown, ChevronDown, Clock, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ItineraryCard } from "@/components/transit/ItineraryCard";
 import { StopAlarmCard } from "@/components/transit/StopAlarmCard";
@@ -20,10 +20,9 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { ApiError, fetchTrips, isOfflineError } from "@/lib/api";
-import { fareTable, getStationName, stationById } from "@/lib/bart-static";
+import { FARE_CATEGORIES, getStationName, stationById } from "@/lib/bart-static";
 import { formatClockTime, formatOfflineEstimateNote } from "@/lib/format";
 import { useLiveData, useLiveTrainDetail } from "@/lib/live-data";
-import { getMockItineraries } from "@/lib/mock-data";
 import { loadOfflineEngine } from "@/lib/offline-loader";
 import { readStoredOverlay, resolveOfflineOverlay } from "@/lib/offline-store";
 import {
@@ -340,9 +339,21 @@ export function PlanView() {
     toStation,
   ]);
 
-  const mockItineraries = useMemo(() => {
-    if (!SAMPLE_DATA_ONLY || !fromStation || !toStation || sameStation) return [];
-    return getMockItineraries(fromStation, toStation, fareCategory, laterOffsetSec);
+  const [mockItineraries, setMockItineraries] = useState<ItineraryWithWarnings[]>([]);
+  useEffect(() => {
+    if (!SAMPLE_DATA_ONLY || !fromStation || !toStation || sameStation) {
+      setMockItineraries([]);
+      return;
+    }
+    let cancelled = false;
+    void import("@/lib/mock-data").then((m) => {
+      if (!cancelled) {
+        setMockItineraries(m.getMockItineraries(fromStation, toStation, fareCategory, laterOffsetSec));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fareCategory, fromStation, laterOffsetSec, sameStation, toStation]);
 
   const itineraries = SAMPLE_DATA_ONLY ? mockItineraries : liveItineraries;
@@ -503,7 +514,7 @@ export function PlanView() {
           onChange={(e) => setFareCategory(e.target.value as FareCategoryKey)}
           className={styles.nativeInput}
         >
-          {fareTable.categories.map((cat) => (
+          {FARE_CATEGORIES.map((cat) => (
             <option key={cat.key} value={cat.key}>
               {cat.description}
             </option>

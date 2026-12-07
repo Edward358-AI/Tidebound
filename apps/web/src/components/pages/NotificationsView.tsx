@@ -11,7 +11,6 @@ import { ApiError, getSyncSession, removeSyncRider } from "@/lib/api";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
 import { useLiveData } from "@/lib/live-data";
-import { MOCK_SYNC_SESSIONS } from "@/lib/mock-data";
 import { readStoredSyncSession, writeStoredSyncSession } from "@/lib/offline-store";
 import { useClockNowMs, useElapsedTickSec, usePreferences } from "@/lib/preferences";
 import {
@@ -116,8 +115,13 @@ export function NotificationsView() {
     }
 
     if (SAMPLE_DATA_ONLY) {
-      setSyncSession(MOCK_SYNC_SESSIONS[activeSyncCode] ?? null);
-      return;
+      let cancelled = false;
+      void import("@/lib/mock-data").then((m) => {
+        if (!cancelled) setSyncSession(m.MOCK_SYNC_SESSIONS[activeSyncCode] ?? null);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const cached = readStoredSyncSession(activeSyncCode);

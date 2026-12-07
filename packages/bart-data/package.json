@@ -3,11 +3,40 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Static BART system data (stations, lines, timetable, fares) generated from GTFS",
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./stations": {
+      "types": "./src/stations.ts",
+      "default": "./src/stations.ts"
+    },
+    "./fares": {
+      "types": "./src/fares.ts",
+      "default": "./src/fares.ts"
+    },
+    "./timetable": {
+      "types": "./src/timetable.ts",
+      "default": "./src/timetable.ts"
+    },
+    "./shapes": {
+      "types": "./src/shapes.ts",
+      "default": "./src/shapes.ts"
+    },
+    "./segment-profiles": {
+      "types": "./src/segment-profiles.ts",
+      "default": "./src/segment-profiles.ts"
+    },
+    "./transfers": {
+      "types": "./src/transfers.ts",
+      "default": "./src/transfers.ts"
+    },
+    "./schemas": {
+      "types": "./src/schemas.ts",
+      "default": "./src/schemas.ts"
     }
   },
   "scripts": {

@@ -23,12 +23,6 @@ import {
   isOfflineError,
 } from "./api";
 import { shouldAcceptSnapshot } from "./format";
-import {
-  MOCK_ALERTS,
-  MOCK_SNAPSHOT,
-  MOCK_TRAINS,
-  getMockDeparturesForStation,
-} from "./mock-data";
 import { loadOfflineEngine } from "./offline-loader";
 import {
   readStoredAlerts,
@@ -69,6 +63,21 @@ const INITIAL_LIVE_SNAPSHOT: SnapshotMeta = {
 
 const OFFLINE_RETRY_MS = 10_000;
 const SLOW_POLL_MS = 60_000;
+const SLOW_FEED_INITIAL_DEFER_MS = 600;
+const OFFLINE_WARM_DELAY_MS = 4_000;
+
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+function shouldWarmOfflineEngine(): boolean {
+  if (typeof navigator === "undefined") return true;
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  if (!conn) return true;
+  if (conn.saveData) return false;
+  return conn.effectiveType !== "slow-2g" && conn.effectiveType !== "2g";
+}
 
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
@@ -81,14 +90,10 @@ function isNavigatorOffline(): boolean {
 const LiveDataContext = createContext<LiveDataContextValue | null>(null);
 
 export function LiveDataProvider({ children }: { children: ReactNode }) {
-  const [alerts, setAlerts] = useState<readonly ServiceAlert[]>(
-    SAMPLE_DATA_ONLY ? MOCK_ALERTS : [],
-  );
+  const [alerts, setAlerts] = useState<readonly ServiceAlert[]>([]);
   const [planned, setPlanned] = useState<readonly PlannedAdvisory[]>([]);
   const [alertsUpdatedAtMs, setAlertsUpdatedAtMs] = useState<number | null>(null);
-  const [snapshot, setSnapshot] = useState<SnapshotMeta>(
-    SAMPLE_DATA_ONLY ? MOCK_SNAPSHOT : INITIAL_LIVE_SNAPSHOT,
-  );
+  const [snapshot, setSnapshot] = useState<SnapshotMeta>(INITIAL_LIVE_SNAPSHOT);
   const [offline, setOffline] = useState(false);
   const [storedOverlay, setStoredOverlay] = useState<StoredOverlayRecord | null>(null);
 
@@ -100,7 +105,17 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (SAMPLE_DATA_ONLY) return;
+    if (SAMPLE_DATA_ONLY) {
+      let cancelled = false;
+      void import("./mock-data").then((m) => {
+        if (cancelled) return;
+        setAlerts(m.MOCK_ALERTS);
+        setSnapshot(m.MOCK_SNAPSHOT);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const cachedAlerts = readStoredAlerts();
     if (cachedAlerts) {
@@ -113,14 +128,34 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       setStoredOverlay(cachedOverlay);
     }
 
-    // Warm the lazy timetable/math chunk shortly after initial mount so SW caches it while online.
-    const warmTimer = window.setTimeout(() => {
-      void loadOfflineEngine().catch(() => {});
-    }, 1_500);
-
     let cancelled = false;
     let controller: AbortController | null = null;
+    let initialTimer: number | null = null;
     let nextTimer: number | null = null;
+    let warmTimer: number | null = null;
+    let warmIdleId: number | null = null;
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    // Warm the lazy timetable/math chunk only after primary route data settles and never on Save-Data / 2G.
+    if (shouldWarmOfflineEngine()) {
+      warmTimer = window.setTimeout(() => {
+        warmTimer = null;
+        if (cancelled) return;
+        const startWarm = () => {
+          warmIdleId = null;
+          if (!cancelled) void loadOfflineEngine().catch(() => {});
+        };
+        if (typeof win.requestIdleCallback === "function") {
+          warmIdleId = win.requestIdleCallback(startWarm, { timeout: 5_000 });
+        } else {
+          startWarm();
+        }
+      }, OFFLINE_WARM_DELAY_MS);
+    }
 
     const scheduleNext = (delayMs: number) => {
       if (nextTimer !== null) window.clearTimeout(nextTimer);
@@ -178,14 +213,30 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       scheduleNext(anyFailed ? OFFLINE_RETRY_MS : SLOW_POLL_MS);
     };
 
-    void pollSlowFeeds(true);
+    const isAlertsRoute = window.location.pathname.startsWith("/alerts");
+    if (isAlertsRoute) {
+      void pollSlowFeeds(true);
+    } else {
+      initialTimer = window.setTimeout(() => {
+        initialTimer = null;
+        void pollSlowFeeds(true);
+      }, SLOW_FEED_INITIAL_DEFER_MS);
+    }
 
     const onVisibility = () => {
       if (!document.hidden) {
+        if (initialTimer !== null) {
+          window.clearTimeout(initialTimer);
+          initialTimer = null;
+        }
         void pollSlowFeeds(false);
       }
     };
     const onOnline = () => {
+      if (initialTimer !== null) {
+        window.clearTimeout(initialTimer);
+        initialTimer = null;
+      }
       void pollSlowFeeds(true);
     };
     const onOffline = () => {
@@ -197,7 +248,9 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
-      window.clearTimeout(warmTimer);
+      if (warmTimer !== null) window.clearTimeout(warmTimer);
+      if (warmIdleId !== null) win.cancelIdleCallback?.(warmIdleId);
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
       if (nextTimer !== null) window.clearTimeout(nextTimer);
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -270,15 +323,12 @@ export function useLiveDepartures(
   const storedOverlayRef = useRef(storedOverlay);
   storedOverlayRef.current = storedOverlay;
 
-  const [departures, setDepartures] = useState<readonly EnrichedDeparture[]>(() => {
-    if (SAMPLE_DATA_ONLY) return getMockDeparturesForStation(stationId);
-    return readFreshCachedDepartures(stationId)?.departures ?? [];
-  });
-  const [stationAlerts, setStationAlerts] = useState<readonly ServiceAlert[]>(() => {
-    if (SAMPLE_DATA_ONLY)
-      return MOCK_ALERTS.filter((a) => a.affectedStationIds.includes(stationId));
-    return readFreshCachedDepartures(stationId)?.alerts ?? [];
-  });
+  const [departures, setDepartures] = useState<readonly EnrichedDeparture[]>(() =>
+    SAMPLE_DATA_ONLY ? [] : (readFreshCachedDepartures(stationId)?.departures ?? []),
+  );
+  const [stationAlerts, setStationAlerts] = useState<readonly ServiceAlert[]>(() =>
+    SAMPLE_DATA_ONLY ? [] : (readFreshCachedDepartures(stationId)?.alerts ?? []),
+  );
   const [loadedStationId, setLoadedStationId] = useState<StationId | null>(() => {
     if (SAMPLE_DATA_ONLY) return stationId;
     return readFreshCachedDepartures(stationId) ? stationId : null;
@@ -292,15 +342,21 @@ export function useLiveDepartures(
 
   useEffect(() => {
     if (SAMPLE_DATA_ONLY) {
-      setDepartures(getMockDeparturesForStation(stationId));
-      setStationAlerts(MOCK_ALERTS.filter((a) => a.affectedStationIds.includes(stationId)));
-      setLoadedStationId(stationId);
-      setLoading(false);
-      setError(null);
-      setEstimated(false);
-      setOfflineMode(null);
-      setOfflineAgeMs(null);
-      return;
+      let cancelled = false;
+      void import("./mock-data").then((m) => {
+        if (cancelled) return;
+        setDepartures(m.getMockDeparturesForStation(stationId));
+        setStationAlerts(m.MOCK_ALERTS.filter((a) => a.affectedStationIds.includes(stationId)));
+        setLoadedStationId(stationId);
+        setLoading(false);
+        setError(null);
+        setEstimated(false);
+        setOfflineMode(null);
+        setOfflineAgeMs(null);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
     if (!enabled) return;
 
@@ -477,9 +533,7 @@ export function useLiveTrains(
   storedOverlayRef.current = storedOverlay;
   const enabled = opts?.enabled ?? true;
 
-  const [trains, setTrains] = useState<readonly TrackedTrain[]>(
-    SAMPLE_DATA_ONLY ? MOCK_TRAINS : [],
-  );
+  const [trains, setTrains] = useState<readonly TrackedTrain[]>([]);
   const [disruptions, setDisruptions] = useState<readonly Disruption[]>([]);
   const [loading, setLoading] = useState(false);
   const [estimated, setEstimated] = useState(false);
@@ -487,11 +541,17 @@ export function useLiveTrains(
 
   useEffect(() => {
     if (SAMPLE_DATA_ONLY) {
-      setTrains(MOCK_TRAINS);
-      setDisruptions([]);
-      setLoading(false);
-      setEstimated(false);
-      return;
+      let cancelled = false;
+      void import("./mock-data").then((m) => {
+        if (cancelled) return;
+        setTrains(m.MOCK_TRAINS);
+        setDisruptions([]);
+        setLoading(false);
+        setEstimated(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
     if (!enabled) {
       setLoading(false);
@@ -611,9 +671,7 @@ export function useLiveTrainDetail(
   storedOverlayRef.current = storedOverlay;
   const enabled = opts?.enabled ?? true;
   const liveSocket = opts?.liveSocket ?? false;
-  const [train, setTrain] = useState<TrackedTrain | null>(() =>
-    SAMPLE_DATA_ONLY && tripId ? (MOCK_TRAINS.find((t) => t.tripId === tripId) ?? null) : null,
-  );
+  const [train, setTrain] = useState<TrackedTrain | null>(null);
   const [loading, setLoading] = useState(false);
   const [estimated, setEstimated] = useState(false);
 
@@ -626,10 +684,16 @@ export function useLiveTrainDetail(
     }
 
     if (SAMPLE_DATA_ONLY) {
-      setTrain(MOCK_TRAINS.find((t) => t.tripId === tripId) ?? null);
-      setLoading(false);
-      setEstimated(false);
-      return;
+      let cancelled = false;
+      void import("./mock-data").then((m) => {
+        if (cancelled) return;
+        setTrain(m.MOCK_TRAINS.find((t) => t.tripId === tripId) ?? null);
+        setLoading(false);
+        setEstimated(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     if (!enabled) {

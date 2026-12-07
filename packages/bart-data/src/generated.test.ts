@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { fares as faresSub } from "./fares";
 import {
+  DATA_VERSION,
   fares,
   fareTableSchema,
   lines,
@@ -18,6 +20,11 @@ import {
   transferRuleSchema,
   transfers,
 } from "./index";
+import { segmentProfiles as segmentProfilesSub } from "./segment-profiles";
+import { shapes as shapesSub } from "./shapes";
+import { DATA_VERSION as dataVersionSub, lines as linesSub, meta as metaSub, stations as stationsSub } from "./stations";
+import { timetable as timetableSub } from "./timetable";
+import { transfers as transfersSub } from "./transfers";
 
 /**
  * Invariant tests over the real checked-in dataset. These run in CI on every
@@ -117,5 +124,17 @@ describe("generated dataset", () => {
       expect(known.has(rule.fromStopId), rule.fromStopId).toBe(true);
       expect(known.has(rule.toStopId), rule.toStopId).toBe(true);
     }
+  });
+
+  it("exposes matching data through granular subpath modules", () => {
+    expect(dataVersionSub).toBe(DATA_VERSION);
+    expect(stationsSub).toBe(stations);
+    expect(linesSub).toBe(lines);
+    expect(metaSub).toBe(meta);
+    expect(faresSub).toBe(fares);
+    expect(timetableSub).toBe(timetable);
+    expect(shapesSub).toBe(shapes);
+    expect(segmentProfilesSub).toBe(segmentProfiles);
+    expect(transfersSub).toBe(transfers);
   });
 });

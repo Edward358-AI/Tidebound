@@ -70,7 +70,24 @@ export const metadata: Metadata = {
 
 const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(STORAGE_KEYS.theme)};var m=localStorage.getItem(k)||"dark";var t=m==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(m==="light"?"light":"dark");document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="light"?"#FFFFFF":"#000000");}catch(e){}})();`;
 
+function toOrigin(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function RootLayout({ children }: { children: ReactNode }) {
+  const apiOrigin = toOrigin(process.env.NEXT_PUBLIC_API_URL);
+  const tilesOrigin = toOrigin(process.env.NEXT_PUBLIC_MAP_TILES_URL);
+  const preconnectOrigins = [apiOrigin, tilesOrigin].filter(
+    (origin, idx, arr): origin is string => Boolean(origin) && arr.indexOf(origin) === idx,
+  );
+
   return (
     <html
       lang="en"
@@ -80,6 +97,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <head>
         <meta name="theme-color" content="#000000" />
+        {preconnectOrigins.map((origin) => (
+          <link key={origin} rel="preconnect" href={origin} crossOrigin="anonymous" />
+        ))}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>

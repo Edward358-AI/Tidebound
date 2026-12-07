@@ -1,11 +1,7 @@
-import {
-  fares,
-  lines,
-  stations,
-  type Line,
-  type Station,
-  type StationId,
-} from "@tidebound/bart-data";
+import type { FareTable } from "@tidebound/bart-data/fares";
+import { lines, stations, type Line, type Station, type StationId } from "@tidebound/bart-data/stations";
+
+export { FARE_CATEGORIES, type FareCategoryMeta } from "../generated/fare-categories";
 
 export const RAIL_LINE_ORDER = ["yellow", "orange", "red", "green", "blue", "grey"] as const;
 
@@ -29,7 +25,20 @@ export const railLines: readonly Line[] = lines
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
   });
 
-export const fareTable = fares;
+let fareTablePromise: Promise<FareTable> | null = null;
+
+/** Lazily loads the full 322 KB OD fare matrix only when trip planning computes fares. */
+export function loadFareTable(): Promise<FareTable> {
+  if (!fareTablePromise) {
+    fareTablePromise = import("@tidebound/bart-data/fares")
+      .then((m) => m.fares)
+      .catch((err) => {
+        fareTablePromise = null;
+        throw err;
+      });
+  }
+  return fareTablePromise;
+}
 
 export function getStationName(stationId: StationId): string {
   return stationById.get(stationId)?.name ?? stationId;

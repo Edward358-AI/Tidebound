@@ -1,4 +1,5 @@
-import { lines, stations, timetable, type Station, type StationId } from "@tidebound/bart-data";
+import { lines, stations, type Station, type StationId } from "@tidebound/bart-data/stations";
+import { timetable } from "@tidebound/bart-data/timetable";
 import { parseGtfsDate } from "@tidebound/bart-math";
 
 import { RAIL_LINE_ORDER, lineById, railLines, stationById } from "./bart-static";

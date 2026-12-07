@@ -26,9 +26,8 @@ import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
-import { SYNC_PREVIEW_LINKS } from "@/lib/mock-data";
 import { useClockNowMs } from "@/lib/preferences";
-import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
+import { SAMPLE_DATA_ONLY, SYNC_PREVIEW_LINKS } from "@/lib/sample-mode";
 import { canShowMissedStop } from "@/lib/sync-perspective";
 import { decodeCarPosition, encodeCarPosition, useSyncRoom } from "@/lib/use-sync-room";
 

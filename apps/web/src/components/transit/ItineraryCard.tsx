@@ -9,7 +9,7 @@ import { Fragment, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
 import { SignalGlyph } from "@/components/ui/SignalGlyph";
-import { fareTable, getStationName, lineById } from "@/lib/bart-static";
+import { FARE_CATEGORIES, getStationName, lineById } from "@/lib/bart-static";
 import {
   filterRelevantItineraryWarnings,
   formatAlertHeadline,
@@ -255,7 +255,7 @@ export function ItineraryCard({
 
             {faresOpen && (
               <dl className={styles.faresGrid}>
-                {fareTable.categories.map((cat) => {
+                {FARE_CATEGORIES.map((cat) => {
                   const key = cat.key as FareCategoryKey;
                   const cents = itinerary.allFares[key];
                   return (

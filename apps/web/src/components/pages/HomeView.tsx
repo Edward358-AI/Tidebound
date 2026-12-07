@@ -33,7 +33,6 @@ import {
 } from "@/lib/home-dashboard";
 import { EXAMPLE_STOP_ALARM_TRAIN, EXAMPLE_SYNC_ITINERARY } from "@/lib/home-examples";
 import { useLiveData, useLiveTrains } from "@/lib/live-data";
-import { MOCK_SYNC_SESSIONS } from "@/lib/mock-data";
 import { useHydratedReducedMotion } from "@/lib/motion";
 import { readStoredSyncSession, writeStoredSyncSession } from "@/lib/offline-store";
 import {
@@ -180,8 +179,13 @@ export function HomeView() {
     }
 
     if (SAMPLE_DATA_ONLY) {
-      setActiveSyncSession(MOCK_SYNC_SESSIONS[activeSyncCode] ?? null);
-      return;
+      let cancelled = false;
+      void import("@/lib/mock-data").then((m) => {
+        if (!cancelled) setActiveSyncSession(m.MOCK_SYNC_SESSIONS[activeSyncCode] ?? null);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const cached = readStoredSyncSession(activeSyncCode);

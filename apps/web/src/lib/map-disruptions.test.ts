@@ -1,7 +1,8 @@
 import type { Disruption } from "@tidebound/bart-math";
 import { describe, expect, it } from "vitest";
 
-import { MAP_LINES, MAP_STATIONS } from "../generated/map-geo";
+import { MAP_LINE_STATION_ORDERS, MAP_LINES, MAP_STATIONS } from "../generated/map-geo";
+import { railLines } from "./bart-static";
 import { getOrderedStationsForLine } from "./bart-timetable";
 import {
   buildDisruptionsGeoJson,
@@ -409,5 +410,11 @@ describe("trainHeldText", () => {
     expect(trainHeldText(train(330))).toBe("Held (+6m)");
     expect(trainHeldText(train(300, false))).toBeNull();
     expect(trainHeldText(train(10_801))).toBeNull();
+  });
+
+  it("precomputes MAP_LINE_STATION_ORDERS identically to getOrderedStationsForLine", () => {
+    for (const line of railLines) {
+      expect(MAP_LINE_STATION_ORDERS[line.id]).toEqual(order(line.id));
+    }
   });
 });

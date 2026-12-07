@@ -1,8 +1,13 @@
 import { DISRUPTION_THRESHOLDS, isPlausibleDelay, type Disruption } from "@tidebound/bart-math";
 
-import { MAP_BOUNDS, MAP_LINES, MAP_STATIONS, type MapLineFeature } from "../generated/map-geo";
+import {
+  MAP_BOUNDS,
+  MAP_LINE_STATION_ORDERS,
+  MAP_LINES,
+  MAP_STATIONS,
+  type MapLineFeature,
+} from "../generated/map-geo";
 import { getStationName, lineById } from "./bart-static";
-import { getOrderedStationsForLine } from "./bart-timetable";
 import { formatClockTime } from "./format";
 import {
   getStitchedTracks,
@@ -541,18 +546,6 @@ export function buildDisruptionsGeoJson(disruptions: readonly Disruption[]) {
   return result;
 }
 
-const lineOrderCache = new Map<string, string[]>();
-
-/** A line's station ids in direction 0's order (the timetable scan runs once per line). */
-function lineOrder(lineId: string): string[] {
-  let order = lineOrderCache.get(lineId);
-  if (!order) {
-    order = getOrderedStationsForLine(lineId).stations.map((s) => s.id);
-    lineOrderCache.set(lineId, order);
-  }
-  return order;
-}
-
 const stationLabel = (id: string) => stationLabels.get(id) ?? getStationName(id);
 
 /** The chip's words (docs/DISRUPTIONS.md §3), written from the disruption's fields. */
@@ -562,7 +555,7 @@ export function disruptionLabel(d: Disruption): string {
   const last = stationLabel(d.stationIds.at(-1) ?? "");
 
   if (d.kind === "no-service") {
-    const order = lineOrder(d.lineId);
+    const order = MAP_LINE_STATION_ORDERS[d.lineId] ?? [];
     const whole = order.length > 0 && order.every((id) => d.stationIds.includes(id));
     // Canceled trains say nothing about how long it lasts; the schedule does.
     const when =
@@ -580,7 +573,7 @@ export function disruptionLabel(d: Disruption): string {
     return `${line} train held near ${first}`;
   }
   const minutes = Math.max(1, Math.round((d.delaySec ?? 0) / 60));
-  const order = lineOrder(d.lineId);
+  const order = MAP_LINE_STATION_ORDERS[d.lineId] ?? [];
   const terminal = d.directionId === 0 ? order.at(-1) : d.directionId === 1 ? order[0] : undefined;
   const toward = terminal ? ` to ${stationLabel(terminal)}` : "";
   return `${line}${toward}, ~${minutes} min late`;

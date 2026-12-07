@@ -4,9 +4,13 @@ import { notFound } from "next/navigation";
 
 import { StationDetailView } from "@/components/pages/StationDetailView";
 import { AppShell } from "@/components/shell/AppShell";
-import { stationById } from "@/lib/bart-static";
+import { allStations, stationById } from "@/lib/bart-static";
 import { getStationPlatformsWithLines, getStationTimetable } from "@/lib/bart-timetable";
 import { buildPageMetadata, getSiteUrl, serializeJsonLd } from "@/lib/seo";
+
+export function generateStaticParams(): Array<{ id: string }> {
+  return allStations.map((station) => ({ id: station.id }));
+}
 
 export async function generateMetadata({
   params,

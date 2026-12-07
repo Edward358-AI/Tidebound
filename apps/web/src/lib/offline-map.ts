@@ -1,5 +1,19 @@
-import { PMTiles, type Header, type RangeResponse, type Source } from "pmtiles";
+import type { Header, PMTiles, RangeResponse, Source } from "pmtiles";
 import type { AddProtocolAction } from "maplibre-gl";
+
+let pmTilesClassPromise: Promise<typeof PMTiles> | null = null;
+
+function loadPMTiles(): Promise<typeof PMTiles> {
+  if (!pmTilesClassPromise) {
+    pmTilesClassPromise = import("pmtiles")
+      .then((m) => m.PMTiles)
+      .catch((err) => {
+        pmTilesClassPromise = null;
+        throw err;
+      });
+  }
+  return pmTilesClassPromise;
+}
 
 export const MAP_OFFLINE_TILES_URL =
   process.env.NEXT_PUBLIC_MAP_OFFLINE_TILES_URL?.trim() || "/map/bay-area-offline.pmtiles";
@@ -174,7 +188,8 @@ async function validatePmtilesBlob(blob: Blob, expectedBytes?: number): Promise<
     throw new Error("Downloaded map archive was incomplete or invalid.");
   }
   try {
-    const pmtiles = new PMTiles(new BlobRangeSource(blob, "verify://bay-area-offline"));
+    const PMTilesCtor = await loadPMTiles();
+    const pmtiles = new PMTilesCtor(new BlobRangeSource(blob, "verify://bay-area-offline"));
     await pmtiles.getHeader();
   } catch {
     throw new Error("Downloaded map archive could not be read as PMTiles.");
@@ -278,12 +293,16 @@ async function openSavedOfflinePmtiles(): Promise<PMTiles | null> {
   if (cachedOfflinePmtiles !== undefined) return cachedOfflinePmtiles;
   const opfsBlob = await readOpfsBlob();
   if (opfsBlob && opfsBlob.size > 0) {
-    cachedOfflinePmtiles = new PMTiles(new BlobRangeSource(opfsBlob, "opfs://bay-area-offline"));
+    const PMTilesCtor = await loadPMTiles();
+    cachedOfflinePmtiles = new PMTilesCtor(new BlobRangeSource(opfsBlob, "opfs://bay-area-offline"));
     return cachedOfflinePmtiles;
   }
   const cacheBlob = await readCacheBlob();
   if (cacheBlob && cacheBlob.size > 0) {
-    cachedOfflinePmtiles = new PMTiles(new BlobRangeSource(cacheBlob, "cache://bay-area-offline"));
+    const PMTilesCtor = await loadPMTiles();
+    cachedOfflinePmtiles = new PMTilesCtor(
+      new BlobRangeSource(cacheBlob, "cache://bay-area-offline"),
+    );
     return cachedOfflinePmtiles;
   }
   cachedOfflinePmtiles = null;
@@ -1610,16 +1629,18 @@ export function createFallbackPmtilesHandler(deps?: {
   const onlineTimeoutMs = deps?.onlineTimeoutMs ?? ONLINE_ARCHIVE_TIMEOUT_MS;
   const isOnline =
     deps?.isOnline ?? (() => typeof navigator === "undefined" || navigator.onLine !== false);
-  const getOnlineArchive =
-    deps?.getOnlineArchive ??
-    ((archiveUrl: string) => {
-      let inst = onlineCache.get(archiveUrl);
-      if (!inst) {
-        inst = new PMTiles(archiveUrl);
-        onlineCache.set(archiveUrl, inst);
-      }
-      return inst;
-    });
+  const getOnlineArchive = async (archiveUrl: string): Promise<PmtilesArchiveLike> => {
+    if (deps?.getOnlineArchive) {
+      return deps.getOnlineArchive(archiveUrl);
+    }
+    let inst = onlineCache.get(archiveUrl);
+    if (!inst) {
+      const PMTilesCtor = await loadPMTiles();
+      inst = new PMTilesCtor(archiveUrl);
+      onlineCache.set(archiveUrl, inst);
+    }
+    return inst;
+  };
   const getOfflineArchive = deps?.getOfflineArchive ?? openSavedOfflinePmtiles;
 
   return async (params, abortController) => {
@@ -1634,7 +1655,8 @@ export function createFallbackPmtilesHandler(deps?: {
       if (isOnline()) {
         const { signal, cleanup } = withTimeoutSignal(abortController.signal, onlineTimeoutMs);
         try {
-          header = await raceWithSignal(getOnlineArchive(archiveUrl).getHeader(), signal);
+          const online = await getOnlineArchive(archiveUrl);
+          header = await raceWithSignal(online.getHeader(), signal);
         } catch (err) {
           onlineCache.delete(archiveUrl);
           if (abortController.signal.aborted) throw err;
@@ -1677,9 +1699,9 @@ export function createFallbackPmtilesHandler(deps?: {
     const y = Number(match[4]);
 
     if (isOnline()) {
-      const online = getOnlineArchive(archiveUrl);
       const { signal, cleanup } = withTimeoutSignal(abortController.signal, onlineTimeoutMs);
       try {
+        const online = await getOnlineArchive(archiveUrl);
         const res = await online.getZxy(z, x, y, signal);
         if (abortController.signal.aborted) abortController.signal.throwIfAborted();
         return res

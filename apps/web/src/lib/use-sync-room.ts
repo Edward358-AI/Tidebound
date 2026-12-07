@@ -34,7 +34,6 @@ import {
 import { getStationName, stationById } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
 import { useLiveData } from "@/lib/live-data";
-import { MOCK_SYNC_SESSIONS } from "@/lib/mock-data";
 import {
   clearStoredSyncSession,
   readStoredSyncSession,
@@ -135,12 +134,10 @@ export function useSyncRoom(code: string) {
   const [socketDisconnected, setSocketDisconnected] = useState(false);
 
   const normalized = code.trim().toUpperCase();
-  const initialSession = SAMPLE_DATA_ONLY ? (MOCK_SYNC_SESSIONS[normalized] ?? null) : null;
-
-  const [session, setSession] = useState<SyncSession | null>(initialSession);
-  const sessionRef = useRef<SyncSession | null>(initialSession);
+  const [session, setSession] = useState<SyncSession | null>(null);
+  const sessionRef = useRef<SyncSession | null>(null);
   sessionRef.current = session;
-  const [loading, setLoading] = useState(!SAMPLE_DATA_ONLY);
+  const [loading, setLoading] = useState(true);
   const [myRiderId, setMyRiderId] = useState<string | null>(null);
   const [myRiderToken, setMyRiderToken] = useState<string | null>(null);
   const myRiderIdRef = useRef<string | null>(null);
@@ -302,11 +299,17 @@ export function useSyncRoom(code: string) {
 
   useEffect(() => {
     if (SAMPLE_DATA_ONLY) {
-      setSession(MOCK_SYNC_SESSIONS[normalized] ?? null);
-      setLoading(false);
-      setIsParticipant(true);
-      setTriggerKey((k) => k + 1);
-      return;
+      let cancelled = false;
+      void import("@/lib/mock-data").then((m) => {
+        if (cancelled) return;
+        setSession(m.MOCK_SYNC_SESSIONS[normalized] ?? null);
+        setLoading(false);
+        setIsParticipant(true);
+        setTriggerKey((k) => k + 1);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const storedRider = readStoredRiderId(normalized);
@@ -469,6 +472,8 @@ export function useSyncRoom(code: string) {
     }
 
     const unsub = subscribeSyncSession(normalized, {
+      onConnect: socket ? undefined : onConnect,
+      onDisconnect: socket ? undefined : onDisconnect,
       onState: (payload) => {
         if (cancelled) return;
         setSocketDisconnected(false);
@@ -1118,6 +1123,7 @@ export function useSyncRoom(code: string) {
     if (!joinOrigin) return;
 
     if (SAMPLE_DATA_ONLY) {
+      const { MOCK_SYNC_SESSIONS } = await import("@/lib/mock-data");
       setIsParticipant(true);
       setActiveSync(normalized, Date.now() + 4 * 3600_000);
       const planned = MOCK_SYNC_SESSIONS["K7P4M2"]!;
@@ -1332,6 +1338,7 @@ export function useSyncRoom(code: string) {
 
   const handleFindNewPlan = async () => {
     if (SAMPLE_DATA_ONLY) {
+      const { MOCK_SYNC_SESSIONS } = await import("@/lib/mock-data");
       const recovered = MOCK_SYNC_SESSIONS["A4D9R3"]!;
       setSession({
         ...recovered,
@@ -1354,9 +1361,11 @@ export function useSyncRoom(code: string) {
   };
 
   const triggerPreviewAdjust = () => {
-    const adj = MOCK_SYNC_SESSIONS["A4D9R3"]!;
-    setSession({ ...adj, code: normalized });
-    setTriggerKey((k) => k + 1);
+    void import("@/lib/mock-data").then(({ MOCK_SYNC_SESSIONS }) => {
+      const adj = MOCK_SYNC_SESSIONS["A4D9R3"]!;
+      setSession({ ...adj, code: normalized });
+      setTriggerKey((k) => k + 1);
+    });
   };
 
   const isBoardedOrArriving =

@@ -1,13 +1,9 @@
-import {
-  fares,
-  lines,
-  segmentProfiles,
-  shapes,
-  stations,
-  timetable,
-  transfers,
-  type StationId,
-} from "@tidebound/bart-data";
+import { fares } from "@tidebound/bart-data/fares";
+import { segmentProfiles } from "@tidebound/bart-data/segment-profiles";
+import { shapes } from "@tidebound/bart-data/shapes";
+import { lines, stations, type StationId } from "@tidebound/bart-data/stations";
+import { timetable } from "@tidebound/bart-data/timetable";
+import { transfers } from "@tidebound/bart-data/transfers";
 import {
   calculateAllFares,
   deriveScheduledDepartures,
