@@ -451,4 +451,38 @@ describe("Train Sync headless Layer-0 simulator", () => {
       await h.dispose();
     }
   });
+
+  it("synthesizes ETD directions as North/South and clamps stuck-leaving minutes to 0", () => {
+    const base = synthesizeBaselineSnapshot(staticData, MORNING_PEAK_MS);
+    const embr = base.snapshot.etdByStation.EMBR ?? [];
+    expect(embr.length).toBeGreaterThan(0);
+    for (const est of embr) {
+      expect(["North", "South"]).toContain(est.direction);
+      if (est.isLeaving) {
+        expect(est.minutes).toBe(0);
+      }
+    }
+
+    const index = getTransitIndex(staticData);
+    const activeTrips = Object.keys(base.snapshot.overlay.trips);
+    const candidateTrip = activeTrips.find((id) => {
+      const trip = index.tripById.get(id);
+      if (!trip || trip.stopTimes.length < 2) return false;
+      return trip.stopTimes.slice(0, -1).some((s) => {
+        const delta = s[2] - (8 * 3600 + 30 * 60);
+        return delta >= 120 && delta <= 240;
+      });
+    });
+    expect(candidateTrip).toBeDefined();
+    const stuck = synthesizeBaselineSnapshot(staticData, MORNING_PEAK_MS, {
+      stuckLeavingTripIds: [candidateTrip!],
+    });
+    const stuckLeaving = Object.values(stuck.snapshot.etdByStation)
+      .flat()
+      .filter((e) => e.isLeaving);
+    expect(stuckLeaving.length).toBeGreaterThan(0);
+    for (const est of stuckLeaving) {
+      expect(est.minutes).toBe(0);
+    }
+  });
 });

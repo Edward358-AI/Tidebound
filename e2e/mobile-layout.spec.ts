@@ -98,6 +98,14 @@ async function seedMobileAppState(
     savedStations?: string[];
     showHomeFeatures?: boolean;
     alarmServiceDate?: string;
+    alarmSeed?: {
+      tripId: string;
+      lineId: string;
+      headsign: string;
+      stationId: string;
+      arrivalSec: number;
+      serviceDate: string;
+    };
   } = {},
 ): Promise<void> {
   await preAcceptDisclaimer(context);
@@ -109,22 +117,23 @@ async function seedMobileAppState(
       if (cfg.showHomeFeatures !== undefined) {
         window.localStorage.setItem("tidebound.showHomeFeatures", cfg.showHomeFeatures ? "1" : "0");
       }
-      if (cfg.alarmServiceDate) {
+      if (cfg.alarmSeed || cfg.alarmServiceDate) {
         const now = Date.now();
+        const arrivalSec = cfg.alarmSeed?.arrivalSec ?? 32000;
         window.localStorage.setItem(
           "tidebound.stopAlarms",
           JSON.stringify([
             {
               id: "e2e-alarm-1",
-              tripId: "E2E-TRIP-1",
-              lineId: "yellow",
-              headsign: "OAK Airport / Berryessa/North San Jose",
-              stationId: "EMBR",
+              tripId: cfg.alarmSeed?.tripId ?? "E2E-TRIP-1",
+              lineId: cfg.alarmSeed?.lineId ?? "yellow",
+              headsign: cfg.alarmSeed?.headsign ?? "OAK Airport / Berryessa/North San Jose",
+              stationId: cfg.alarmSeed?.stationId ?? "EMBR",
               leadMinutes: 2,
-              arrivalSec: 32000,
+              arrivalSec,
               delaySec: 240,
-              alarmSec: 31880,
-              serviceDate: cfg.alarmServiceDate,
+              alarmSec: arrivalSec - 120,
+              serviceDate: cfg.alarmSeed?.serviceDate ?? cfg.alarmServiceDate,
               createdAtMs: now,
               state: "ARMED",
             },
@@ -309,17 +318,57 @@ test.describe("Mobile layout & modal overlap audit", () => {
     context,
     request,
   }) => {
-    const alertsMetaRes = await request.get(`${API_BASE}/v1/alerts`);
-    expect(alertsMetaRes.ok()).toBe(true);
-    const alertsMeta = (await alertsMetaRes.json()) as { snapshot: { updatedAtMs: number | null } };
-    const alarmServiceDate = toServiceClock(
-      new Date(alertsMeta.snapshot.updatedAtMs ?? Date.now()),
-    ).serviceDate;
+    const trainsRes = await request.get(`${API_BASE}/v1/trains`);
+    expect(trainsRes.ok()).toBe(true);
+    const trainsBody = (await trainsRes.json()) as {
+      trains: Array<{ tripId: string; lineId: string; headsign: string }>;
+      snapshot: { updatedAtMs: number | null; ageMs: number | null };
+    };
+    const snapClock = toServiceClock(
+      new Date((trainsBody.snapshot.updatedAtMs ?? Date.now()) + (trainsBody.snapshot.ageMs ?? 0)),
+    );
+    let alarmSeed:
+      | {
+          tripId: string;
+          lineId: string;
+          headsign: string;
+          stationId: string;
+          arrivalSec: number;
+          serviceDate: string;
+        }
+      | undefined;
+    for (const tr of trainsBody.trains.slice(0, 15)) {
+      const detailRes = await request.get(`${API_BASE}/v1/trains/${encodeURIComponent(tr.tripId)}`);
+      if (!detailRes.ok()) continue;
+      const detail = (await detailRes.json()) as {
+        train: {
+          tripId: string;
+          lineId: string;
+          headsign: string;
+          upcomingStops: Array<{ stationId: string; arrivalSec: number; skipped?: boolean }>;
+        };
+      };
+      const stop = detail.train.upcomingStops.find(
+        (s) => !s.skipped && s.arrivalSec - snapClock.timeSec >= 420,
+      );
+      if (stop) {
+        alarmSeed = {
+          tripId: detail.train.tripId,
+          lineId: detail.train.lineId,
+          headsign: detail.train.headsign,
+          stationId: stop.stationId,
+          arrivalSec: stop.arrivalSec,
+          serviceDate: snapClock.serviceDate,
+        };
+        break;
+      }
+    }
+    expect(alarmSeed).toBeDefined();
 
     await seedMobileAppState(context, {
       savedStations: ["EMBR", "ROCK", "BAYF"],
       showHomeFeatures: true,
-      alarmServiceDate,
+      alarmSeed,
     });
     const page = await context.newPage();
 
@@ -368,8 +417,12 @@ test.describe("Mobile layout & modal overlap audit", () => {
     await assertMobileLayoutHealthy(page, "Alerts (/alerts)");
 
     await page.goto("/notifications", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(/Embarcadero/i).first()).toBeVisible();
+    const leadGroup = page.getByRole("tablist", { name: /^Alert lead time for /i }).first();
+    await expect(leadGroup).toBeVisible();
     await assertMobileLayoutHealthy(page, "Notifications (/notifications)");
+    await leadGroup.getByRole("tab", { name: "5 min" }).click();
+    await expect(page.getByText(/\(5 min lead\)/i)).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Notifications (/notifications lead-time edited)");
 
     // Settings (/settings) + SavedStationsSheet edit/reorder (defaultEditMode) + view mode + Export/Import preview
     await page.goto("/settings", { waitUntil: "domcontentloaded" });
@@ -446,6 +499,28 @@ test.describe("Mobile layout & modal overlap audit", () => {
     await trainList.getByRole("listitem").first().click();
     await expect(panel.getByRole("button", { name: "Follow train" })).toBeVisible();
     await assertMobileLayoutHealthy(page, "Map (/map selected train)");
+
+    const showAllStopsBtn = panel.getByRole("button", { name: /Show all \d+ stops/i });
+    if (await showAllStopsBtn.isVisible().catch(() => false)) {
+      await showAllStopsBtn.click();
+      await assertMobileLayoutHealthy(page, "Map (/map selected train expanded stops)");
+    }
+
+    const enabledBellBtn = panel.locator('button[aria-label^="Set stop alarm for "]:not(:disabled)').first();
+    if (await enabledBellBtn.isVisible().catch(() => false)) {
+      await enabledBellBtn.click();
+      const changeAlarmBtn = page.getByRole("button", { name: "Change" });
+      await expect(changeAlarmBtn).toBeVisible();
+      await changeAlarmBtn.click();
+      const alarmDialog = page.getByRole("dialog", { name: "Change stop alarm" });
+      await expect(alarmDialog).toBeVisible();
+      await assertMobileLayoutHealthy(page, "Map (Change stop alarm dialog)", {
+        scope: '[role="dialog"]',
+      });
+      await assertMobileLayoutHealthy(page, "Map (Change stop alarm full page)");
+      await alarmDialog.getByRole("button", { name: "Done" }).click();
+      await expect(alarmDialog).toBeHidden();
+    }
 
     await page.goto("/map?station=EMBR", { waitUntil: "domcontentloaded" });
     await expect(panel.getByText("Embarcadero").first()).toBeVisible();

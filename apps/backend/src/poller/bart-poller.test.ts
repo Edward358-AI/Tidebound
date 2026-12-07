@@ -229,4 +229,21 @@ describe("BartPoller", () => {
     expect(snapshotStore.get().version).toBe(0);
     expect(snapshotStore.get().etdUpdatedAtMs).toBeNull();
   });
+
+  it("reports running state cleanly across start() and stop()", () => {
+    const snapshotStore = new InMemorySnapshotStore();
+    const poller = new BartPoller({
+      staticData,
+      snapshotStore,
+      rawLogger: { async append() {} },
+      config: loadConfig({ BART_API_KEY: "TEST", RAW_LOG_DIR: "off" }),
+      fetchFn: async () => new Response("", { status: 503 }),
+      nowMs: () => 1_795_000_000_000,
+    });
+    expect(poller.isRunning()).toBe(false);
+    poller.start();
+    expect(poller.isRunning()).toBe(true);
+    poller.stop();
+    expect(poller.isRunning()).toBe(false);
+  });
 });

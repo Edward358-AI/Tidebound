@@ -341,6 +341,10 @@ export class BartPoller {
     this.scheduleSlow();
   }
 
+  isRunning(): boolean {
+    return this.running;
+  }
+
   start(): void {
     if (this.running) return;
     this.running = true;

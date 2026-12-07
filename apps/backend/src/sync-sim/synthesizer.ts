@@ -194,7 +194,7 @@ export function synthesizeBaselineSnapshot(
     const trainLength = deterministicCarLength(tripId);
     const terminusStationId = lastStop.stationId;
     const destinationName = rt.destinationName;
-    const direction = String(rt.trip.directionId);
+    const direction = rt.route.direction || String(rt.route.directionId);
     const isStuckLeaving = stuckLeavingSet.has(tripId);
 
     for (let i = 0; i < rt.stops.length - 1; i++) {
@@ -207,6 +207,7 @@ export function synthesizeBaselineSnapshot(
       if (!bucket) continue;
 
       const deltaSec = stop.departureSec - clock.timeSec;
+      const isLeaving = isStuckLeaving ? deltaSec <= 300 : deltaSec <= 30;
       const platformCode =
         swap && (!swap.stationId || swap.stationId === stop.stationId)
           ? swap.platformCode
@@ -217,8 +218,8 @@ export function synthesizeBaselineSnapshot(
         est: {
           destinationStationId: terminusStationId,
           destinationName,
-          minutes: Math.max(0, Math.round(deltaSec / 60)),
-          isLeaving: isStuckLeaving ? deltaSec <= 300 : deltaSec <= 30,
+          minutes: isLeaving ? 0 : Math.max(0, Math.round(deltaSec / 60)),
+          isLeaving,
           platformCode,
           direction,
           lineId: rt.route.lineId,
