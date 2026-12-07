@@ -69,10 +69,6 @@
   min-width: 0;
 }
 
-.addPickerWrap {
-  padding-top: 8px;
-}
-
 .emptyNote {
   color: var(--text-2);
   padding-block: 4px;

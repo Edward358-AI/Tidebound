@@ -204,6 +204,21 @@ export function SavedStationsSheet({
         ) : undefined
       }
     >
+      <StationPicker
+        label={browseUnsaved ? "View any station" : "Add station"}
+        placeholder={browseUnsaved ? "Search any station" : "Search stations"}
+        excludeStationIds={browseUnsaved ? [] : savedStations}
+        onSelect={(id) => {
+          if (!browseUnsaved) {
+            addSavedStation(id);
+          }
+          if (onSelectStation) {
+            onSelectStation(id);
+            handleClose();
+          }
+        }}
+      />
+
       <SavedStationsList
         editMode={editMode}
         selectedStation={selectedStation}
@@ -218,23 +233,6 @@ export function SavedStationsSheet({
         onNavigateStation={handleClose}
         renderStationSummary={renderStationSummary}
       />
-
-      <div className={styles.addPickerWrap}>
-        <StationPicker
-          label={browseUnsaved ? "View any station" : "Add station"}
-          placeholder={browseUnsaved ? "Search any station" : "Search stations"}
-          excludeStationIds={browseUnsaved ? [] : savedStations}
-          onSelect={(id) => {
-            if (!browseUnsaved) {
-              addSavedStation(id);
-            }
-            if (onSelectStation) {
-              onSelectStation(id);
-              handleClose();
-            }
-          }}
-        />
-      </div>
 
       <div>
         <Link href="/stations" className="type-small-strong hairline-link" onClick={handleClose}>
