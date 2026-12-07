@@ -38,6 +38,10 @@ import {
 
 export function createSyncRouter(ctx: V1Context): Router {
   const router = Router();
+  router.use("/sync", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
   const {
     deps,
     staticData,

@@ -85,10 +85,16 @@ export function writeStoredOverlay(
   snapshot: SnapshotMeta,
   deviceNowMs: number = Date.now(),
 ): StoredOverlayRecord {
+  const cacheAgeMs =
+    typeof snapshot.httpAgeMs === "number" &&
+    Number.isFinite(snapshot.httpAgeMs) &&
+    snapshot.httpAgeMs > 0
+      ? snapshot.httpAgeMs
+      : 0;
   const record: StoredOverlayRecord = {
     overlay,
     receivedAtMs: deviceNowMs,
-    serverAgeMs: snapshot.ageMs ?? 0,
+    serverAgeMs: (snapshot.ageMs ?? 0) + cacheAgeMs,
   };
   if (typeof window !== "undefined") {
     try {

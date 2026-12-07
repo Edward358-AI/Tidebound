@@ -15,6 +15,7 @@
   "dependencies": {
     "@tidebound/bart-data": "workspace:*",
     "@tidebound/bart-math": "workspace:*",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "express": "^5.1.0",
     "gtfs-realtime-bindings": "^3.0.0",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@tidebound/bart-config": "workspace:*",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",

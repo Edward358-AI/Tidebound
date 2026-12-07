@@ -1,4 +1,5 @@
 import type { BartStaticData } from "@tidebound/bart-math";
+import compression from "compression";
 import cors from "cors";
 import express, { type Express } from "express";
 
@@ -33,7 +34,15 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   app.set("trust proxy", 1);
-  app.use(cors({ origin: options.corsOrigin ?? true }));
+  app.set("etag", false);
+  app.use(
+    cors({
+      origin: options.corsOrigin ?? true,
+      maxAge: 86_400,
+      exposedHeaders: ["Age", "Date", "ETag"],
+    }),
+  );
+  app.use(compression());
   app.use(express.json());
 
   app.get("/health", (_req, res) => {

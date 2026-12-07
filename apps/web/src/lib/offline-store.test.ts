@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   OVERLAY_MAX_AGE_MS,
   resolveOfflineOverlay,
+  writeStoredOverlay,
   type StoredOverlayRecord,
 } from "./offline-store";
 
@@ -51,5 +52,28 @@ describe("offline overlay aging", () => {
       mode: "schedule-only",
       ageMs: null,
     });
+  });
+
+  it("includes positive finite snapshot.httpAgeMs in writeStoredOverlay serverAgeMs", () => {
+    const receivedAtMs = 1_796_100_000_000;
+    const saved = writeStoredOverlay(
+      overlay,
+      { version: 1, updatedAtMs: 1_796_099_995_000, ageMs: 2_000, httpAgeMs: 6_000, stale: false },
+      receivedAtMs,
+    );
+    expect(saved.serverAgeMs).toBe(8_000);
+
+    const ignoredInvalid = writeStoredOverlay(
+      overlay,
+      {
+        version: 2,
+        updatedAtMs: 1_796_099_995_000,
+        ageMs: 2_000,
+        httpAgeMs: -1_000,
+        stale: false,
+      },
+      receivedAtMs,
+    );
+    expect(ignoredInvalid.serverAgeMs).toBe(2_000);
   });
 });

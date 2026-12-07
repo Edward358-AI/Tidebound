@@ -187,6 +187,15 @@ describe("web formatters and static lookups", () => {
     // Before the browser stamps a snapshot (or before the clock ticks), fall back to the server's age.
     expect(snapshotAgeMs({ ...snapshot, receivedAtMs: undefined }, deviceArrivalMs)).toBe(4_000);
     expect(snapshotAgeMs(snapshot, 0)).toBe(4_000);
+
+    // HTTP cache/revalidation age (httpAgeMs) adds to server ageMs in all cases; negative/NaN ignored.
+    expect(snapshotAgeMs({ ...snapshot, httpAgeMs: 8_000 }, deviceArrivalMs + 10_000)).toBe(22_000);
+    expect(
+      snapshotAgeMs({ ...snapshot, receivedAtMs: undefined, httpAgeMs: 8_000 }, deviceArrivalMs),
+    ).toBe(12_000);
+    expect(snapshotAgeMs({ ...snapshot, httpAgeMs: 8_000 }, 0)).toBe(12_000);
+    expect(snapshotAgeMs({ ...snapshot, httpAgeMs: -5_000 }, deviceArrivalMs + 10_000)).toBe(14_000);
+    expect(snapshotAgeMs({ ...snapshot, httpAgeMs: Number.NaN }, deviceArrivalMs)).toBe(4_000);
   });
 
   it("derives station matches and mostConnectedStation dynamically from data", () => {

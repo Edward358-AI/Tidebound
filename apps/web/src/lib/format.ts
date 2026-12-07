@@ -77,15 +77,26 @@ export interface FreshnessDisplay {
 }
 
 /**
- * How old the snapshot is now: the server's `ageMs` plus the time since it arrived, both read on
- * this device's clock. Comparing the device clock with the server's `updatedAtMs` would be off
- * by however wrong the device clock is (a laptop set 12 hours ahead showed "720 min old").
+ * How old the snapshot is now: the server's `ageMs`, plus any HTTP cache/revalidation `httpAgeMs`,
+ * plus the time since it arrived, both read on this device's clock. Comparing the device clock
+ * with the server's `updatedAtMs` would be off by however wrong the device clock is (a laptop set
+ * 12 hours ahead showed "720 min old").
  */
 export function snapshotAgeMs(snapshot: SnapshotMeta, nowMs: number): number | null {
-  if (snapshot.ageMs === null || snapshot.receivedAtMs === undefined || nowMs <= 0) {
-    return snapshot.ageMs;
+  if (snapshot.ageMs === null) {
+    return null;
   }
-  return snapshot.ageMs + Math.max(0, nowMs - snapshot.receivedAtMs);
+  const httpAgeMs =
+    typeof snapshot.httpAgeMs === "number" &&
+    Number.isFinite(snapshot.httpAgeMs) &&
+    snapshot.httpAgeMs > 0
+      ? snapshot.httpAgeMs
+      : 0;
+  const baseAgeMs = snapshot.ageMs + httpAgeMs;
+  if (snapshot.receivedAtMs === undefined || nowMs <= 0) {
+    return baseAgeMs;
+  }
+  return baseAgeMs + Math.max(0, nowMs - snapshot.receivedAtMs);
 }
 
 const LIVE_HOLD_MS = 30_000;

@@ -408,10 +408,11 @@
           <td class="state-done">
             Done (live BART feeds verified; <code>upcomingStops</code>,
             <code>DisruptionWatcher</code>, stuck-<code>"Leaving"</code> held-train detection,
-            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push, and Train
-            Sync v2 5-rider Host/check-in engine)
+            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push, Train Sync v2
+            5-rider Host/check-in engine, and <code>T-43</code> gzip/CORS/snapshot caching + weak
+            <code>ETag</code>/<code>304</code>)
           </td>
-          <td>Dec 5, 2026</td>
+          <td>Dec 6, 2026</td>
         </tr>
         <tr>
           <td>Phase 2: web portal (<code>apps/web</code>)</td>
@@ -420,9 +421,10 @@
             dead-reckoning + wake snap/fade &amp; micro-location <code>T-40</code>, T-09–T-15 visual
             fixes, shared-track offsets, peak crowding, map disruptions <code>T-29</code>,
             <code>Held (+Nm)</code> <code>T-32</code>, offline mode
-            <code>T-17</code>–<code>T-23</code>; Train Sync v2 Slices A–D)
+            <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
+            clock compensation; Train Sync v2 Slices A–D)
           </td>
-          <td>Dec 5, 2026</td>
+          <td>Dec 6, 2026</td>
         </tr>
         <tr>
           <td>Web deploy</td>
@@ -1089,6 +1091,39 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 6, 2026</div>
   <ul>
+    <li>
+      Added HTTP caching, gzip compression, CORS preflight caching, and snapshot
+      <code>ETag</code>/<code>304</code> validation (<code>T-43</code>, <code>neon</code> pending
+      review):
+      <ul>
+        <li>
+          <code>apps/backend</code> (<code>app.ts</code>, <code>routes/transit.ts</code>,
+          <code>routes/sync.ts</code>): enabled <code>compression()</code>,
+          <code>cors({ maxAge: 86_400, exposedHeaders: ["Age", "Date", "ETag"] })</code>, and
+          <code>app.set("etag", false)</code>; set
+          <code>Cache-Control: public, max-age=5, stale-while-revalidate=10</code> on fresh
+          <code>/v1/overlay</code>, <code>/v1/trains</code>, <code>/v1/alerts</code>, and
+          <code>/v1/departures/:station</code> (switching to <code>Cache-Control: no-store</code>
+          without <code>ETag</code>/<code>304</code> when <code>snapshot.stale</code> is
+          <code>true</code>, and never caching <code>404</code>s); added weak
+          <code>ETag</code> + RFC 9110 <code>If-None-Match</code> <code>304</code> handling on
+          <code>/v1/overlay</code>, <code>/v1/alerts</code>, and
+          <code>/v1/departures/:station</code> (omitting <code>ETag</code>/<code>304</code> on
+          <code>/v1/trains</code> so <code>nowMs()</code> interpolation stays live); and set
+          <code>Cache-Control: no-store</code> on all <code>/v1/sync/*</code> routes.
+        </li>
+        <li>
+          <code>apps/web</code> (<code>api.ts</code>, <code>server-clock.ts</code>,
+          <code>format.ts</code>, <code>offline-store.ts</code>, <code>types.ts</code>): removed
+          unconditional <code>cache: "no-store"</code> in <code>requestJson</code>, attached
+          <code>snapshot.httpAgeMs</code> from <code>Age</code> and bounded
+          <code>ETag</code>+<code>Date</code> revalidation deltas without mutating
+          <code>snapshot.ageMs</code>, and factored <code>httpAgeMs</code> into
+          <code>noteServerTime</code>, <code>snapshotAgeMs</code>, and
+          <code>writeStoredOverlay</code>.
+        </li>
+      </ul>
+    </li>
     <li>
       Tuned Layer 1 ATO speed profiles &amp; Layer 2 calibration (<code>T-40</code> /
       <code>T-56</code>, <code>docs/TRAIN-TRACKING.md</code>) from SCOA, OSM, and 16,845 logged

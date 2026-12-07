@@ -13,7 +13,7 @@ import {
   type EtdEstimate,
   type ServiceClock,
 } from "@tidebound/bart-math";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 
 import { findAlertsForItinerary, findAlertsForStation } from "../alerts";
 import { ALERTS_STALE_SNAPSHOT_MS, buildSnapshotMeta } from "../stores/snapshot-store";
@@ -27,6 +27,43 @@ import {
   trainsQuerySchema,
   tripBodySchema,
 } from "./v1-schemas";
+
+const SNAPSHOT_CACHE_CONTROL = "public, max-age=5, stale-while-revalidate=10";
+
+function stripWeakPrefix(tag: string): string {
+  const trimmed = tag.trim();
+  return trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed;
+}
+
+/** RFC 9110 weak comparison for `If-None-Match` (`*`, comma-separated tags, `W/` prefix). */
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  const target = stripWeakPrefix(etag);
+  const candidates = trimmed.match(/(?:W\/)?"[^"]*"|\*/g);
+  if (!candidates) return false;
+  return candidates.some((tag) => tag === "*" || stripWeakPrefix(tag) === target);
+}
+
+function sendNotModifiedIfMatch(
+  req: Request,
+  res: Response,
+  etag: string,
+  stale: boolean,
+): boolean {
+  if (stale) {
+    res.set("Cache-Control", "no-store");
+    return false;
+  }
+  res.set("Cache-Control", SNAPSHOT_CACHE_CONTROL);
+  res.set("ETag", etag);
+  if (ifNoneMatchMatches(req.get("if-none-match"), etag)) {
+    res.status(304).end();
+    return true;
+  }
+  return false;
+}
 
 export function createTransitRouter(ctx: V1Context): Router {
   const router = Router();
@@ -85,6 +122,17 @@ export function createTransitRouter(ctx: V1Context): Router {
 
     const now = nowMs();
     const snapshot = snapshotStore.get();
+    const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.etdUpdatedAtMs);
+    if (
+      sendNotModifiedIfMatch(
+        req,
+        res,
+        `W/"departures-${station.id}-${snapshot.version}"`,
+        snapshotMeta.stale,
+      )
+    ) {
+      return;
+    }
     const rawList = snapshot.etdByStation[stationId] ?? [];
     const estimates: EtdEstimate[] = rawList.map((r) => ({
       minutes: r.minutes,
@@ -128,7 +176,7 @@ export function createTransitRouter(ctx: V1Context): Router {
       departures,
       scheduled,
       alerts,
-      snapshot: buildSnapshotMeta(snapshot, now, snapshot.etdUpdatedAtMs),
+      snapshot: snapshotMeta,
     });
   });
 
@@ -193,6 +241,8 @@ export function createTransitRouter(ctx: V1Context): Router {
     }
     const now = nowMs();
     const snapshot = snapshotStore.get();
+    const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
+    res.set("Cache-Control", snapshotMeta.stale ? "no-store" : SNAPSHOT_CACHE_CONTROL);
     const rawTrains = deriveTrainPositions(staticData, snapshot.overlay, new Date(now), {
       lineId: parsed.data.lineId,
       includeBus: parsed.data.includeBus === "true",
@@ -208,7 +258,7 @@ export function createTransitRouter(ctx: V1Context): Router {
       trains,
       count: trains.length,
       disruptions,
-      snapshot: buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs),
+      snapshot: snapshotMeta,
     });
   });
 
@@ -249,6 +299,15 @@ export function createTransitRouter(ctx: V1Context): Router {
     }
     const now = nowMs();
     const snapshot = snapshotStore.get();
+    const snapshotMeta = buildSnapshotMeta(
+      snapshot,
+      now,
+      snapshot.alertsUpdatedAtMs,
+      ALERTS_STALE_SNAPSHOT_MS,
+    );
+    if (sendNotModifiedIfMatch(req, res, `W/"alerts-${snapshot.version}"`, snapshotMeta.stale)) {
+      return;
+    }
     const lineFilter = parsed.data.lineId?.trim().toLowerCase();
     const stationFilter = parsed.data.stationId?.trim().toUpperCase();
     const sourceFilter = parsed.data.source;
@@ -272,22 +331,21 @@ export function createTransitRouter(ctx: V1Context): Router {
       count: alerts.length,
       // Upcoming work from bart.gov's RSS. It carries no line or station data, so it's unfiltered.
       planned: snapshot.plannedAdvisories,
-      snapshot: buildSnapshotMeta(
-        snapshot,
-        now,
-        snapshot.alertsUpdatedAtMs,
-        ALERTS_STALE_SNAPSHOT_MS,
-      ),
+      snapshot: snapshotMeta,
     });
   });
 
   // GET /v1/overlay
-  router.get("/overlay", (_req, res) => {
+  router.get("/overlay", (req, res) => {
     const now = nowMs();
     const snapshot = snapshotStore.get();
+    const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
+    if (sendNotModifiedIfMatch(req, res, `W/"overlay-${snapshot.version}"`, snapshotMeta.stale)) {
+      return;
+    }
     res.json({
       overlay: snapshot.overlay,
-      snapshot: buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs),
+      snapshot: snapshotMeta,
     });
   });
 

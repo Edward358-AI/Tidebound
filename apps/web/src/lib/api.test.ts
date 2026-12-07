@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_TIMEOUT_MS,
+  fetchAlerts,
+  fetchDepartures,
   fetchTrainDetail,
   fetchTrains,
   getSyncSession,
@@ -127,5 +129,116 @@ describe("API timeouts", () => {
     const detailRes = await fetchTrainDetail("T-1");
     expect(detailRes.train.speedMps).toBe(28.4);
     expect(detailRes.train.computedAtMs).toBe(1_700_000_000_000);
+  });
+});
+
+describe("HTTP cache and snapshot httpAgeMs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("does not send unconditional cache: 'no-store' on fetchTrains, fetchDepartures, or fetchAlerts", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            trains: [],
+            disruptions: [],
+            departures: [],
+            alerts: [],
+            snapshot: { version: 1, updatedAtMs: 1_700_000_000_000, ageMs: 500, stale: false },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchTrains();
+    await fetchDepartures("DBRK");
+    await fetchAlerts();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const call of fetchMock.mock.calls) {
+      const init = (call as unknown as [string, RequestInit | undefined])[1];
+      expect(init?.cache).toBeUndefined();
+    }
+  });
+
+  it("attaches snapshot.httpAgeMs from Age header without mutating snapshot.ageMs", async () => {
+    const updatedAtMs = Date.UTC(2026, 11, 6, 18, 0, 0);
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          alerts: [],
+          snapshot: { version: 2, updatedAtMs, ageMs: 1_500, stale: false },
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            Age: "4",
+          },
+        },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchAlerts();
+    expect(res.snapshot.ageMs).toBe(1_500);
+    expect(res.snapshot.httpAgeMs).toBe(4_000);
+  });
+
+  it("computes Date-based revalidation age when ETag + newer Date is present, and ignores distant Date clocks", async () => {
+    const updatedAtMs = Date.UTC(2026, 11, 6, 18, 0, 0);
+    const bodyAgeMs = 1_000;
+    const bodyServerTimeMs = updatedAtMs + bodyAgeMs;
+    const revalidatedDateHeader = new Date(bodyServerTimeMs + 8_000).toUTCString();
+    const distantDateHeader = new Date(bodyServerTimeMs + 90 * 86_400_000).toUTCString();
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            alerts: [],
+            snapshot: { version: 3, updatedAtMs, ageMs: bodyAgeMs, stale: false },
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              ETag: 'W/"alerts-3"',
+              Date: revalidatedDateHeader,
+            },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            departures: [],
+            alerts: [],
+            snapshot: { version: 4, updatedAtMs, ageMs: bodyAgeMs, stale: false },
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              ETag: 'W/"departures-DBRK-4"',
+              Date: distantDateHeader,
+            },
+          },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const alertsRes = await fetchAlerts();
+    expect(alertsRes.snapshot.ageMs).toBe(bodyAgeMs);
+    expect(alertsRes.snapshot.httpAgeMs).toBe(8_000);
+
+    const depRes = await fetchDepartures("DBRK");
+    expect(depRes.snapshot.ageMs).toBe(bodyAgeMs);
+    expect(depRes.snapshot.httpAgeMs).toBeUndefined();
   });
 });

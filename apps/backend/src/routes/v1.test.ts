@@ -2334,4 +2334,239 @@ describe("REST /v1 routes", () => {
       await server.close();
     }
   });
+
+  it("sets Cache-Control, weak ETags, 304 If-None-Match handling, fresh /v1/trains, and no-store on /v1/sync/*", async () => {
+    let currentMs = baseEpochMs;
+    const server = createBackendServer({
+      config: loadConfig({ PORT: "0", RAW_LOG_DIR: "off", SESSION_TTL_MS: "14400000" }),
+      staticData,
+      nowMs: () => currentMs,
+      enablePoller: false,
+    });
+
+    const boundPort = await server.start(0);
+    const baseUrl = `http://127.0.0.1:${boundPort}`;
+    const expectedCacheControl = "public, max-age=5, stale-while-revalidate=10";
+
+    try {
+      const embrTrip = findActiveTripOnCorridor(
+        staticData,
+        serviceDate,
+        "EMBR",
+        "POWL",
+        nowSec + 180,
+      );
+
+      const seedVersion = (version: number) => {
+        server.snapshotStore.update((cur) => ({
+          ...cur,
+          version,
+          updatedAtMs: currentMs - 2_000,
+          tripUpdatesUpdatedAtMs: currentMs - 2_000,
+          etdUpdatedAtMs: currentMs - 2_000,
+          alertsUpdatedAtMs: currentMs - 2_000,
+          overlay: {
+            updatedAtMs: currentMs - 2_000,
+            trips: {
+              [embrTrip.tripId]: {
+                tripId: embrTrip.tripId,
+                serviceDate,
+                delaySec: 60 * version,
+              },
+            },
+          },
+          etdByStation: {
+            EMBR: [
+              {
+                destinationStationId: embrTrip.terminusStationId,
+                destinationName: embrTrip.terminusStationId,
+                minutes: 3,
+                isLeaving: false,
+                platformCode: embrTrip.originPlatformCode,
+                lineId: embrTrip.lineId,
+              },
+            ],
+          },
+          alerts: [
+            {
+              id: `a-${version}`,
+              source: "gtfs-rt",
+              header: "Advisory",
+              description: "Test alert",
+              affectedLineIds: [embrTrip.lineId],
+              affectedStationIds: [],
+              activePeriods: [],
+            },
+          ],
+        }));
+      };
+
+      seedVersion(1);
+
+      // /v1/overlay: Cache-Control, weak ETag, 304 on If-None-Match (even with request Cache-Control: no-cache)
+      const overlayRes1 = await fetch(`${baseUrl}/v1/overlay`);
+      expect(overlayRes1.status).toBe(200);
+      expect(overlayRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(overlayRes1.headers.get("etag")).toBe('W/"overlay-1"');
+
+      const overlay304 = await fetch(`${baseUrl}/v1/overlay`, {
+        headers: {
+          "if-none-match": 'W/"other", W/"overlay-1"',
+          "cache-control": "no-cache",
+        },
+      });
+      expect(overlay304.status).toBe(304);
+      expect(overlay304.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(overlay304.headers.get("etag")).toBe('W/"overlay-1"');
+
+      const overlayStar = await fetch(`${baseUrl}/v1/overlay`, {
+        headers: { "if-none-match": "*" },
+      });
+      expect(overlayStar.status).toBe(304);
+
+      // /v1/alerts: Cache-Control, weak ETag, 304 on If-None-Match (strong/weak equivalence)
+      const alertsRes1 = await fetch(`${baseUrl}/v1/alerts`);
+      expect(alertsRes1.status).toBe(200);
+      expect(alertsRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(alertsRes1.headers.get("etag")).toBe('W/"alerts-1"');
+
+      const alerts304 = await fetch(`${baseUrl}/v1/alerts`, {
+        headers: { "if-none-match": '"alerts-1"' },
+      });
+      expect(alerts304.status).toBe(304);
+
+      // /v1/departures/:station: Cache-Control, weak ETag, 304 on match, never cache 404
+      const depRes1 = await fetch(`${baseUrl}/v1/departures/EMBR`);
+      expect(depRes1.status).toBe(200);
+      expect(depRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(depRes1.headers.get("etag")).toBe('W/"departures-EMBR-1"');
+
+      const dep304 = await fetch(`${baseUrl}/v1/departures/EMBR`, {
+        headers: { "if-none-match": 'W/"departures-EMBR-1"' },
+      });
+      expect(dep304.status).toBe(304);
+
+      const dep404 = await fetch(`${baseUrl}/v1/departures/NOPE`);
+      expect(dep404.status).toBe(404);
+      expect(dep404.headers.get("cache-control")).toBeNull();
+      expect(dep404.headers.get("etag")).toBeNull();
+
+      // Bump snapshot.version -> stale If-None-Match returns 200 with updated ETag
+      seedVersion(2);
+      const overlayRes2 = await fetch(`${baseUrl}/v1/overlay`, {
+        headers: { "if-none-match": 'W/"overlay-1"' },
+      });
+      expect(overlayRes2.status).toBe(200);
+      expect(overlayRes2.headers.get("etag")).toBe('W/"overlay-2"');
+
+      const alertsRes2 = await fetch(`${baseUrl}/v1/alerts`, {
+        headers: { "if-none-match": 'W/"alerts-1"' },
+      });
+      expect(alertsRes2.status).toBe(200);
+      expect(alertsRes2.headers.get("etag")).toBe('W/"alerts-2"');
+
+      const depRes2 = await fetch(`${baseUrl}/v1/departures/EMBR`, {
+        headers: { "if-none-match": 'W/"departures-EMBR-1"' },
+      });
+      expect(depRes2.status).toBe(200);
+      expect(depRes2.headers.get("etag")).toBe('W/"departures-EMBR-2"');
+
+      // Stale snapshots must skip 304 and return 200 with Cache-Control: no-store, no ETag, and stale: true
+      currentMs += 31_000;
+      const staleOverlay = await fetch(`${baseUrl}/v1/overlay`, {
+        headers: { "if-none-match": 'W/"overlay-2"' },
+      });
+      expect(staleOverlay.status).toBe(200);
+      expect(staleOverlay.headers.get("cache-control")).toBe("no-store");
+      expect(staleOverlay.headers.get("etag")).toBeNull();
+      const staleOverlayBody = (await staleOverlay.json()) as {
+        snapshot: { stale: boolean; ageMs: number };
+      };
+      expect(staleOverlayBody.snapshot.stale).toBe(true);
+      expect(staleOverlayBody.snapshot.ageMs).toBe(33_000);
+
+      const staleDep = await fetch(`${baseUrl}/v1/departures/EMBR`, {
+        headers: { "if-none-match": 'W/"departures-EMBR-2"' },
+      });
+      expect(staleDep.status).toBe(200);
+      expect(staleDep.headers.get("cache-control")).toBe("no-store");
+      expect(staleDep.headers.get("etag")).toBeNull();
+      const staleDepBody = (await staleDep.json()) as {
+        snapshot: { stale: boolean; ageMs: number };
+      };
+      expect(staleDepBody.snapshot.stale).toBe(true);
+      expect(staleDepBody.snapshot.ageMs).toBe(33_000);
+
+      currentMs += 150_000; // alertsUpdatedAtMs is now 183s old (> 180s ALERTS_STALE_SNAPSHOT_MS)
+      const staleAlerts = await fetch(`${baseUrl}/v1/alerts`, {
+        headers: { "if-none-match": 'W/"alerts-2"' },
+      });
+      expect(staleAlerts.status).toBe(200);
+      expect(staleAlerts.headers.get("cache-control")).toBe("no-store");
+      expect(staleAlerts.headers.get("etag")).toBeNull();
+      const staleAlertsBody = (await staleAlerts.json()) as {
+        snapshot: { stale: boolean; ageMs: number };
+      };
+      expect(staleAlertsBody.snapshot.stale).toBe(true);
+      expect(staleAlertsBody.snapshot.ageMs).toBe(183_000);
+
+      const staleTrains = await fetch(`${baseUrl}/v1/trains`);
+      expect(staleTrains.status).toBe(200);
+      expect(staleTrains.headers.get("cache-control")).toBe("no-store");
+      expect(staleTrains.headers.get("etag")).toBeNull();
+
+      // Refresh snapshot timestamps for /v1/trains fresh-interpolation check
+      seedVersion(3);
+
+      // /v1/trains: Cache-Control ONLY, NO ETag, returns fresh interpolated 200 when nowMs advances at same snapshot.version
+      const trainsRes1 = await fetch(`${baseUrl}/v1/trains`);
+      expect(trainsRes1.status).toBe(200);
+      expect(trainsRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(trainsRes1.headers.get("etag")).toBeNull();
+      const trainsBody1 = (await trainsRes1.json()) as {
+        trains: Array<{ computedAtMs?: number }>;
+      };
+      expect(trainsBody1.trains[0]?.computedAtMs).toBe(currentMs);
+
+      currentMs += 2_000;
+      const trainsRes2 = await fetch(`${baseUrl}/v1/trains`);
+      expect(trainsRes2.status).toBe(200);
+      expect(trainsRes2.headers.get("etag")).toBeNull();
+      const trainsBody2 = (await trainsRes2.json()) as {
+        trains: Array<{ computedAtMs?: number }>;
+      };
+      expect(trainsBody2.trains[0]?.computedAtMs).toBe(currentMs);
+
+      // /v1/sync/* routes always return Cache-Control: no-store (including sync-progress routes)
+      const checkRes = await fetch(`${baseUrl}/v1/sync/check?origin=ROCK&destination=EMBR`);
+      expect(checkRes.status).toBe(200);
+      expect(checkRes.headers.get("cache-control")).toBe("no-store");
+
+      const createRes = await fetch(`${baseUrl}/v1/sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ origin: "ROCK", destination: "EMBR", label: "Alice" }),
+      });
+      expect(createRes.status).toBe(201);
+      expect(createRes.headers.get("cache-control")).toBe("no-store");
+      const created = (await createRes.json()) as {
+        session: { code: string };
+        riderId: string;
+        riderToken: string;
+      };
+
+      const getSyncRes = await fetch(`${baseUrl}/v1/sync/${created.session.code}`);
+      expect(getSyncRes.status).toBe(200);
+      expect(getSyncRes.headers.get("cache-control")).toBe("no-store");
+
+      const overrideTrainsRes = await fetch(
+        `${baseUrl}/v1/sync/${created.session.code}/riders/${created.riderId}/override-trains`,
+        { headers: { "x-rider-token": created.riderToken } },
+      );
+      expect(overrideTrainsRes.status).toBe(200);
+      expect(overrideTrainsRes.headers.get("cache-control")).toBe("no-store");
+    } finally {
+      await server.close();
+    }
+  });
 });

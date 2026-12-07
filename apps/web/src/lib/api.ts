@@ -86,7 +86,7 @@ async function requestJson<T>(
     const res = await fetch(`${getApiBaseUrl()}${path}`, {
       ...init,
       signal: controller.signal,
-      cache: "no-store",
+      ...(init?.cache !== undefined ? { cache: init.cache } : {}),
       headers: {
         ...(init?.body ? { "content-type": "application/json" } : {}),
         ...init?.headers,
@@ -107,6 +107,44 @@ async function requestJson<T>(
           ? data.error
           : `Request failed (${res.status})`;
       throw new ApiError(res.status, errMsg);
+    }
+    if (data && typeof data === "object" && "snapshot" in data) {
+      const snap = (data as { snapshot?: unknown }).snapshot;
+      if (snap && typeof snap === "object") {
+        const snapObj = snap as {
+          updatedAtMs?: unknown;
+          ageMs?: unknown;
+          httpAgeMs?: number;
+        };
+        if (
+          typeof snapObj.updatedAtMs === "number" &&
+          Number.isFinite(snapObj.updatedAtMs) &&
+          typeof snapObj.ageMs === "number" &&
+          Number.isFinite(snapObj.ageMs)
+        ) {
+          const ageHeader = res.headers.get("age");
+          const ageSec = ageHeader !== null ? Number(ageHeader) : Number.NaN;
+          const ageHeaderMs = Number.isFinite(ageSec) && ageSec > 0 ? ageSec * 1000 : 0;
+
+          let effectiveHttpAgeMs = ageHeaderMs;
+          const etagHeader = res.headers.get("etag");
+          const dateHeader = res.headers.get("date");
+          if (etagHeader && dateHeader) {
+            const dateMs = Date.parse(dateHeader);
+            if (Number.isFinite(dateMs)) {
+              const bodyServerTimeMs = snapObj.updatedAtMs + snapObj.ageMs;
+              const dateDeltaMs = dateMs + ageHeaderMs - bodyServerTimeMs;
+              if (dateDeltaMs > 1_000 && dateDeltaMs < 300_000) {
+                effectiveHttpAgeMs = Math.max(ageHeaderMs, dateDeltaMs);
+              }
+            }
+          }
+
+          if (effectiveHttpAgeMs > 0) {
+            snapObj.httpAgeMs = effectiveHttpAgeMs;
+          }
+        }
+      }
     }
     return data as T;
   } catch (err) {

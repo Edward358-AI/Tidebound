@@ -26,9 +26,21 @@ function hydrateOffset(): void {
 }
 
 /** Record the server's clock from a response's snapshot, received at `deviceNowMs`. */
-export function noteServerTime(snapshot: SnapshotMeta, deviceNowMs: number = Date.now()): void {
+export function noteServerTime(
+  snapshot: SnapshotMeta,
+  deviceNowMs: number = Date.now(),
+  httpAgeMs: number = 0,
+): void {
   if (snapshot.updatedAtMs === null || snapshot.ageMs === null) return;
-  offsetMs = snapshot.updatedAtMs + snapshot.ageMs - deviceNowMs;
+  const extraAgeMs = Math.max(
+    Number.isFinite(httpAgeMs) && httpAgeMs > 0 ? httpAgeMs : 0,
+    typeof snapshot.httpAgeMs === "number" &&
+      Number.isFinite(snapshot.httpAgeMs) &&
+      snapshot.httpAgeMs > 0
+      ? snapshot.httpAgeMs
+      : 0,
+  );
+  offsetMs = snapshot.updatedAtMs + snapshot.ageMs + extraAgeMs - deviceNowMs;
   hydrated = true;
   if (typeof window !== "undefined") {
     try {

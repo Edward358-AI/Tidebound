@@ -42,4 +42,55 @@ describe("server clock", () => {
       resetServerClockForTest();
     }
   });
+
+  it("compensates for httpAgeMs via 3rd argument and snapshot.httpAgeMs when response sat in cache", () => {
+    resetServerClockForTest();
+    const serverUpdatedAt = Date.UTC(2026, 11, 3, 19, 0, 0);
+    const bodyAgeMs = 2_000;
+    const cachedForMs = 4_000;
+    const actualServerNow = serverUpdatedAt + bodyAgeMs + cachedForMs;
+    const deviceNow = actualServerNow + 30_000; // device clock 30s fast
+
+    // Via 3rd argument
+    noteServerTime(
+      { version: 3, updatedAtMs: serverUpdatedAt, ageMs: bodyAgeMs, stale: false },
+      deviceNow,
+      cachedForMs,
+    );
+    expect(serverNowMs(deviceNow + 1_000)).toBe(actualServerNow + 1_000);
+
+    // Via snapshot.httpAgeMs
+    resetServerClockForTest();
+    noteServerTime(
+      {
+        version: 4,
+        updatedAtMs: serverUpdatedAt,
+        ageMs: bodyAgeMs,
+        httpAgeMs: cachedForMs,
+        stale: false,
+      },
+      deviceNow,
+    );
+    expect(serverNowMs(deviceNow + 1_000)).toBe(actualServerNow + 1_000);
+  });
+
+  it("ignores negative and non-finite httpAgeMs values", () => {
+    resetServerClockForTest();
+    const server = Date.UTC(2026, 11, 3, 19, 10, 0);
+    const device = server + 5_000;
+
+    noteServerTime(
+      { version: 5, updatedAtMs: server, ageMs: 0, httpAgeMs: -2_000, stale: false },
+      device,
+      Number.NaN,
+    );
+    expect(serverNowMs(device)).toBe(server);
+
+    noteServerTime(
+      { version: 6, updatedAtMs: server, ageMs: 0, httpAgeMs: Number.POSITIVE_INFINITY, stale: false },
+      device,
+      -500,
+    );
+    expect(serverNowMs(device)).toBe(server);
+  });
 });

@@ -23,6 +23,8 @@ export interface SnapshotMeta {
   source?: "live" | "alerts";
   /** Set by the browser: server-clock time (server-clock.ts) when this arrived. Never sent by the server. */
   receivedAtMs?: number;
+  /** HTTP cache/revalidation age in ms attached by api.ts for server-clock.ts. */
+  httpAgeMs?: number;
 }
 
 export interface ServiceAlert {
