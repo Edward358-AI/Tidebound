@@ -2,10 +2,11 @@
 import { timetable } from "@tidebound/bart-data";
 import { serviceClockToEpochSec, type RealtimeOverlay } from "@tidebound/bart-math";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FreshnessPill } from "@/components/shell/FreshnessPill";
 import { LiveDataProvider, useLiveData, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
+import { loadOfflineEngine } from "@/lib/offline-loader";
 import { PreferencesProvider } from "@/lib/preferences";
 import { resetServerClockForTest } from "@/lib/server-clock";
 import type { SnapshotMeta, TrackedTrain } from "@/lib/types";
@@ -140,6 +141,12 @@ function installMatchMediaStub(): void {
 
 describe("LiveDataProvider and live hooks", () => {
   const baseNowMs = findActiveWeekdayMorningMs();
+
+  // Warm the lazy offline-engine dynamic import before fake timers run so CI
+  // module-load latency cannot race vi.advanceTimersByTimeAsync() microtasks.
+  beforeAll(async () => {
+    await loadOfflineEngine();
+  });
 
   beforeEach(() => {
     vi.useFakeTimers();

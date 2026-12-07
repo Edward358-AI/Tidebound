@@ -2,10 +2,11 @@
 import { STORAGE_KEYS } from "@tidebound/bart-ui";
 import { serviceClockToEpochSec, type TrainPosition } from "@tidebound/bart-math";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StopAlarmMonitor } from "@/components/shell/StopAlarmMonitor";
 import { LiveDataProvider } from "@/lib/live-data";
+import { loadOfflineEngine } from "@/lib/offline-loader";
 import { PreferencesProvider, usePreferences } from "@/lib/preferences";
 import { resetServerClockForTest } from "@/lib/server-clock";
 import type { SnapshotMeta, StopAlarm, UpcomingStop } from "@/lib/types";
@@ -169,6 +170,11 @@ function renderMonitor() {
 describe("StopAlarmMonitor", () => {
   const notificationSpy = vi.fn();
   const originalNotification = globalThis.Notification;
+
+  // Warm the lazy offline-engine dynamic import before fake timers run.
+  beforeAll(async () => {
+    await loadOfflineEngine();
+  });
 
   beforeEach(() => {
     vi.useFakeTimers();
