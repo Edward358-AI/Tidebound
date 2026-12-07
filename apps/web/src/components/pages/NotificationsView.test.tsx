@@ -6,7 +6,7 @@ import { NotificationsView } from "@/components/pages/NotificationsView";
 import type { StopAlarm } from "@/lib/types";
 
 let mockStopAlarms: StopAlarm[] = [];
-let mockNowMs = new Date("2026-12-06T10:00:00").getTime(); // 36,000s
+let mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime(); // 36,000s
 let mockNotificationPrefs = {
   enabled: true,
   stopAlarms: true,
@@ -84,7 +84,7 @@ describe("NotificationsView stop alarm lead-time editor", () => {
   afterEach(() => {
     cleanup();
     mockStopAlarms = [];
-    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
     mockNotificationPrefs = {
       enabled: true,
       stopAlarms: true,

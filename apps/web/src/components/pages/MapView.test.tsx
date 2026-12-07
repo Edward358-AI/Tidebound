@@ -13,7 +13,7 @@ let mockExtraTrains: TrackedTrain[] = [];
 let mockNextDepartures: EnrichedDeparture[] = [];
 let lastDetailOptions: { enabled?: boolean; liveSocket?: boolean } | undefined;
 let mockStopAlarms: StopAlarm[] = [];
-let mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+let mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
 const armStopAlarmMock = vi.fn();
 const updateStopAlarmMock = vi.fn();
 const cancelStopAlarmMock = vi.fn();
@@ -205,7 +205,7 @@ describe("MapView micro-location card copy", () => {
     mockNextDepartures = [];
     lastDetailOptions = undefined;
     mockStopAlarms = [];
-    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
     armStopAlarmMock.mockReset();
     updateStopAlarmMock.mockReset();
     cancelStopAlarmMock.mockReset();
@@ -501,7 +501,7 @@ describe("MapView micro-location card copy", () => {
 
   it("arms and cancels 1-tap stop alarm on upcoming stop bells and disables too-close stops (T-33)", () => {
     // Clock 10:00:00 => 36,000s. 19TH is 30s away (< 1m min lead => disabled), MCAR is 300s away (eligible).
-    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
     mockTrain = makeTrain({
       tripId: "T-MICRO",
       upcomingStops: [
@@ -663,7 +663,7 @@ describe("MapView micro-location card copy", () => {
   });
 
   it("shows Alarm set for N min toast with Change modal that modifies/deletes alarm, disables expired leads live, and auto-closes on window expiry (T-33)", () => {
-    mockNowMs = new Date("2026-12-06T10:00:00").getTime(); // 36,000s
+    mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime(); // 36,000s
     mockTrain = makeTrain({
       tripId: "T-MICRO",
       nextStationId: "19TH",
@@ -740,7 +740,7 @@ describe("MapView micro-location card copy", () => {
     );
 
     // Advance time to 10:00:30 (MCAR is 290s away < 300s): 5 min disables dynamically while 2 min stays enabled
-    mockNowMs = new Date("2026-12-06T10:00:30").getTime();
+    mockNowMs = new Date("2026-12-06T10:00:30-08:00").getTime();
     rerender(<MapView />);
     expect((within(dialog).getByRole("tab", { name: "5 min" }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -751,7 +751,7 @@ describe("MapView micro-location card copy", () => {
 
     // Advance time to 10:04:40 (MCAR is 40s away < 60s min lead): modal auto-closes, cancels alarm, shows window passed toast
     showToastMock.mockReset();
-    mockNowMs = new Date("2026-12-06T10:04:40").getTime();
+    mockNowMs = new Date("2026-12-06T10:04:40-08:00").getTime();
     rerender(<MapView />);
     expect(screen.queryByRole("dialog", { name: "Change stop alarm" })).toBeNull();
     expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
@@ -759,7 +759,7 @@ describe("MapView micro-location card copy", () => {
     expect(showToastMock).toHaveBeenCalledWith("Alarm window passed for MacArthur");
 
     // Re-open with valid window & test manual delete
-    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
     mockStopAlarms = [];
     showToastMock.mockReset();
     cancelStopAlarmMock.mockReset();
