@@ -75,8 +75,10 @@ edits files the other has open:
   tile file, and runs `pnpm install`. Before starting a dev server (for testing or review), check
   whether your worktree port (`3100` / `3200`) is already running—if a dev server is already
   running on your checkout, access and reuse that one (`http://localhost:<web port>`) instead of
-  starting a new one; otherwise start it with
-  `pnpm --filter @tidebound/web dev --port <web port>`.
+  starting a new one or restarting it; otherwise start it with
+  `pnpm --filter @tidebound/web dev --port <web port>`. Never stop or restart running web or
+  backend servers without the maintainer's explicit permission (they run in dedicated PowerShell
+  windows that only the maintainer restarts).
 - **Landing work,** all from your own worktree:
   1. Commit your changes on your own worktree branch (`neon` / `claude`).
   2. Run `pnpm check` (covering `apps/web` jsdom provider/hook tests and `apps/backend` real-feed replay tests). Whenever your change touches routing/math, polling/offline, the Service Worker, Train Sync, or core UI flows, also run `pnpm test:e2e` for Playwright Chromium & WebKit browser/SW/socket/mobile-layout E2E. Both must be green.
@@ -150,6 +152,10 @@ pnpm --filter @tidebound/bart-data calibrate-profiles [-- --traces path/to/trace
 10. **One spec file = one task row in `TASKS.md`.** Whenever you are directly prompted to write a
     spec file, add a single entry to `TASKS.md` linking to that file (`see <spec file>` / `finish
 <spec file>`). Do not duplicate spec details or break a spec into multiple `TASKS.md` rows.
+11. **Never restart or kill running servers without the maintainer's permission.** The web and
+    backend servers run in dedicated PowerShell windows that only the maintainer should restart.
+    If a change requires a server restart (for example, backend code or env changes), ask the
+    maintainer instead of stopping or restarting the process yourself.
 
 ## Conventions
 
