@@ -127,9 +127,8 @@ async function requestJson<T>(
           const ageHeaderMs = Number.isFinite(ageSec) && ageSec > 0 ? ageSec * 1000 : 0;
 
           let effectiveHttpAgeMs = ageHeaderMs;
-          const etagHeader = res.headers.get("etag");
           const dateHeader = res.headers.get("date");
-          if (etagHeader && dateHeader) {
+          if (dateHeader) {
             const dateMs = Date.parse(dateHeader);
             if (Number.isFinite(dateMs)) {
               const bodyServerTimeMs = snapObj.updatedAtMs + snapObj.ageMs;

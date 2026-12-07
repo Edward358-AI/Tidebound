@@ -241,4 +241,32 @@ describe("HTTP cache and snapshot httpAgeMs", () => {
     expect(depRes.snapshot.ageMs).toBe(bodyAgeMs);
     expect(depRes.snapshot.httpAgeMs).toBeUndefined();
   });
+
+  it("computes Date-based httpAgeMs on fetchTrains even without ETag or Age headers", async () => {
+    const updatedAtMs = Date.UTC(2026, 11, 6, 18, 0, 0);
+    const bodyAgeMs = 1_000;
+    const cachedDateHeader = new Date(updatedAtMs + bodyAgeMs + 10_000).toUTCString();
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          trains: [],
+          disruptions: [],
+          snapshot: { version: 5, updatedAtMs, ageMs: bodyAgeMs, stale: false },
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            Date: cachedDateHeader,
+          },
+        },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchTrains();
+    expect(res.snapshot.ageMs).toBe(bodyAgeMs);
+    expect(res.snapshot.httpAgeMs).toBe(10_000);
+  });
 });

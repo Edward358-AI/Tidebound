@@ -29,6 +29,8 @@ import {
 } from "./v1-schemas";
 
 const SNAPSHOT_CACHE_CONTROL = "public, max-age=5, stale-while-revalidate=10";
+// /v1/trains interpolates at nowMs() on a 10s poll; browser max-age/SWR locks clients 10s stale and skews serverClockOffset.
+const TRAINS_CACHE_CONTROL = "public, max-age=0, s-maxage=5, must-revalidate";
 
 function stripWeakPrefix(tag: string): string {
   const trimmed = tag.trim();
@@ -242,7 +244,7 @@ export function createTransitRouter(ctx: V1Context): Router {
     const now = nowMs();
     const snapshot = snapshotStore.get();
     const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
-    res.set("Cache-Control", snapshotMeta.stale ? "no-store" : SNAPSHOT_CACHE_CONTROL);
+    res.set("Cache-Control", snapshotMeta.stale ? "no-store" : TRAINS_CACHE_CONTROL);
     const rawTrains = deriveTrainPositions(staticData, snapshot.overlay, new Date(now), {
       lineId: parsed.data.lineId,
       includeBus: parsed.data.includeBus === "true",

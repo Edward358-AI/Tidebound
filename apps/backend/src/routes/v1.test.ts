@@ -2518,10 +2518,10 @@ describe("REST /v1 routes", () => {
       // Refresh snapshot timestamps for /v1/trains fresh-interpolation check
       seedVersion(3);
 
-      // /v1/trains: Cache-Control ONLY, NO ETag, returns fresh interpolated 200 when nowMs advances at same snapshot.version
+      // /v1/trains: Cache-Control prevents browser SWR caching, NO ETag, returns fresh interpolated 200 when nowMs advances at same snapshot.version
       const trainsRes1 = await fetch(`${baseUrl}/v1/trains`);
       expect(trainsRes1.status).toBe(200);
-      expect(trainsRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(trainsRes1.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=5, must-revalidate");
       expect(trainsRes1.headers.get("etag")).toBeNull();
       const trainsBody1 = (await trainsRes1.json()) as {
         trains: Array<{ computedAtMs?: number }>;
