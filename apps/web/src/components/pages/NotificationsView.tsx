@@ -6,6 +6,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { ApiError, getSyncSession, removeSyncRider } from "@/lib/api";
 import { getStationName } from "@/lib/bart-static";
@@ -21,6 +22,11 @@ import {
 } from "@/lib/push";
 import { subscribeSyncSession } from "@/lib/realtime";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
+import {
+  isStopAlarmLeadSelectable,
+  STOP_ALARM_LEAD_OPTIONS,
+  type StopAlarmLeadMinutes,
+} from "@/lib/stop-alarm-logic";
 import {
   clearStoredRiderCredentials,
   readStoredRiderId,
@@ -260,6 +266,54 @@ export function NotificationsView() {
     }
   };
 
+  const handleChangeStopAlarmLead = async (
+    alarm: StopAlarm,
+    nextLead: StopAlarmLeadMinutes,
+  ) => {
+    if (
+      nextLead === alarm.leadMinutes ||
+      !isStopAlarmLeadSelectable(alarm.arrivalSec, nextLead, nowSec)
+    ) {
+      return;
+    }
+    updateStopAlarm(alarm.tripId, (cur) => ({
+      ...cur,
+      leadMinutes: nextLead,
+      alarmSec: cur.arrivalSec - nextLead * 60,
+      movedFromSec: undefined,
+    }));
+    showToast(`Alarm set for ${nextLead} min before ${getStationName(alarm.stationId)}`);
+
+    if (
+      SAMPLE_DATA_ONLY ||
+      alarm.muted ||
+      !notificationPrefs.enabled ||
+      !notificationPrefs.stopAlarms
+    ) {
+      return;
+    }
+    if (alarm.pushRegistrationId) {
+      await unregisterAlarmPush({ id: alarm.pushRegistrationId, tripId: alarm.tripId });
+    }
+    const reg = await registerAlarmPush(
+      {
+        tripId: alarm.tripId,
+        stationId: alarm.stationId,
+        leadMinutes: nextLead,
+        lineId: alarm.lineId,
+        headsign: alarm.headsign,
+        serviceDate: alarm.serviceDate,
+        arrivalSec: alarm.arrivalSec,
+      },
+      { requestPermission: false },
+    );
+    if (reg) {
+      updateStopAlarm(alarm.tripId, (cur) =>
+        cur.leadMinutes === nextLead ? { ...cur, pushRegistrationId: reg.id } : cur,
+      );
+    }
+  };
+
   const applySyncOverrideUpdate = async (
     code: string,
     patch: Partial<SyncAlertOverrides>,
@@ -394,6 +448,29 @@ export function NotificationsView() {
                       />
                     )}
                   </div>
+
+                  {alarm && item.state === "ARMED" && (
+                    <div className={styles.leadRow}>
+                      <span className="type-small" style={{ color: "var(--text-2)" }}>
+                        Lead time
+                      </span>
+                      <SegmentedControl
+                        ariaLabel={`Alert lead time for ${item.stationName}`}
+                        options={STOP_ALARM_LEAD_OPTIONS.map((mins) => ({
+                          value: String(mins) as `${StopAlarmLeadMinutes}`,
+                          label: `${mins} min`,
+                          disabled: !isStopAlarmLeadSelectable(alarm.arrivalSec, mins, nowSec),
+                        }))}
+                        value={String(alarm.leadMinutes) as `${StopAlarmLeadMinutes}`}
+                        onChange={(val) =>
+                          void handleChangeStopAlarmLead(
+                            alarm,
+                            Number(val) as StopAlarmLeadMinutes,
+                          )
+                        }
+                      />
+                    </div>
+                  )}
 
                   <div className={styles.actionsRow}>
                     <div className={styles.actionsLeft}>

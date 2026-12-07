@@ -154,6 +154,16 @@
   gap: 12px;
 }
 
+.leadRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 .actionsRow {
   display: flex;
   flex-wrap: wrap;
