@@ -200,17 +200,15 @@ describe("DisruptionWatcher", () => {
       baseClock.timeSec + 60,
     );
     const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
-    const ftvlIdx = rawTrip.stopTimes.findIndex(
-      ([pi]) =>
-        staticData.stations
-          .find((s) => s.id === "FTVL")!
-          .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    const ftvlIdx = rawTrip.stopTimes.findIndex(([pi]) =>
+      staticData.stations
+        .find((s) => s.id === "FTVL")!
+        .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
     );
     expect(ftvlIdx).toBeGreaterThan(0);
     const ftvlArrSec = rawTrip.stopTimes[ftvlIdx]![1];
     const colsIdx = ftvlIdx + 1;
-    let now =
-      Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - baseClock.timeSec) * 1000;
+    let now = Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - baseClock.timeSec) * 1000;
 
     const store = new InMemorySnapshotStore();
     const watcher = new DisruptionWatcher({
@@ -220,11 +218,7 @@ describe("DisruptionWatcher", () => {
       logError: () => {},
     });
 
-    const pushTick = (opts: {
-      isLeaving: boolean;
-      delaySec: number;
-      stopIndex: number;
-    }) => {
+    const pushTick = (opts: { isLeaving: boolean; delaySec: number; stopIndex: number }) => {
       store.update((cur) => ({
         ...cur,
         version: cur.version + 1,
@@ -310,11 +304,10 @@ describe("DisruptionWatcher", () => {
       baseClock.timeSec + 60,
     );
     const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
-    const mcarIdx = rawTrip.stopTimes.findIndex(
-      ([pi]) =>
-        staticData.stations
-          .find((s) => s.id === "MCAR")!
-          .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    const mcarIdx = rawTrip.stopTimes.findIndex(([pi]) =>
+      staticData.stations
+        .find((s) => s.id === "MCAR")!
+        .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
     );
     expect(mcarIdx).toBeGreaterThan(0);
     const arrSec = rawTrip.stopTimes[mcarIdx]![1];
@@ -336,8 +329,7 @@ describe("DisruptionWatcher", () => {
       },
     };
 
-    let now =
-      Date.UTC(2026, 10, 19, 17, 0, 0) + (arrSec - baseClock.timeSec) * 1000;
+    let now = Date.UTC(2026, 10, 19, 17, 0, 0) + (arrSec - baseClock.timeSec) * 1000;
     const store = new InMemorySnapshotStore();
     const watcher = new DisruptionWatcher({
       staticData: modStatic,
@@ -409,8 +401,7 @@ describe("DisruptionWatcher", () => {
     );
     const ftvlArrSec = rawTrip.stopTimes[ftvlIdx]![1];
     // Start 20s BEFORE FTVL arrival (approaching FTVL)
-    let now =
-      Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - 20 - baseClock.timeSec) * 1000;
+    let now = Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - 20 - baseClock.timeSec) * 1000;
 
     const store = new InMemorySnapshotStore();
     const watcher = new DisruptionWatcher({
@@ -547,10 +538,22 @@ describe("DisruptionWatcher", () => {
 
     watcher.start();
     // Tick 1: FTVL is first stop
-    pushUpdate([{ stopId: ftvlStopId, delaySec: 0 }, { stopId: lakeStopId, delaySec: 0 }], false);
+    pushUpdate(
+      [
+        { stopId: ftvlStopId, delaySec: 0 },
+        { stopId: lakeStopId, delaySec: 0 },
+      ],
+      false,
+    );
     // Tick 2: Out-of-order [LAKE, FTVL] -> earliest stop is still FTVL, must NOT latch FTVL departure
     now += 10_000;
-    pushUpdate([{ stopId: lakeStopId, delaySec: 0 }, { stopId: ftvlStopId, delaySec: 0 }], false);
+    pushUpdate(
+      [
+        { stopId: lakeStopId, delaySec: 0 },
+        { stopId: ftvlStopId, delaySec: 0 },
+      ],
+      false,
+    );
     expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
 
     // Tick 3: Real or glitch drop to LAKE -> latches observedDeparture at FTVL
@@ -560,7 +563,13 @@ describe("DisruptionWatcher", () => {
 
     // Tick 4: RT rolls back to FTVL -> clears stale observedDeparture at FTVL
     now += 10_000;
-    pushUpdate([{ stopId: ftvlStopId, delaySec: 0 }, { stopId: lakeStopId, delaySec: 0 }], false);
+    pushUpdate(
+      [
+        { stopId: ftvlStopId, delaySec: 0 },
+        { stopId: lakeStopId, delaySec: 0 },
+      ],
+      false,
+    );
     expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
 
     // Tick 5: Drop to LAKE again -> latches FTVL, then ETD re-enters Leaving at FTVL -> clears it
@@ -570,6 +579,111 @@ describe("DisruptionWatcher", () => {
     now += 10_000;
     pushUpdate([{ stopId: lakeStopId, delaySec: 0 }], true);
     expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
+
+    watcher.stop();
+  });
+
+  it("reset() wipes history, held trains, ETD pins, observed departures, and published disruptions", () => {
+    const baseClock = toServiceClock(new Date(Date.UTC(2026, 10, 19, 17, 0, 0)));
+    const trip = findActiveTripOnCorridor(
+      staticData,
+      baseClock.serviceDate,
+      "FTVL",
+      "COLS",
+      baseClock.timeSec + 60,
+    );
+    const rawTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
+    const ftvlIdx = rawTrip.stopTimes.findIndex(([pi]) =>
+      staticData.stations
+        .find((s) => s.id === "FTVL")!
+        .platforms.some((p) => p.stopId === staticData.timetable.platforms[pi]),
+    );
+    const colsIdx = ftvlIdx + 1;
+    const ftvlArrSec = rawTrip.stopTimes[ftvlIdx]![1];
+    let now = Date.UTC(2026, 10, 19, 17, 0, 0) + (ftvlArrSec - baseClock.timeSec) * 1000;
+
+    const store = new InMemorySnapshotStore();
+    const watcher = new DisruptionWatcher({
+      staticData,
+      snapshotStore: store,
+      nowMs: () => now,
+      logError: () => {},
+    });
+    watcher.start();
+    const pushTick = (isLeaving: boolean, delaySec: number, stopIndex: number) => {
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: now,
+        tripUpdatesUpdatedAtMs: now,
+        etdUpdatedAtMs: now,
+        alertsUpdatedAtMs: now,
+        overlay: {
+          updatedAtMs: now,
+          trips: {
+            [trip.tripId]: {
+              tripId: trip.tripId,
+              serviceDate: baseClock.serviceDate,
+              delaySec,
+              stopTimeUpdates: [{ stopIndex, delaySec }],
+            },
+          },
+        },
+        etdByStation: {
+          FTVL: isLeaving
+            ? [
+                {
+                  destinationStationId: trip.terminusStationId,
+                  destinationName: trip.terminusStationId,
+                  minutes: 0,
+                  isLeaving: true,
+                  platformCode: trip.originPlatformCode,
+                  lineId: trip.lineId,
+                },
+              ]
+            : [],
+        },
+        alerts: [
+          {
+            id: "alert-reset-1",
+            source: "gtfs-rt",
+            header: "Major delays between Fruitvale and Coliseum",
+            description: "Train delays on corridor.",
+            effect: "SIGNIFICANT_DELAYS",
+            activePeriods: [{ startEpochSec: Math.floor(now / 1000) - 60 }],
+            affectedLineIds: [trip.lineId],
+            affectedStationIds: ["FTVL", "COLS"],
+          },
+        ],
+      }));
+    };
+
+    pushTick(true, 0, ftvlIdx);
+    now += 60_000;
+    pushTick(true, 0, ftvlIdx);
+    now += 60_000;
+    pushTick(true, 120, ftvlIdx);
+    expect(watcher.etdPinnedStations().size).toBeGreaterThan(0);
+    expect(watcher.heldTrains().size).toBeGreaterThan(0);
+    expect(watcher.current().length).toBeGreaterThan(0);
+
+    watcher.reset();
+    expect(watcher.heldTrains().size).toBe(0);
+    expect(watcher.etdPinnedStations().size).toBe(0);
+    expect(watcher.current()).toEqual([]);
+
+    // Re-populate pin + first-clear departure, then reset() clears observedDepartures too
+    now += 30_000;
+    pushTick(true, 150, ftvlIdx);
+    now += 30_000;
+    pushTick(true, 150, colsIdx);
+    expect(watcher.observedDepartures().size).toBeGreaterThan(0);
+
+    watcher.reset();
+    expect(watcher.heldTrains().size).toBe(0);
+    expect(watcher.etdPinnedStations().size).toBe(0);
+    expect(watcher.observedDepartures().size).toBe(0);
+    expect(watcher.current()).toEqual([]);
 
     watcher.stop();
   });

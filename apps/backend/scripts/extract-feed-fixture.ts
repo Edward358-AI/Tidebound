@@ -57,6 +57,7 @@ interface ExtractScenarioArgs {
   date: string;
   startIndex: number;
   tickCount: number;
+  stride?: number;
   logDir: string;
   outDir: string;
   etdStations: Set<string>;
@@ -95,6 +96,7 @@ async function readNdjsonRange(
   filePath: string,
   startIndex: number,
   count: number,
+  stride = 1,
 ): Promise<NdjsonRecord[]> {
   const rl = readline.createInterface({
     input: createReadStream(filePath, "utf8"),
@@ -105,7 +107,7 @@ async function readNdjsonRange(
   for await (const line of rl) {
     if (!line.trim()) continue;
     idx++;
-    if (idx >= startIndex && idx < startIndex + count) {
+    if (idx >= startIndex && (idx - startIndex) % stride === 0) {
       out.push(JSON.parse(line) as NdjsonRecord);
       if (out.length === count) {
         rl.close();
@@ -129,10 +131,7 @@ async function readAllSmallNdjson(filePath: string): Promise<NdjsonRecord[]> {
     .map((l) => JSON.parse(l) as NdjsonRecord);
 }
 
-async function findNearestRecords(
-  filePath: string,
-  targetsMs: number[],
-): Promise<NdjsonRecord[]> {
+async function findNearestRecords(filePath: string, targetsMs: number[]): Promise<NdjsonRecord[]> {
   const rl = readline.createInterface({
     input: createReadStream(filePath, "utf8"),
     crlfDelay: Infinity,
@@ -239,10 +238,7 @@ function decimateShape(
   return [...keepIndices].sort((a, b) => a - b).map((idx) => pts[idx]!);
 }
 
-function buildFrozenStaticData(
-  full: BartStaticData,
-  ticks: FeedFixtureTick[],
-): BartStaticData {
+function buildFrozenStaticData(full: BartStaticData, ticks: FeedFixtureTick[]): BartStaticData {
   const index = getTransitIndex(full);
   const firstClock = toServiceClock(new Date(ticks[0]!.receivedAtMs));
   const lastClock = toServiceClock(new Date(ticks[ticks.length - 1]!.receivedAtMs));
@@ -444,6 +440,7 @@ export async function extractScenario(
     path.join(args.logDir, `${args.date}-tripUpdates.ndjson`),
     args.startIndex,
     args.tickCount,
+    args.stride ?? 1,
   );
   const targetsMs = tuRecords.map((r) => r.receivedAtMs);
   const etdRecords = await findNearestRecords(
@@ -510,6 +507,7 @@ function parseCliArgs(argv: string[]): {
   date?: string;
   startIndex?: number;
   tickCount: number;
+  stride: number;
   logDir?: string;
   outDir?: string;
   etdStations: Set<string>;
@@ -519,6 +517,7 @@ function parseCliArgs(argv: string[]): {
   let date: string | undefined;
   let startIndex: number | undefined;
   let tickCount = 3;
+  let stride = 1;
   let logDir: string | undefined;
   let outDir: string | undefined;
   const etdStations = new Set<string>(DEFAULT_ETD_STATIONS);
@@ -546,6 +545,10 @@ function parseCliArgs(argv: string[]): {
         tickCount = Number.parseInt(next ?? "3", 10);
         i++;
         break;
+      case "--stride":
+        stride = Math.max(1, Number.parseInt(next ?? "1", 10) || 1);
+        i++;
+        break;
       case "--log-dir":
         logDir = next;
         i++;
@@ -566,7 +569,7 @@ function parseCliArgs(argv: string[]): {
         break;
     }
   }
-  return { presetAll, scenario, date, startIndex, tickCount, logDir, outDir, etdStations };
+  return { presetAll, scenario, date, startIndex, tickCount, stride, logDir, outDir, etdStations };
 }
 
 async function main(): Promise<void> {
@@ -603,6 +606,7 @@ async function main(): Promise<void> {
     date: parsed.date,
     startIndex: parsed.startIndex!,
     tickCount: parsed.tickCount,
+    stride: parsed.stride,
     logDir,
     outDir,
     etdStations: parsed.etdStations,

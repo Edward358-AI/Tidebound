@@ -1,6 +1,6 @@
 # Tidebound — Project Plan
 
-**Last updated:** 2026-12-06 · **Canonical:** this file is the source of truth for scope, architecture,
+**Last updated:** 2026-12-07 · **Canonical:** this file is the source of truth for scope, architecture,
 status, and decisions. The maintainer's published plan page renders the same content from
 [`docs/plan.html`](plan.html); keep the two in sync. The original 2026-08-10 plan is preserved
 in git history.
@@ -387,16 +387,17 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
 
 ## 10. Verification
 
-1. `pnpm check` (lint, typecheck, test, build) is green locally and in CI.
+1. `pnpm check` (lint, typecheck, test, build) and `pnpm test:e2e` (Chromium & WebKit across Desktop/Mobile/Narrow, including time-traveled Train Sync journeys in `e2e/train-sync-sim.spec.ts`) are green locally and in CI.
 2. `bart-math` suites cover: fares against known published fares; planner fixtures (same line,
    and cross-line with a transfer); positions; `resolveDeparture` bunching; and the sync
    scenarios listed in §6.
-3. The backend starts with **no external services**. `curl` `/v1/stations`, `/v1/fare`,
+3. Layer 0 (`apps/backend/src/sync-sim/scenarios.test.ts` over recorded fixtures + single-pass 50-station synthesizer) and Layer 1 (`apps/web/src/lib/sync-sim-ui.test.ts` over `sync-view-model.ts`) enforce backend and UI Train Sync invariants offline in seconds inside `pnpm check`.
+4. The backend starts with **no external services**. `curl` `/v1/stations`, `/v1/fare`,
    `/v1/departures/EMBR`, and `/v1/trains`, and confirm the snapshot age stays under about
-   15 seconds.
-4. Two socket.io clients: create a session, join it by code, plan, and both receive the
+   15 seconds. For off-hours local testing without hitting BART, `.bart-sim/` (gitignored, loaded only via `apps/backend/src/dev.ts`) hot-toggles live vs. simulated 50-station day state at `http://localhost:4100/__sim`.
+5. Two socket.io clients: create a session, join it by code, plan, and both receive the
    itinerary. Simulate a delay overlay and confirm an `ADJUSTED` broadcast.
-5. Cut the poller's network access: the API serves the last good snapshot with a growing age
+6. Cut the poller's network access: the API serves the last good snapshot with a growing age
    instead of an error.
 
 ## 11. Risks and notes
@@ -422,6 +423,15 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
 ## 12. Decision log
 
 Newest first. Record new decisions here when they're made.
+
+**2026-12-07**
+
+- Added the unified Train Sync CI regression simulator (Layers 0–2) and production-safe runtime enablers (`neon`):
+  - **Production-safe enablers:** added `DisruptionWatcher.reset()` (`apps/backend/src/disruptions/watcher.ts`), in-flight cancellation (`stopGeneration`) in `BartPoller` (`apps/backend/src/poller/bart-poller.ts`), switchable `setNowMs()` + `evaluateNow()` + `staticData`/`disruptionWatcher` on `BackendServer` (`apps/backend/src/server.ts`), isolated dev-only `.bart-sim/` dynamic hook into `apps/backend/src/dev.ts` (`src/index.ts` stays 100% simulator-free), and aligned remaining raw `Date.now()` reads in `apps/web/src/lib/sync-storage.ts` and `use-sync-room.ts` onto `serverNowMs()`.
+  - **Layer 0 headless backend (`apps/backend/src/sync-sim/`):** built the single-pass 50-station baseline synthesizer (`synthesizer.ts`), `SyncSimHarness` (`harness.ts`), 9 transition invariants (`invariants.ts`), extracted compact strided `evening-peak-sync` fixture (`--stride`), and verified 4 recorded replays + 11 regression scenarios (`scenarios.test.ts`).
+  - **Layer 1 pure web view-model (`apps/web/src/lib/sync-view-model.ts`):** tightened pre-departure `canShowMissedStop` (`departedLegTripId === null`), extracted `formatRiderProgressText`, `deriveSyncCountdownState` (blocking premature `"Arriving now"` before departure or `> 30s` out), `deriveSyncDocumentTitle`, and mutually exclusive `deriveCheckinControlsState`, rewired `SyncComponents.tsx` / `use-sync-room.ts` / `SyncRoomView.tsx`, and added jsdom invariant + `MergeDiagram`/`RiderList` smoke tests (`sync-sim-ui.test.ts`).
+  - **Layer 2 time-travel Playwright E2E (`e2e/backend-server.ts`, `e2e/train-sync-sim.spec.ts`):** refactored the E2E backend onto `synthesizeBaselineSnapshot` while preserving Stage-1 `EMBR` delay & baseline alerts, mounted E2E-only `POST /__sim/tick` + `/__sim/reset` (broadcasting `sync:state` clock updates), and added 3 multi-context time-traveled journeys across Desktop & Mobile.
+  - **Layer 3 local day simulator (`.bart-sim/`, gitignored):** kept strictly untracked via `.gitignore` so zero `/__sim` routes or presets bundle into Northflank or Vercel; provides zero-restart `LIVE <-> SIM` toggling, cold-start 50+ train synthesis at any hour/service day, composable `SimModule`s (`ambient-drift`, `delays`, `outages`, `advisories`, `feed-quirks`), 5 JSON presets, and a localhost control UI at `/__sim`.
 
 **2026-12-06**
 

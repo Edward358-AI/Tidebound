@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Tidebound API server: BART polling engine, realtime fan-out, sync sessions",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch src/dev.ts",
     "build": "tsup",
     "start": "node dist/index.js",
     "lint": "eslint .",

@@ -80,6 +80,7 @@ export class BartPoller {
   private tuFailures = 0;
   private etdFailures = 0;
   private slowFailures = 0;
+  private stopGeneration = 0;
 
   constructor(options: BartPollerOptions) {
     this.staticData = options.staticData;
@@ -134,9 +135,12 @@ export class BartPoller {
 
   async pollTripUpdates(): Promise<boolean> {
     const receivedAtMs = this.nowMs();
+    const gen = this.stopGeneration;
     try {
       const bytes = await this.fetchBytes(this.config.tripUpdatesUrl);
+      if (gen !== this.stopGeneration) return false;
       await this.rawLogger.append("tripUpdates", receivedAtMs, bytes);
+      if (gen !== this.stopGeneration) return false;
       const parsedOverlay = parseTripUpdatesProtobuf(bytes, this.staticData, receivedAtMs);
 
       this.snapshotStore.update((cur) => ({
@@ -149,6 +153,7 @@ export class BartPoller {
       }));
       return true;
     } catch (err) {
+      if (gen !== this.stopGeneration) return false;
       this.recordError("tripUpdates", receivedAtMs, err);
       return false;
     }
@@ -156,10 +161,13 @@ export class BartPoller {
 
   async pollEtd(): Promise<boolean> {
     const receivedAtMs = this.nowMs();
+    const gen = this.stopGeneration;
     const url = `${this.config.legacyApiBaseUrl}/etd.aspx?cmd=etd&orig=ALL&key=${encodeURIComponent(this.config.bartApiKey)}&json=y`;
     try {
       const text = await this.fetchText(url);
+      if (gen !== this.stopGeneration) return false;
       await this.rawLogger.append("etd", receivedAtMs, text);
+      if (gen !== this.stopGeneration) return false;
       const parsedJson = JSON.parse(text) as unknown;
       const etdByStation = parseLegacyEtdJson(parsedJson);
 
@@ -173,6 +181,7 @@ export class BartPoller {
       }));
       return true;
     } catch (err) {
+      if (gen !== this.stopGeneration) return false;
       this.recordError("etd", receivedAtMs, err);
       return false;
     }
@@ -180,9 +189,12 @@ export class BartPoller {
 
   async pollAlerts(): Promise<boolean> {
     const receivedAtMs = this.nowMs();
+    const gen = this.stopGeneration;
     try {
       const bytes = await this.fetchBytes(this.config.alertsUrl);
+      if (gen !== this.stopGeneration) return false;
       await this.rawLogger.append("alerts", receivedAtMs, bytes);
+      if (gen !== this.stopGeneration) return false;
       this.gtfsRtAlerts = parseAlertsProtobuf(bytes, this.staticData);
 
       this.snapshotStore.update((cur) => ({
@@ -194,6 +206,7 @@ export class BartPoller {
       }));
       return true;
     } catch (err) {
+      if (gen !== this.stopGeneration) return false;
       this.recordError("alerts", receivedAtMs, err);
       return false;
     }
@@ -201,10 +214,13 @@ export class BartPoller {
 
   async pollElevators(): Promise<boolean> {
     const receivedAtMs = this.nowMs();
+    const gen = this.stopGeneration;
     const url = `${this.config.legacyApiBaseUrl}/bsa.aspx?cmd=elev&key=${encodeURIComponent(this.config.bartApiKey)}&json=y`;
     try {
       const text = await this.fetchText(url);
+      if (gen !== this.stopGeneration) return false;
       await this.rawLogger.append("elevators", receivedAtMs, text);
+      if (gen !== this.stopGeneration) return false;
       const parsedJson = JSON.parse(text) as unknown;
       this.elevatorAlerts = parseLegacyElevatorsJson(parsedJson, this.staticData);
 
@@ -217,6 +233,7 @@ export class BartPoller {
       }));
       return true;
     } catch (err) {
+      if (gen !== this.stopGeneration) return false;
       this.recordError("elevators", receivedAtMs, err);
       return false;
     }
@@ -224,11 +241,14 @@ export class BartPoller {
 
   async pollPlanned(): Promise<boolean> {
     const receivedAtMs = this.nowMs();
+    const gen = this.stopGeneration;
     // Stamped on every attempt, so a failing feed is retried in 15 minutes, not every minute.
     this.plannedAttemptedAtMs = receivedAtMs;
     try {
       const texts = await Promise.all(PLANNED_ADVISORY_FEEDS.map((f) => this.fetchText(f.url)));
+      if (gen !== this.stopGeneration) return false;
       await this.rawLogger.append("planned", receivedAtMs, texts.join("\n"));
+      if (gen !== this.stopGeneration) return false;
       const planned = PLANNED_ADVISORY_FEEDS.flatMap((f, i) =>
         parsePlannedAdvisoriesRss(texts[i] ?? "", f.kind, receivedAtMs),
       );
@@ -241,6 +261,7 @@ export class BartPoller {
       }));
       return true;
     } catch (err) {
+      if (gen !== this.stopGeneration) return false;
       this.recordError("planned", receivedAtMs, err);
       return false;
     }
@@ -330,6 +351,7 @@ export class BartPoller {
 
   stop(): void {
     this.running = false;
+    this.stopGeneration += 1;
     if (this.tuTimer) {
       clearTimeout(this.tuTimer);
       this.tuTimer = null;

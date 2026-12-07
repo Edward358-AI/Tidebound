@@ -32,7 +32,7 @@ import {
   type SyncRiderProgressAction,
 } from "@/lib/api";
 import { getStationName, stationById } from "@/lib/bart-static";
-import { formatClockTime, formatShareCode } from "@/lib/format";
+import { formatClockTime } from "@/lib/format";
 import { useLiveData } from "@/lib/live-data";
 import {
   clearStoredSyncSession,
@@ -48,10 +48,13 @@ import { serverNowMs } from "@/lib/server-clock";
 import {
   didLocalTrainChange,
   diffItineraryFields,
-  formatArrivalCountdown,
-  formatBoardingCountdown,
   pickLocalRiderPlan,
 } from "@/lib/sync-perspective";
+import {
+  deriveSyncCountdownState,
+  deriveSyncDocumentTitle,
+  type SyncCountdownState,
+} from "@/lib/sync-view-model";
 import {
   enqueueSyncProgress,
   flushSyncProgressQueue,
@@ -109,15 +112,7 @@ export function mergeByRevision(cur: SyncSession | null, next: SyncSession): Syn
   return next;
 }
 
-export interface SyncCountdownState {
-  label?: string;
-  minutes?: number | null;
-  targetTimeSec?: number;
-  countdownKind?: "departure" | "arrival";
-  headlineOverride?: string;
-  subtitle: string;
-  titleText: string;
-}
+export type { SyncCountdownState };
 
 /**
  * Owns Train Sync room state, draft persistence, socket subscription & reconnection,
@@ -323,7 +318,7 @@ export function useSyncRoom(code: string) {
     const storedRider = readStoredRiderId(normalized);
     const storedToken = readStoredRiderToken(normalized);
     const cached = readStoredSyncSession(normalized);
-    const hasFreshCache = Boolean(cached && cached.expiresAtMs > Date.now());
+    const hasFreshCache = Boolean(cached && cached.expiresAtMs > serverNowMs());
     const savedDraft = readSpaSlice("syncRoom")?.byCode?.[normalized];
     setJoinOrigin(
       savedDraft?.joinOrigin && stationById.has(savedDraft.joinOrigin)
@@ -708,137 +703,19 @@ export function useSyncRoom(code: string) {
     return Math.max(1, Math.round((depSec - nowSec) / 60));
   }, [activeLeg, displayRider, nowSec]);
 
-  const countdownState = useMemo<SyncCountdownState | null>(() => {
-    if (!session || session.status === "WAITING" || session.status === "PAUSED") return null;
-    if (session.status === "COMPLETED" && !myRider) return null;
-    if (!displayRider || !activeLeg) {
-      if (myRider?.progress === "ARRIVED" || myRider?.progress === "LIKELY_ARRIVED") {
-        return {
-          headlineOverride: "Arrived",
-          subtitle: getStationName(
-            session.destination ??
-              activeItinerary?.destination ??
-              activeItinerary?.meetStationId ??
-              myRider.origin,
-          ),
-          titleText: "Arrived",
-        };
-      }
-      return null;
-    }
-
-    const progress = myRider?.progress;
-    const legs = displayRider.legs;
-    const hasMoreLegs = displayLegIdx < legs.length - 1;
-
-    if (progress === "BOARDED") {
-      const etaMin =
-        nowSec !== null ? Math.max(1, Math.round((activeLeg.arrivalSec - nowSec) / 60)) : null;
-      if (hasMoreLegs) {
-        const nextLeg = legs[displayLegIdx + 1];
-        const subtitle = `Get off at ${getStationName(activeLeg.destinationStationId)}${
-          nextLeg?.originPlatformCode ? ` · Next: Platform ${nextLeg.originPlatformCode}` : ""
-        }`;
-        return {
-          label: "Transfer in",
-          minutes: etaMin,
-          targetTimeSec: activeLeg.arrivalSec,
-          countdownKind: "arrival",
-          subtitle,
-          titleText: etaMin !== null ? `Transfer in ${etaMin} min` : "On board",
-        };
-      }
-      const baseSub = `Stay on board to ${getStationName(activeLeg.destinationStationId)}`;
-      const showMeet =
-        activeItinerary &&
-        activeItinerary.meetStationId !== activeLeg.originStationId &&
-        activeItinerary.meetStationId !== activeLeg.destinationStationId &&
-        nowSec !== null &&
-        nowSec < activeItinerary.meetTimeSec;
-      const subtitle = showMeet
-        ? `${baseSub} · Meet at ${getStationName(activeItinerary.meetStationId)} at ${formatClockTime(activeItinerary.meetTimeSec)}`
-        : baseSub;
-      return {
-        label: "Arrive in",
-        minutes: etaMin,
-        targetTimeSec: activeLeg.arrivalSec,
-        countdownKind: "arrival",
-        subtitle,
-        titleText: etaMin !== null ? `Arrive in ${etaMin} min` : "On board",
-      };
-    }
-
-    if (progress === "ARRIVAL_PROMPT") {
-      const etaMin =
-        nowSec !== null ? Math.max(0, Math.round((activeLeg.arrivalSec - nowSec) / 60)) : null;
-      const arrFmt = formatArrivalCountdown(etaMin);
-      return {
-        headlineOverride: arrFmt.detail ? `${arrFmt.headline} · ${arrFmt.detail}` : arrFmt.headline,
-        subtitle: `Exit at ${getStationName(activeLeg.destinationStationId)}`,
-        titleText: arrFmt.detail ? `${arrFmt.headline} (${arrFmt.detail})` : arrFmt.headline,
-      };
-    }
-
-    if (progress === "ARRIVED" || progress === "LIKELY_ARRIVED") {
-      return {
-        headlineOverride: "Arrived",
-        subtitle: getStationName(
-          session.destination ??
-            activeItinerary?.destination ??
-            activeItinerary?.meetStationId ??
-            myRider?.origin ??
-            activeLeg.destinationStationId,
-        ),
-        titleText: "Arrived",
-      };
-    }
-
-    if (progress === "ASSUMED_MISSED") {
-      return {
-        headlineOverride: "Train departed",
-        subtitle: "Confirm whether you made it aboard",
-        titleText: "Train departed",
-      };
-    }
-
-    if (progress === "MISSED_STOP") {
-      return {
-        headlineOverride: "Missed stop",
-        subtitle: myRider?.missedStopRecovery
-          ? `Exit at ${getStationName(myRider.missedStopRecovery.overshootStationId)} and head back`
-          : "Exit at the next stop and head back",
-        titleText: "Missed stop",
-      };
-    }
-
-    if (nowSec === null) return null;
-    const fmt = formatBoardingCountdown(activeLeg.departureSec, nowSec, displayLegIdx > 0);
-    const prevLeg = displayLegIdx > 0 ? displayRider.legs[displayLegIdx - 1] : undefined;
-    const subtitle =
-      displayLegIdx > 0 && prevLeg && nowSec < prevLeg.arrivalSec
-        ? `Get off at ${getStationName(activeLeg.originStationId)} at ${formatClockTime(prevLeg.arrivalSec)} · Board Platform ${activeLeg.originPlatformCode}`
-        : `${getStationName(activeLeg.originStationId)}${
-            activeLeg.originPlatformCode ? `, Platform ${activeLeg.originPlatformCode}` : ""
-          }`;
-    return {
-      label: fmt.label,
-      minutes: fmt.minutes,
-      ...(fmt.headlineOverride ? { headlineOverride: fmt.headlineOverride } : {}),
-      targetTimeSec: activeLeg.departureSec,
-      countdownKind: "departure",
-      subtitle,
-      titleText: fmt.titleText,
-    };
-  }, [
-    activeItinerary,
-    activeLeg,
-    boardInMinutes,
-    displayLegIdx,
-    displayRider,
-    myRider,
-    nowSec,
-    session,
-  ]);
+  const countdownState = useMemo<SyncCountdownState | null>(
+    () =>
+      deriveSyncCountdownState({
+        session,
+        activeItinerary,
+        myRider,
+        displayRider,
+        displayLegIdx,
+        activeLeg,
+        nowSec,
+      }),
+    [activeItinerary, activeLeg, displayLegIdx, displayRider, myRider, nowSec, session],
+  );
 
   const joinAvailability = useSyncAvailabilityCheck({
     origin: joinOrigin,
@@ -882,34 +759,12 @@ export function useSyncRoom(code: string) {
   }, [activeLeg, displayLegIdx, myRider?.id, myRider?.progress, normalized, showToast]);
 
   useEffect(() => {
-    if (terminatedMessage) {
-      document.title = "Sync ended | Tidebound";
-      return;
-    }
-    if (!session) {
-      document.title = `Sync ${formatShareCode(normalized)} | Tidebound`;
-      return;
-    }
-
-    if (session.status === "WAITING") {
-      document.title = "Waiting for riders | Tidebound";
-    } else if (session.status === "SYNC_OK" && countdownState) {
-      document.title = `In sync · ${countdownState.titleText} | Tidebound`;
-    } else if (session.status === "ADJUSTED" && countdownState) {
-      document.title = session.planChanged
-        ? `Plan updated · ${countdownState.titleText} | Tidebound`
-        : `In sync · ${countdownState.titleText} | Tidebound`;
-    } else if (session.status === "NO_SERVICE") {
-      document.title = "No service right now | Tidebound";
-    } else if (session.status === "NO_SERVICE_REMAINING") {
-      document.title = "No trains left tonight | Tidebound";
-    } else if (session.status === "COMPLETED") {
-      document.title = "Everyone arrived | Tidebound";
-    } else if (session.status === "PAUSED") {
-      document.title = "Sync paused | Tidebound";
-    } else if (session.status === "BROKEN") {
-      document.title = "Plan no longer works | Tidebound";
-    }
+    document.title = deriveSyncDocumentTitle({
+      terminatedMessage,
+      session,
+      normalized,
+      countdownState,
+    });
   }, [countdownState, normalized, session, terminatedMessage]);
 
   const isHost = Boolean(session && myRider && session.hostRiderId === myRider.id);
@@ -1132,8 +987,9 @@ export function useSyncRoom(code: string) {
 
     if (SAMPLE_DATA_ONLY) {
       const { MOCK_SYNC_SESSIONS } = await import("@/lib/mock-data");
+      const mockNow = serverNowMs();
       setIsParticipant(true);
-      setActiveSync(normalized, Date.now() + 4 * 3600_000);
+      setActiveSync(normalized, mockNow + 4 * 3600_000);
       const planned = MOCK_SYNC_SESSIONS["K7P4M2"]!;
       setSession({
         ...planned,
@@ -1144,7 +1000,7 @@ export function useSyncRoom(code: string) {
             id: "rider-maya",
             label: joinName.trim() || "Maya",
             origin: joinOrigin,
-            joinedAtMs: Date.now(),
+            joinedAtMs: mockNow,
           },
         ],
       });

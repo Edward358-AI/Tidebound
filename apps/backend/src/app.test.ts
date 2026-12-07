@@ -3,7 +3,9 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 
 import { createApp } from "./app";
+import { loadConfig } from "./config";
 import { buildHealthPayload } from "./health";
+import { createBackendServer } from "./server";
 
 describe("buildHealthPayload", () => {
   it("reports ok with a stable shape", () => {
@@ -76,6 +78,31 @@ describe("HTTP compression and CORS headers", () => {
       expect(exposed).toEqual(expect.arrayContaining(["age", "date", "etag"]));
     } finally {
       server.close();
+    }
+  });
+});
+
+describe("BackendServer simulator hooks (§1)", () => {
+  it("exposes staticData, disruptionWatcher, evaluateNow(), and mutable setNowMs()", async () => {
+    const clockA = Date.UTC(2026, 10, 19, 16, 0, 0);
+    const server = createBackendServer({
+      config: loadConfig({ PORT: "0", RAW_LOG_DIR: "off", SYNC_LOG_DIR: "off", STATE_DIR: "off" }),
+      nowMs: () => clockA,
+      enablePoller: false,
+    });
+    const port = await server.start(0);
+    try {
+      expect(server.staticData.stations.length).toBeGreaterThan(0);
+      expect(typeof server.disruptionWatcher.reset).toBe("function");
+      expect(typeof server.evaluateNow).toBe("function");
+
+      const clockB = Date.UTC(2026, 10, 19, 17, 30, 0);
+      server.setNowMs(() => clockB);
+      const res = await fetch(`http://127.0.0.1:${port}/v1/stations`);
+      expect(res.status).toBe(200);
+      server.evaluateNow();
+    } finally {
+      await server.close();
     }
   });
 });

@@ -116,6 +116,7 @@ export function canShowMissedStop(
 
   if (!rider.boardedTripId || !activeLeg) return false;
   if (rider.progress !== "BOARDED" && rider.progress !== "ARRIVAL_PROMPT") return false;
+  if (rider.departedLegTripId === null) return false;
 
   const live = rider.liveTrainStatus;
   if (live) {
@@ -234,7 +235,12 @@ export function formatBoardingCountdown(
   const label = isTransfer ? "Transfer in" : "Board in";
   const deltaSec = departureSec - nowSec;
   if (deltaSec <= -30) {
-    return { label, minutes: null, headlineOverride: "Train departed", titleText: "Train departed" };
+    return {
+      label,
+      minutes: null,
+      headlineOverride: "Train departed",
+      titleText: "Train departed",
+    };
   }
   if (deltaSec <= 30) {
     return { label, minutes: null, headlineOverride: "Departing now", titleText: "Departing now" };

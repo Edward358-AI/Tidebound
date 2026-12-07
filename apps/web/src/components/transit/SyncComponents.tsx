@@ -1,12 +1,7 @@
 "use client";
 
 import type { StationId } from "@tidebound/bart-data";
-import {
-  formatCarPosition,
-  toServiceClock,
-  type SyncAvailabilityResult,
-  type TripLeg,
-} from "@tidebound/bart-math";
+import { toServiceClock, type SyncAvailabilityResult } from "@tidebound/bart-math";
 import { formatSyncBreakReason } from "@tidebound/bart-ui";
 import { Check, Copy, MoreHorizontal, Share2, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -19,12 +14,9 @@ import { getStationName, lineById } from "@/lib/bart-static";
 import { formatClockTime, formatEpochClockTime, formatShareCode } from "@/lib/format";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import { useClockNowMs, useElapsedTickSec, usePreferences } from "@/lib/preferences";
-import {
-  pickLocalRiderPlan,
-  resolveBreakBannerActor,
-  resolveRiderActiveLocation,
-} from "@/lib/sync-perspective";
-import type { SyncSession, SyncSessionRider } from "@/lib/types";
+import { pickLocalRiderPlan, resolveBreakBannerActor } from "@/lib/sync-perspective";
+import { formatRiderProgressText, resolveRiderActiveLocation } from "@/lib/sync-view-model";
+import type { SyncSession } from "@/lib/types";
 
 import styles from "./SyncComponents.module.css";
 
@@ -541,84 +533,6 @@ export function advanceRiderAdminConfirm(
     return { next: null, confirmed: true };
   }
   return { next: { kind, riderId }, confirmed: false };
-}
-
-function formatRiderProgressText(
-  rider: SyncSessionRider,
-  destinationStationId?: StationId | null,
-  waitStationId?: StationId | null,
-  hasItinerary?: boolean,
-  activeLeg?: TripLeg,
-): {
-  text: string | null;
-  tone: SignalTone;
-} {
-  const status = rider.progress;
-  const waitStationName = waitStationId ? getStationName(waitStationId) : null;
-  if (!status || status === "WAITING") {
-    if (!waitStationName) return { text: null, tone: "muted" };
-    return {
-      text: hasItinerary ? `At ${waitStationName} · awaiting train` : `At ${waitStationName}`,
-      tone: "muted",
-    };
-  }
-  if (status === "BOARDING_PROMPT") {
-    const action = (rider.activeLegIndex ?? 0) > 0 ? "transferring soon" : "boarding soon";
-    return {
-      text: waitStationName
-        ? `At ${waitStationName} · ${action}`
-        : (rider.activeLegIndex ?? 0) > 0
-          ? "Transferring soon"
-          : "Boarding soon",
-      tone: "attention",
-    };
-  }
-  if (status === "ASSUMED_MISSED") {
-    return {
-      text: waitStationName ? `At ${waitStationName} · missed train?` : "Missed train?",
-      tone: "attention",
-    };
-  }
-  if (status === "MISSED") {
-    return {
-      text: waitStationName
-        ? `At ${waitStationName} · missed train · replanning`
-        : "Missed train · replanning",
-      tone: "attention",
-    };
-  }
-  if (status === "MISSED_STOP") return { text: "Missed stop · heading back", tone: "attention" };
-  if (status === "ARRIVED" || status === "LIKELY_ARRIVED") {
-    return {
-      text: destinationStationId ? `Arrived at ${getStationName(destinationStationId)}` : "Arrived",
-      tone: "fine",
-    };
-  }
-  if (status === "ARRIVAL_PROMPT" && !rider.boardedTripId) {
-    return { text: "At station · meeting soon", tone: "fine" };
-  }
-  const live = rider.liveTrainStatus;
-  const carSuffix = rider.carPosition ? ` · ${formatCarPosition(rider.carPosition)}` : "";
-  const isPreDeparture =
-    status === "BOARDED" && Boolean(rider.boardedTripId) && rider.departedLegTripId === null;
-  if (live?.nextStationId) {
-    const delayLabel = live.delaySec >= 60 ? ` · +${Math.round(live.delaySec / 60)}m` : "";
-    const trainBeforeOrigin =
-      isPreDeparture &&
-      activeLeg !== undefined &&
-      live.nextStationId !== activeLeg.originStationId &&
-      (live.stopIndex === undefined || live.stopIndex < activeLeg.originStopIndex);
-    if (trainBeforeOrigin) {
-      return { text: `Checked in · train on the way${delayLabel}${carSuffix}`, tone: "fine" };
-    }
-    const nextName = getStationName(live.nextStationId);
-    const verb = live.status === "AT_STATION" ? "At" : "Approaching";
-    const prefix = isPreDeparture ? "Checked in" : "On train";
-    return { text: `${prefix} · ${verb} ${nextName}${delayLabel}${carSuffix}`, tone: "fine" };
-  }
-  return isPreDeparture
-    ? { text: `Checked in · waiting for train${carSuffix}`, tone: "fine" }
-    : { text: `On board${carSuffix}`, tone: "fine" };
 }
 
 export function RiderList({

@@ -1,6 +1,6 @@
 "use client";
 
-import { BOARDING_LEAD_SEC, READY_TOGGLE_COOLDOWN_MS } from "@tidebound/bart-math";
+import { READY_TOGGLE_COOLDOWN_MS } from "@tidebound/bart-math";
 import { ERROR_COPY } from "@tidebound/bart-ui";
 import Link from "next/link";
 import { useId } from "react";
@@ -28,13 +28,14 @@ import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
 import { useClockNowMs } from "@/lib/preferences";
 import { SAMPLE_DATA_ONLY, SYNC_PREVIEW_LINKS } from "@/lib/sample-mode";
-import { canShowMissedStop } from "@/lib/sync-perspective";
+import { deriveCheckinControlsState } from "@/lib/sync-view-model";
 import { decodeCarPosition, encodeCarPosition, useSyncRoom } from "@/lib/use-sync-room";
 
 import styles from "./SyncRoomView.module.css";
 
 export function SyncRoomView({ code }: { code: string }) {
   const carSelectId = useId();
+  const liveNowMs = useClockNowMs();
   const room = useSyncRoom(code);
 
   const {
@@ -142,245 +143,208 @@ export function SyncRoomView({ code }: { code: string }) {
   const showCountdown = Boolean(countdownState) && session.status !== "WAITING";
   const pendingRequests = session.pendingRequests ?? [];
 
+  const checkinState = deriveCheckinControlsState({
+    session,
+    myRider,
+    activeLeg: activeDisplayLeg,
+    nowSec,
+    nowMs: liveNowMs > 0 ? liveNowMs : coarseNowMs,
+    isRecognizedRider,
+    sampleDataOnly: SAMPLE_DATA_ONLY,
+  });
+
   const checkinControls =
-    isRecognizedRider &&
-    myRider &&
-    !SAMPLE_DATA_ONLY &&
-    session.status !== "COMPLETED" &&
-    session.status !== "NO_SERVICE_REMAINING" &&
-    session.status !== "PAUSED"
-      ? (() => {
-          const timeToDepSec =
-            activeDisplayLeg && nowSec !== null ? activeDisplayLeg.departureSec - nowSec : null;
-          const inBoardingWindow =
-            Boolean(activeDisplayLeg) &&
-            (myRider.progress === "BOARDING_PROMPT" ||
-              ((!myRider.progress || myRider.progress === "WAITING") &&
-                timeToDepSec !== null &&
-                timeToDepSec <= BOARDING_LEAD_SEC));
-          const showReadyToggle =
-            Boolean(activeDisplayLeg) &&
-            (!myRider.progress || myRider.progress === "WAITING") &&
-            !inBoardingWindow &&
-            timeToDepSec !== null &&
-            timeToDepSec > BOARDING_LEAD_SEC;
-          const readyValue: "ON_TIME" | "CATCH_NEXT" = myRider.skippedTripId
-            ? "CATCH_NEXT"
-            : "ON_TIME";
-
-          const canOverride =
-            !myRider.progress ||
-            myRider.progress === "WAITING" ||
-            myRider.progress === "BOARDING_PROMPT";
-
-          const hasAnyCheckin =
-            inBoardingWindow ||
-            myRider.progress === "BOARDED" ||
-            myRider.progress === "ARRIVAL_PROMPT" ||
-            showReadyToggle ||
-            canOverride ||
-            ((myRider.progress === "WAITING" || myRider.progress === "BOARDING_PROMPT") &&
-              canShowMissedStop(myRider, activeDisplayLeg, nowSec, coarseNowMs));
-
-          if (!hasAnyCheckin) return null;
-
-          return (
-            <div className={styles.checkinSection}>
-              {inBoardingWindow && activeDisplayLeg && (
-                <div className={styles.checkinStack}>
-                  {displayLegIdx > 0 && (
-                    <p className="type-small-strong" style={{ color: "var(--text-1)" }}>
-                      Transfer at {getStationName(activeDisplayLeg.originStationId)} · Platform{" "}
-                      {activeDisplayLeg.originPlatformCode} at{" "}
-                      {formatClockTime(activeDisplayLeg.departureSec)} — did you board?
-                    </p>
-                  )}
-                  <div className={styles.checkinBar}>
-                    <Button
-                      variant="primary"
-                      disabled={room.progressBusy}
-                      onClick={() =>
-                        void room.handleProgressAction("BOARDED", activeDisplayLeg.tripId)
-                      }
-                    >
-                      Boarded
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      disabled={room.progressBusy}
-                      onClick={() =>
-                        void room.handleProgressAction("MISSED", activeDisplayLeg.tripId)
-                      }
-                    >
-                      Missed
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {(myRider.progress === "BOARDED" ||
-                (myRider.progress === "ARRIVAL_PROMPT" && Boolean(myRider.boardedTripId))) && (
-                <div className={styles.checkinStack}>
-                  <div className={styles.checkinBar}>
-                    {myRider.progress === "ARRIVAL_PROMPT" ? (
-                      <Button
-                        variant="primary"
-                        disabled={room.progressBusy}
-                        onClick={() => void room.handleProgressAction("ARRIVED")}
-                      >
-                        Arrived
-                      </Button>
-                    ) : (
-                      <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
-                        {myRider.departedLegTripId === null ? "Checked in" : "On board"}
-                        {(() => {
-                          const live = myRider.liveTrainStatus;
-                          if (!live?.nextStationId) {
-                            return myRider.departedLegTripId === null ? " · waiting for train" : "";
-                          }
-                          const preDepartureBeforeOrigin =
-                            myRider.departedLegTripId === null &&
-                            activeDisplayLeg !== undefined &&
-                            live.nextStationId !== activeDisplayLeg.originStationId &&
-                            (live.stopIndex === undefined ||
-                              live.stopIndex < activeDisplayLeg.originStopIndex);
-                          if (preDepartureBeforeOrigin) {
-                            return " · train on the way";
-                          }
-                          return ` · ${live.status === "AT_STATION" ? "At" : "Next"} ${getStationName(live.nextStationId)}`;
-                        })()}
-                      </span>
-                    )}
-                    {myRider.manualOverride ? (
-                      <OverrideRevertButton
-                        deadlineMs={myRider.manualOverrideUndoDeadlineMs}
-                        busy={room.progressBusy}
-                        onRevert={() => void room.handleUndoOverride()}
-                      />
-                    ) : (
-                      <Button
-                        variant="quiet"
-                        disabled={room.progressBusy}
-                        onClick={() => void room.handleProgressAction("UNDO_BOARDED")}
-                      >
-                        Not on this train?
-                      </Button>
-                    )}
-                    {canShowMissedStop(myRider, activeDisplayLeg, nowSec, coarseNowMs) && (
-                      <Button
-                        variant={myRider.progress === "ARRIVAL_PROMPT" ? "secondary" : "quiet"}
-                        disabled={room.progressBusy}
-                        onClick={() => void room.handleProgressAction("MISSED_STOP")}
-                      >
-                        Missed stop
-                      </Button>
-                    )}
-                  </div>
-                  {(() => {
-                    const liveLength = myRider.liveTrainStatus?.trainLength;
-                    const carLength =
-                      liveLength && liveLength >= 2 && liveLength <= 10
-                        ? liveLength
-                        : myRider.carPosition?.mode === "car"
-                          ? myRider.carPosition.totalCars
-                          : null;
-                    return (
-                      <div className={styles.carSelectRow}>
-                        <label
-                          htmlFor={carSelectId}
-                          className="type-small"
-                          style={{ color: "var(--text-2)" }}
-                        >
-                          Car:
-                        </label>
-                        <select
-                          id={carSelectId}
-                          className={`${styles.carSelect} tnum`}
-                          value={encodeCarPosition(myRider.carPosition)}
-                          disabled={room.carBusy}
-                          onChange={(e) =>
-                            void room.handleSelectCar(decodeCarPosition(e.target.value, carLength))
-                          }
-                        >
-                          <option value="">Not set</option>
-                          <option value="zone:front">Front</option>
-                          <option value="zone:middle">Middle</option>
-                          <option value="zone:back">Back</option>
-                          {carLength &&
-                            Array.from({ length: carLength }, (_, i) => i + 1).map((carNum) => (
-                              <option key={carNum} value={`car:${carNum}`}>
-                                {`#${carNum}`}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {myRider.progress === "ARRIVAL_PROMPT" && !myRider.boardedTripId && (
-                <div className={styles.checkinBar}>
-                  <Button
-                    variant="primary"
-                    disabled={room.progressBusy}
-                    onClick={() => void room.handleProgressAction("ARRIVED")}
-                  >
-                    Arrived
-                  </Button>
-                </div>
-              )}
-
-              {showReadyToggle && (
-                <ReadyModeControl
-                  readyValue={readyValue}
-                  readyBusy={room.readyBusy}
-                  lastReadyToggleAtMs={
-                    readyValue === "ON_TIME"
-                      ? session.riders.reduce<number | null>(
-                          (latest, r) =>
-                            r.lastReadyToggleAtMs != null &&
-                            (latest === null || r.lastReadyToggleAtMs > latest)
-                              ? r.lastReadyToggleAtMs
-                              : latest,
-                          null,
-                        )
-                      : myRider.lastReadyToggleAtMs
-                  }
-                  onChange={(nextMode) => void room.handleReadyMode(nextMode)}
-                />
-              )}
-
-              {canOverride && (
-                <div className={styles.checkinBar}>
-                  <Button
-                    variant="quiet"
-                    disabled={room.progressBusy || room.overrideBusyTripId !== null}
-                    onClick={() => void room.openOverrideModal()}
-                  >
-                    {session.status === "WAITING"
-                      ? "Already on a train?"
-                      : "Already on a different train?"}
-                  </Button>
-                </div>
-              )}
-
-              {(myRider.progress === "WAITING" || myRider.progress === "BOARDING_PROMPT") &&
-                canShowMissedStop(myRider, activeDisplayLeg, nowSec, coarseNowMs) && (
-                  <div className={styles.checkinBar}>
-                    <Button
-                      variant="quiet"
-                      disabled={room.progressBusy}
-                      onClick={() => void room.handleProgressAction("MISSED_STOP")}
-                    >
-                      Missed stop
-                    </Button>
-                  </div>
-                )}
+    checkinState.visible && myRider ? (
+      <div className={styles.checkinSection}>
+        {checkinState.inBoardingWindow && activeDisplayLeg && (
+          <div className={styles.checkinStack}>
+            {displayLegIdx > 0 && (
+              <p className="type-small-strong" style={{ color: "var(--text-1)" }}>
+                Transfer at {getStationName(activeDisplayLeg.originStationId)} · Platform{" "}
+                {activeDisplayLeg.originPlatformCode} at{" "}
+                {formatClockTime(activeDisplayLeg.departureSec)} — did you board?
+              </p>
+            )}
+            <div className={styles.checkinBar}>
+              <Button
+                variant="primary"
+                disabled={room.progressBusy}
+                onClick={() => void room.handleProgressAction("BOARDED", activeDisplayLeg.tripId)}
+              >
+                Boarded
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={room.progressBusy}
+                onClick={() => void room.handleProgressAction("MISSED", activeDisplayLeg.tripId)}
+              >
+                Missed
+              </Button>
             </div>
-          );
-        })()
-      : null;
+          </div>
+        )}
+
+        {checkinState.isOnBoard && (
+          <div className={styles.checkinStack}>
+            <div className={styles.checkinBar}>
+              {checkinState.showArrivedButton ? (
+                <Button
+                  variant="primary"
+                  disabled={room.progressBusy}
+                  onClick={() => void room.handleProgressAction("ARRIVED")}
+                >
+                  Arrived
+                </Button>
+              ) : (
+                <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
+                  {myRider.departedLegTripId === null ? "Checked in" : "On board"}
+                  {(() => {
+                    const live = myRider.liveTrainStatus;
+                    if (!live?.nextStationId) {
+                      return myRider.departedLegTripId === null ? " · waiting for train" : "";
+                    }
+                    const preDepartureBeforeOrigin =
+                      myRider.departedLegTripId === null &&
+                      activeDisplayLeg !== undefined &&
+                      live.nextStationId !== activeDisplayLeg.originStationId &&
+                      (live.stopIndex === undefined ||
+                        live.stopIndex < activeDisplayLeg.originStopIndex);
+                    if (preDepartureBeforeOrigin) {
+                      return " · train on the way";
+                    }
+                    return ` · ${live.status === "AT_STATION" ? "At" : "Next"} ${getStationName(live.nextStationId)}`;
+                  })()}
+                </span>
+              )}
+              {checkinState.showOverrideRevertButton &&
+                checkinState.overrideRevertRemainingSec !== null && (
+                  <OverrideRevertButton
+                    remainingSec={checkinState.overrideRevertRemainingSec}
+                    busy={room.progressBusy}
+                    onRevert={() => void room.handleUndoOverride()}
+                  />
+                )}
+              {checkinState.showNotOnThisTrain && (
+                <Button
+                  variant="quiet"
+                  disabled={room.progressBusy}
+                  onClick={() => void room.handleProgressAction("UNDO_BOARDED")}
+                >
+                  Not on this train?
+                </Button>
+              )}
+              {checkinState.showMissedStopInBoardedBar && (
+                <Button
+                  variant={myRider.progress === "ARRIVAL_PROMPT" ? "secondary" : "quiet"}
+                  disabled={room.progressBusy}
+                  onClick={() => void room.handleProgressAction("MISSED_STOP")}
+                >
+                  Missed stop
+                </Button>
+              )}
+            </div>
+            {(() => {
+              const liveLength = myRider.liveTrainStatus?.trainLength;
+              const carLength =
+                liveLength && liveLength >= 2 && liveLength <= 10
+                  ? liveLength
+                  : myRider.carPosition?.mode === "car"
+                    ? myRider.carPosition.totalCars
+                    : null;
+              return (
+                <div className={styles.carSelectRow}>
+                  <label
+                    htmlFor={carSelectId}
+                    className="type-small"
+                    style={{ color: "var(--text-2)" }}
+                  >
+                    Car:
+                  </label>
+                  <select
+                    id={carSelectId}
+                    className={`${styles.carSelect} tnum`}
+                    value={encodeCarPosition(myRider.carPosition)}
+                    disabled={room.carBusy}
+                    onChange={(e) =>
+                      void room.handleSelectCar(decodeCarPosition(e.target.value, carLength))
+                    }
+                  >
+                    <option value="">Not set</option>
+                    <option value="zone:front">Front</option>
+                    <option value="zone:middle">Middle</option>
+                    <option value="zone:back">Back</option>
+                    {carLength &&
+                      Array.from({ length: carLength }, (_, i) => i + 1).map((carNum) => (
+                        <option key={carNum} value={`car:${carNum}`}>
+                          {`#${carNum}`}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {checkinState.showStandaloneArrivedButton && (
+          <div className={styles.checkinBar}>
+            <Button
+              variant="primary"
+              disabled={room.progressBusy}
+              onClick={() => void room.handleProgressAction("ARRIVED")}
+            >
+              Arrived
+            </Button>
+          </div>
+        )}
+
+        {checkinState.showReadyToggle && (
+          <ReadyModeControl
+            readyValue={checkinState.readyValue}
+            readyBusy={room.readyBusy}
+            lastReadyToggleAtMs={
+              checkinState.readyValue === "ON_TIME"
+                ? session.riders.reduce<number | null>(
+                    (latest, r) =>
+                      r.lastReadyToggleAtMs != null &&
+                      (latest === null || r.lastReadyToggleAtMs > latest)
+                        ? r.lastReadyToggleAtMs
+                        : latest,
+                    null,
+                  )
+                : myRider.lastReadyToggleAtMs
+            }
+            onChange={(nextMode) => void room.handleReadyMode(nextMode)}
+          />
+        )}
+
+        {checkinState.showOverrideControl && (
+          <div className={styles.checkinBar}>
+            <Button
+              variant="quiet"
+              disabled={room.progressBusy || room.overrideBusyTripId !== null}
+              onClick={() => void room.openOverrideModal()}
+            >
+              {session.status === "WAITING"
+                ? "Already on a train?"
+                : "Already on a different train?"}
+            </Button>
+          </div>
+        )}
+
+        {checkinState.showMissedStopStandalone && (
+          <div className={styles.checkinBar}>
+            <Button
+              variant="quiet"
+              disabled={room.progressBusy}
+              onClick={() => void room.handleProgressAction("MISSED_STOP")}
+            >
+              Missed stop
+            </Button>
+          </div>
+        )}
+      </div>
+    ) : null;
 
   const destinationLabel = session.destination
     ? getStationName(session.destination)
@@ -800,18 +764,14 @@ export function SyncRoomView({ code }: { code: string }) {
 }
 
 function OverrideRevertButton({
-  deadlineMs,
+  remainingSec,
   busy,
   onRevert,
 }: {
-  deadlineMs?: number | null;
+  remainingSec: number;
   busy: boolean;
   onRevert: () => void;
 }) {
-  const nowMs = useClockNowMs();
-  if (deadlineMs == null) return null;
-  const remainingSec = nowMs > 0 ? Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000)) : 180;
-  if (remainingSec <= 0) return null;
   const mins = Math.floor(remainingSec / 60);
   const secs = String(remainingSec % 60).padStart(2, "0");
 

@@ -1,5 +1,7 @@
 import { STORAGE_KEYS } from "@tidebound/bart-ui";
 
+import { serverNowMs } from "./server-clock";
+
 export interface ActiveSyncRecord {
   code: string;
   expiresAtMs: number;
@@ -14,7 +16,7 @@ export function getDefaultStorage(): Storage | null {
 }
 
 export function readActiveSync(
-  nowMs: number = Date.now(),
+  nowMs: number = serverNowMs(),
   storage: Storage | null = getDefaultStorage(),
 ): ActiveSyncRecord | null {
   if (!storage) return null;
@@ -106,7 +108,7 @@ function readExpiryMap(): Record<string, number> {
   }
 }
 
-export function pruneExpiredSyncCredentials(nowMs: number = Date.now()): void {
+export function pruneExpiredSyncCredentials(nowMs: number = serverNowMs()): void {
   try {
     if (typeof window === "undefined") return;
     const riders = readMap(STORAGE_KEYS.syncRiders);
@@ -164,7 +166,7 @@ export function pruneExpiredSyncCredentials(nowMs: number = Date.now()): void {
   }
 }
 
-export function readStoredRiderId(code: string, nowMs: number = Date.now()): string | null {
+export function readStoredRiderId(code: string, nowMs: number = serverNowMs()): string | null {
   pruneExpiredSyncCredentials(nowMs);
   return readMap(STORAGE_KEYS.syncRiders)[code.trim().toUpperCase()] ?? null;
 }
@@ -173,7 +175,7 @@ export function writeStoredRiderId(
   code: string,
   riderId: string,
   expiresAtMs?: number,
-  nowMs: number = Date.now(),
+  nowMs: number = serverNowMs(),
 ): void {
   try {
     pruneExpiredSyncCredentials(nowMs);
@@ -200,7 +202,7 @@ export function clearStoredRiderId(code: string): void {
   }
 }
 
-export function readStoredRiderToken(code: string, nowMs: number = Date.now()): string | null {
+export function readStoredRiderToken(code: string, nowMs: number = serverNowMs()): string | null {
   pruneExpiredSyncCredentials(nowMs);
   return readMap(STORAGE_KEYS.syncTokens)[code.trim().toUpperCase()] ?? null;
 }
@@ -210,7 +212,7 @@ export function writeStoredRiderCredentials(
   riderId: string,
   riderToken?: string | null,
   expiresAtMs?: number,
-  nowMs: number = Date.now(),
+  nowMs: number = serverNowMs(),
 ): void {
   const key = code.trim().toUpperCase();
   writeStoredRiderId(key, riderId, expiresAtMs, nowMs);

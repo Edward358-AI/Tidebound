@@ -1,13 +1,12 @@
 import { meta } from "../packages/bart-data/src/index";
 import {
   deriveScheduledDepartures,
-  deriveTrainPositions,
+  getTransitIndex,
   gtfsWeekdayIndex,
   isServiceActiveOnDate,
   serviceClockToEpochSec,
   shiftGtfsDate,
   type BartStaticData,
-  type RealtimeOverlay,
 } from "../packages/bart-math/src/index";
 
 import { loadConfig } from "../apps/backend/src/config";
@@ -15,25 +14,11 @@ import { createBackendServer } from "../apps/backend/src/server";
 import { getStaticData } from "../apps/backend/src/static-data";
 import { InMemorySnapshotStore } from "../apps/backend/src/stores/snapshot-store";
 import type {
-  RawEtdEstimate,
+  PlannedAdvisory,
   RealtimeSnapshot,
   ServiceAlert,
 } from "../apps/backend/src/stores/types";
-
-const SEEDED_STATIONS = [
-  "ROCK",
-  "19TH",
-  "RICH",
-  "EMBR",
-  "MCAR",
-  "WOAK",
-  "POWL",
-  "12TH",
-  "DALY",
-  "BALB",
-  "BAYF",
-  "LAKE",
-] as const;
+import { synthesizeBaselineSnapshot } from "../apps/backend/src/sync-sim/synthesizer";
 
 function findActiveWeekday(data: BartStaticData): string {
   const services = Object.values(data.timetable.services);
@@ -49,100 +34,33 @@ function findActiveWeekday(data: BartStaticData): string {
   throw new Error("No active weekday found in dataset");
 }
 
-function buildSeededSnapshot(staticData: BartStaticData, pinnedNowMs: number): RealtimeSnapshot {
-  const pinnedDate = new Date(pinnedNowMs);
-  const pinnedTimeSec = 8 * 3600 + 30 * 60;
-  const stationNameById = new Map(staticData.stations.map((s) => [s.id, s.name]));
-
-  const overlay: RealtimeOverlay = { trips: {} };
-
-  const embrDirCounts = new Map<string, number>();
-  for (const dep of deriveScheduledDepartures(
-    staticData,
-    { trips: {} },
-    { stationId: "EMBR", now: pinnedDate, limit: 12 },
-  )) {
-    const count = (embrDirCounts.get(dep.direction) ?? 0) + 1;
-    embrDirCounts.set(dep.direction, count);
-    if (count === 2) {
-      overlay.trips[dep.tripId] = { tripId: dep.tripId, delaySec: 240 };
-    }
-  }
-
-  const activeTrains = deriveTrainPositions(staticData, { trips: {} }, pinnedDate, {
-    includeBus: false,
-  });
-  for (const train of activeTrains) {
-    if (!overlay.trips[train.tripId]) {
-      overlay.trips[train.tripId] = { tripId: train.tripId, delaySec: 0 };
-    }
-  }
-
-  for (const stationId of SEEDED_STATIONS) {
-    const scheduled = deriveScheduledDepartures(
-      staticData,
-      { trips: {} },
-      { stationId, now: pinnedDate, limit: 12 },
-    );
-    for (const dep of scheduled) {
-      if (!overlay.trips[dep.tripId]) {
-        overlay.trips[dep.tripId] = { tripId: dep.tripId, delaySec: 0 };
-      }
-    }
-  }
-
-  const etdByStation: Record<string, RawEtdEstimate[]> = {};
-  for (const stationId of SEEDED_STATIONS) {
-    const upcoming = deriveScheduledDepartures(staticData, overlay, {
-      stationId,
-      now: pinnedDate,
-      limit: 12,
-    });
-    etdByStation[stationId] = upcoming.map((dep) => ({
-      destinationStationId: dep.destinationStationId,
-      destinationName: stationNameById.get(dep.destinationStationId) ?? dep.headsign,
-      minutes: Math.max(0, Math.round((dep.departureSec - pinnedTimeSec) / 60)),
-      isLeaving: dep.departureSec - pinnedTimeSec <= 30,
-      platformCode: dep.platformCode,
-      direction: dep.direction,
-      lineId: dep.lineId,
-      length: 8,
-      delaySec: dep.delaySec,
-    }));
-  }
-
-  const alerts: ServiceAlert[] = [
-    {
-      id: "e2e-service-alert-1",
-      source: "gtfs-rt",
-      header: "Yellow line trains running on weekday schedule",
-      description: "Seeded deterministic advisory for end-to-end verification.",
-      effect: "OTHER_EFFECT",
-      activePeriods: [{ startEpochSec: Math.floor(pinnedNowMs / 1000) - 600 }],
-      affectedLineIds: ["yellow"],
-      affectedStationIds: ["ROCK", "EMBR"],
-    },
-    {
-      id: "e2e-elevator-alert-1",
-      source: "elevator",
-      header: "Embarcadero and Lake Merritt elevator out of service",
-      description: "Street-to-concourse elevator temporarily out of service for maintenance.",
-      effect: "ACCESSIBILITY_ISSUE",
-      activePeriods: [{ startEpochSec: Math.floor(pinnedNowMs / 1000) - 900 }],
-      affectedLineIds: [],
-      affectedStationIds: ["EMBR", "LAKE"],
-    },
-  ];
-
+function buildBaselineAlerts(pinnedNowMs: number): {
+  alerts: ServiceAlert[];
+  plannedAdvisories: PlannedAdvisory[];
+} {
   return {
-    version: 1,
-    updatedAtMs: pinnedNowMs,
-    tripUpdatesUpdatedAtMs: pinnedNowMs,
-    etdUpdatedAtMs: pinnedNowMs,
-    alertsUpdatedAtMs: pinnedNowMs,
-    overlay,
-    etdByStation,
-    alerts,
+    alerts: [
+      {
+        id: "e2e-service-alert-1",
+        source: "gtfs-rt",
+        header: "Yellow line trains running on weekday schedule",
+        description: "Seeded deterministic advisory for end-to-end verification.",
+        effect: "OTHER_EFFECT",
+        activePeriods: [{ startEpochSec: Math.floor(pinnedNowMs / 1000) - 600 }],
+        affectedLineIds: ["yellow"],
+        affectedStationIds: ["ROCK", "EMBR"],
+      },
+      {
+        id: "e2e-elevator-alert-1",
+        source: "elevator",
+        header: "Embarcadero and Lake Merritt elevator out of service",
+        description: "Street-to-concourse elevator temporarily out of service for maintenance.",
+        effect: "ACCESSIBILITY_ISSUE",
+        activePeriods: [{ startEpochSec: Math.floor(pinnedNowMs / 1000) - 900 }],
+        affectedLineIds: [],
+        affectedStationIds: ["EMBR", "LAKE"],
+      },
+    ],
     plannedAdvisories: [
       {
         id: "e2e-planned-1",
@@ -152,12 +70,21 @@ function buildSeededSnapshot(staticData: BartStaticData, pinnedNowMs: number): R
         publishedDate: "2026-12-01",
       },
     ],
-    lastErrors: {},
   };
+}
+
+interface SimTickBody {
+  deltaMs?: number;
+  nowMs?: number;
+  tripDelays?: Record<string, number> | null;
+  canceledTripIds?: string[] | null;
+  dropOriginStopTripIds?: string[] | null;
+  excludedTripIds?: string[] | null;
 }
 
 async function main() {
   const staticData = getStaticData();
+  const index = getTransitIndex(staticData);
   const activeWeekday = findActiveWeekday(staticData);
   const pinnedNowMs =
     serviceClockToEpochSec({
@@ -165,8 +92,43 @@ async function main() {
       timeSec: 8 * 3600 + 30 * 60,
     }) * 1000;
 
-  const bootNowMs = Date.now();
-  const currentPinnedNowMs = () => pinnedNowMs + (Date.now() - bootNowMs);
+  // Preserve Stage-1 baseline: 2nd departure in each direction at EMBR has delaySec=240.
+  const baseTripDelays: Record<string, number> = {};
+  const embrDirCounts = new Map<string, number>();
+  for (const dep of deriveScheduledDepartures(
+    staticData,
+    { trips: {} },
+    { stationId: "EMBR", now: new Date(pinnedNowMs), limit: 12 },
+  )) {
+    const count = (embrDirCounts.get(dep.direction) ?? 0) + 1;
+    embrDirCounts.set(dep.direction, count);
+    if (count === 2) {
+      baseTripDelays[dep.tripId] = 240;
+    }
+  }
+  const { alerts: baselineAlerts, plannedAdvisories: baselinePlanned } =
+    buildBaselineAlerts(pinnedNowMs);
+
+  let bootNowMs = Date.now();
+  let frozenNowMs: number | null = null;
+  let simTripDelays: Record<string, number> = {};
+  let simCanceledTripIds: string[] = [];
+  let simDropOriginStopTripIds: string[] = [];
+  let simExcludedTripIds: string[] = [];
+
+  const readNowMs = () => frozenNowMs ?? pinnedNowMs + (Date.now() - bootNowMs);
+
+  const buildSnapshot = (targetNowMs: number, version: number): RealtimeSnapshot =>
+    synthesizeBaselineSnapshot(staticData, targetNowMs, {
+      index,
+      version,
+      tripDelays: { ...baseTripDelays, ...simTripDelays },
+      canceledTripIds: simCanceledTripIds,
+      dropOriginStopTripIds: simDropOriginStopTripIds,
+      excludedTripIds: simExcludedTripIds,
+      alerts: baselineAlerts,
+      plannedAdvisories: baselinePlanned,
+    }).snapshot;
 
   // Ensure session expiresAtMs > Date.now() in browser even when pinnedNowMs is in the past.
   const sessionTtlMs = Math.max(4 * 3600_000, Date.now() - pinnedNowMs + 4 * 3600_000);
@@ -184,14 +146,80 @@ async function main() {
     sessionTtlMs,
   };
 
-  const snapshotStore = new InMemorySnapshotStore(buildSeededSnapshot(staticData, pinnedNowMs));
+  const snapshotStore = new InMemorySnapshotStore(buildSnapshot(pinnedNowMs, 1));
 
   const server = createBackendServer({
     config,
     staticData,
     snapshotStore,
-    nowMs: currentPinnedNowMs,
+    nowMs: readNowMs,
     enablePoller: false,
+  });
+
+  // E2E-only time-travel endpoints
+  server.app.post("/__sim/tick", (req, res) => {
+    const body = (req.body ?? {}) as SimTickBody;
+    if (typeof body.nowMs === "number" && Number.isFinite(body.nowMs)) {
+      frozenNowMs = body.nowMs;
+    } else {
+      const delta =
+        typeof body.deltaMs === "number" && Number.isFinite(body.deltaMs) ? body.deltaMs : 0;
+      frozenNowMs = readNowMs() + delta;
+    }
+
+    if (body.tripDelays === null) {
+      simTripDelays = {};
+    } else if (body.tripDelays && typeof body.tripDelays === "object") {
+      simTripDelays = { ...simTripDelays, ...body.tripDelays };
+    }
+    if (body.canceledTripIds === null) {
+      simCanceledTripIds = [];
+    } else if (Array.isArray(body.canceledTripIds)) {
+      simCanceledTripIds = body.canceledTripIds;
+    }
+    if (body.dropOriginStopTripIds === null) {
+      simDropOriginStopTripIds = [];
+    } else if (Array.isArray(body.dropOriginStopTripIds)) {
+      simDropOriginStopTripIds = body.dropOriginStopTripIds;
+    }
+    if (body.excludedTripIds === null) {
+      simExcludedTripIds = [];
+    } else if (Array.isArray(body.excludedTripIds)) {
+      simExcludedTripIds = body.excludedTripIds;
+    }
+
+    const nextVersion = snapshotStore.get().version + 1;
+    const nextSnapshot = buildSnapshot(frozenNowMs, nextVersion);
+    snapshotStore.update(() => nextSnapshot);
+    server.evaluateNow();
+    const snapshotMeta = {
+      version: nextSnapshot.version,
+      updatedAtMs: frozenNowMs,
+      ageMs: 0,
+      stale: false,
+    };
+    for (const session of server.sessionStore.listActive(frozenNowMs)) {
+      server.io.to(`sync:${session.code}`).emit("sync:state", {
+        session,
+        snapshot: snapshotMeta,
+      });
+    }
+    res.json({ nowMs: frozenNowMs, snapshotVersion: nextSnapshot.version });
+  });
+
+  server.app.post("/__sim/reset", (_req, res) => {
+    frozenNowMs = null;
+    bootNowMs = Date.now();
+    simTripDelays = {};
+    simCanceledTripIds = [];
+    simDropOriginStopTripIds = [];
+    simExcludedTripIds = [];
+    server.disruptionWatcher.reset();
+    const nextVersion = snapshotStore.get().version + 1;
+    const resetSnap = buildSnapshot(pinnedNowMs, nextVersion);
+    snapshotStore.update(() => resetSnap);
+    server.evaluateNow();
+    res.json({ ok: true, nowMs: readNowMs(), snapshotVersion: resetSnap.version });
   });
 
   const boundPort = await server.start(port);

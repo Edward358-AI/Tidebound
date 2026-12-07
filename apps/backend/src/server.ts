@@ -41,10 +41,14 @@ export interface BackendServer {
   app: Express;
   httpServer: HttpServer;
   io: SocketIOServer;
+  staticData: BartStaticData;
   snapshotStore: SnapshotStore;
   sessionStore: SessionStore;
+  disruptionWatcher: DisruptionWatcher;
   poller: BartPoller;
   pushService: WebPushService;
+  evaluateNow: (opts?: { respectObservers?: boolean }) => void;
+  setNowMs: (fn: () => number) => void;
   port: () => number;
   start: (port?: number) => Promise<number>;
   close: () => Promise<void>;
@@ -54,7 +58,8 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
   const config = options.config ?? loadConfig();
   const staticData = options.staticData ?? getStaticData();
   const snapshotStore = options.snapshotStore ?? new InMemorySnapshotStore();
-  const nowMs = options.nowMs ?? Date.now;
+  let clockFn: () => number = options.nowMs ?? Date.now;
+  const nowMs = (): number => clockFn();
   const syncTransitionLogger =
     options.syncTransitionLogger ??
     (config.syncLogDir
@@ -194,10 +199,16 @@ export function createBackendServer(options: BackendServerOptions = {}): Backend
     app,
     httpServer,
     io: realtime.io,
+    staticData,
     snapshotStore,
     sessionStore,
+    disruptionWatcher,
     poller,
     pushService,
+    evaluateNow: realtime.evaluateNow,
+    setNowMs: (fn: () => number) => {
+      clockFn = fn;
+    },
     port,
     start,
     close,

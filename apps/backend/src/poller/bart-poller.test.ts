@@ -200,4 +200,33 @@ describe("BartPoller", () => {
     expect(computeBackoffMs(10_000, 2, 120_000, () => 0.5)).toBe(40_000);
     expect(computeBackoffMs(10_000, 10, 120_000, () => 0.5)).toBe(120_000);
   });
+
+  it("discards in-flight poll results if stop() is called while awaiting network", async () => {
+    const snapshotStore = new InMemorySnapshotStore();
+    let releaseFetch!: (res: Response) => void;
+    const poller = new BartPoller({
+      staticData,
+      snapshotStore,
+      rawLogger: { async append() {} },
+      config: loadConfig({ BART_API_KEY: "TEST", RAW_LOG_DIR: "off" }),
+      fetchFn: () =>
+        new Promise<Response>((resolve) => {
+          releaseFetch = resolve;
+        }),
+      nowMs: () => 1_795_000_000_000,
+    });
+
+    const pending = poller.pollEtd();
+    poller.stop();
+    releaseFetch(
+      new Response(JSON.stringify({ root: { station: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    expect(await pending).toBe(false);
+    expect(snapshotStore.get().version).toBe(0);
+    expect(snapshotStore.get().etdUpdatedAtMs).toBeNull();
+  });
 });

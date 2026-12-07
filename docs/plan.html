@@ -305,7 +305,7 @@
     <div class="eyebrow">Tidebound · Plan of Record</div>
     <h1>Tidebound Implementation Plan</h1>
     <p class="meta">
-      Last updated December 6, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
+      Last updated December 7, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
       this page renders the same content from <code>docs/plan.html</code>. The original August 10
       plan is preserved in git history.
     </p>
@@ -1066,14 +1066,30 @@
 
   <h2>10. Verification</h2>
   <ol>
-    <li><code>pnpm check</code> green locally and in CI.</li>
+    <li>
+      <code>pnpm check</code> (lint, typecheck, test, build) and
+      <code>pnpm test:e2e</code> (Chromium &amp; WebKit across Desktop/Mobile/Narrow, including
+      time-traveled Train Sync journeys in <code>e2e/train-sync-sim.spec.ts</code>) are green
+      locally and in CI.
+    </li>
     <li>
       <code>bart-math</code> suites cover fares, planner fixtures (same line and cross-line),
       positions, <code>resolveDeparture</code> bunching, and the sync scenarios.
     </li>
     <li>
+      Layer 0 (<code>apps/backend/src/sync-sim/scenarios.test.ts</code> over recorded fixtures +
+      single-pass 50-station synthesizer) and Layer 1 (<code
+        >apps/web/src/lib/sync-sim-ui.test.ts</code
+      >
+      over <code>sync-view-model.ts</code>) enforce backend and UI Train Sync invariants offline in
+      seconds inside <code>pnpm check</code>.
+    </li>
+    <li>
       The backend starts with no external services. Curl stations, fare, departures/EMBR, and
-      trains; the snapshot age stays under about 15 seconds.
+      trains; the snapshot age stays under about 15 seconds. For off-hours local testing without
+      hitting BART, <code>.bart-sim/</code> (gitignored, loaded only via
+      <code>apps/backend/src/dev.ts</code>) hot-toggles live vs. simulated 50-station day state at
+      <code>http://localhost:4100/__sim</code>.
     </li>
     <li>
       Two socket.io clients create and join a session and both receive the itinerary. A simulated
@@ -1114,6 +1130,62 @@
   </ul>
 
   <h2>12. Decision log</h2>
+  <div class="log-date">Dec 7, 2026</div>
+  <ul>
+    <li>
+      Added the unified Train Sync CI regression simulator (Layers 0–2) and production-safe runtime
+      enablers (<code>neon</code>):
+      <ul>
+        <li>
+          <strong>Production-safe enablers:</strong> added <code>DisruptionWatcher.reset()</code>
+          (<code>watcher.ts</code>), in-flight cancellation (<code>stopGeneration</code>) in
+          <code>BartPoller</code>, switchable <code>setNowMs()</code> /
+          <code>evaluateNow()</code> on <code>BackendServer</code>, isolated dev-only
+          <code>.bart-sim/</code> hook into <code>apps/backend/src/dev.ts</code> (<code
+            >src/index.ts</code
+          >
+          stays simulator-free), and aligned <code>sync-storage.ts</code> &amp;
+          <code>use-sync-room.ts</code> onto <code>serverNowMs()</code>.
+        </li>
+        <li>
+          <strong>Layer 0 headless backend (<code>apps/backend/src/sync-sim/</code>):</strong> built
+          single-pass 50-station <code>synthesizeBaselineSnapshot</code>,
+          <code>SyncSimHarness</code>, 9 backend invariants, compact strided
+          <code>evening-peak-sync</code> fixture, and 4 replays + 11 regression scenarios.
+        </li>
+        <li>
+          <strong
+            >Layer 1 pure web view-model (<code>apps/web/src/lib/sync-view-model.ts</code>):</strong
+          >
+          tightened pre-departure <code>canShowMissedStop</code>, extracted
+          <code>formatRiderProgressText</code>, <code>deriveSyncCountdownState</code>,
+          <code>deriveSyncDocumentTitle</code>, and mutually exclusive
+          <code>deriveCheckinControlsState</code>, rewired components, and added jsdom invariant +
+          <code>MergeDiagram</code>/<code>RiderList</code> smoke tests
+          (<code>sync-sim-ui.test.ts</code>).
+        </li>
+        <li>
+          <strong
+            >Layer 2 time-travel Playwright E2E (<code>e2e/backend-server.ts</code>,
+            <code>e2e/train-sync-sim.spec.ts</code>):</strong
+          >
+          moved E2E backend onto <code>synthesizeBaselineSnapshot</code> preserving Stage-1
+          <code>EMBR</code> delay &amp; alerts, mounted E2E-only <code>POST /__sim/tick</code> +
+          <code>/__sim/reset</code>, and added 3 fast-forwarded multi-context journeys across
+          Desktop &amp; Mobile.
+        </li>
+        <li>
+          <strong>Layer 3 local day simulator (<code>.bart-sim/</code>, gitignored):</strong> kept
+          strictly untracked via <code>.gitignore</code> with zero bundle leak into production;
+          supports zero-restart <code>LIVE &lt;-&gt; SIM</code> toggling, 50+ train cold-start at
+          any hour/service day, composable <code>SimModule</code>s (<code>ambient-drift</code>,
+          <code>delays</code>, <code>outages</code>, <code>advisories</code>,
+          <code>feed-quirks</code>), 5 JSON presets, and a localhost UI at <code>/__sim</code>.
+        </li>
+      </ul>
+    </li>
+  </ul>
+
   <div class="log-date">Dec 6, 2026</div>
   <ul>
     <li>

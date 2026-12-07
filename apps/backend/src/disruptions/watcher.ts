@@ -111,6 +111,22 @@ export class DisruptionWatcher {
     clearInterval(this.timer);
   }
 
+  /** Clear cached history, pins, observations, and live disruptions (e.g. LIVE <-> SIM toggle). */
+  reset(): void {
+    this.published = [];
+    this.history.clear();
+    this.heldByTrip = new Map();
+    this.etdPinnedByTrip = new Map();
+    this.prevEtdPinnedByTrip = new Map();
+    this.prevFirstRtStopByTrip.clear();
+    this.leavingSinceByTrip.clear();
+    this.observedDeparturesByTrip.clear();
+    this.missing.clear();
+    this.lastFeedMs = undefined;
+    this.lastEtdMs = undefined;
+    this.failing = false;
+  }
+
   /** The disruptions to serve now. Live ones go once the feed has been stale for 2 minutes. */
   current(): Disruption[] {
     return this.liveExpired(this.store.get())
@@ -274,11 +290,20 @@ export class DisruptionWatcher {
           const activeStops = rt.stops.filter((s) => !s.skipped);
           const firstStop = activeStops[0];
           const termStop = activeStops[activeStops.length - 1];
-          if (!firstStop || !termStop || firstStop.stopIndex !== 0 || firstStop.stationId !== stationId) {
+          if (
+            !firstStop ||
+            !termStop ||
+            firstStop.stopIndex !== 0 ||
+            firstStop.stationId !== stationId
+          ) {
             continue;
           }
           if (entry.lineId && rt.route.lineId !== entry.lineId.toLowerCase()) continue;
-          if (entry.platformCode && firstStop.platformCode && entry.platformCode !== firstStop.platformCode) {
+          if (
+            entry.platformCode &&
+            firstStop.platformCode &&
+            entry.platformCode !== firstStop.platformCode
+          ) {
             continue;
           }
           if (entry.destinationStationId && termStop.stationId !== entry.destinationStationId) {
@@ -313,7 +338,10 @@ export class DisruptionWatcher {
         const berthedOrArrived =
           this.leavingSinceByTrip.get(tripId)?.stationId === prevStation ||
           this.hasReachedStation(tripId, prevStation, snapshot.overlay, clock);
-        if (berthedOrArrived && this.observedDeparturesByTrip.get(tripId)?.stationId !== prevStation) {
+        if (
+          berthedOrArrived &&
+          this.observedDeparturesByTrip.get(tripId)?.stationId !== prevStation
+        ) {
           this.observedDeparturesByTrip.set(tripId, { stationId: prevStation, departedAtMs: now });
         }
       }
@@ -405,7 +433,12 @@ export class DisruptionWatcher {
       activeIds.add(t.tripId);
       const pinnedStation = etdPinned.get(t.tripId);
       const alreadyCleared = obsDeps.get(t.tripId)?.stationId === pinnedStation;
-      if (t.realtime && t.status === "AT_STATION" && pinnedStation === t.nextStationId && !alreadyCleared) {
+      if (
+        t.realtime &&
+        t.status === "AT_STATION" &&
+        pinnedStation === t.nextStationId &&
+        !alreadyCleared
+      ) {
         const existing = this.leavingSinceByTrip.get(t.tripId);
         if (!existing || existing.stationId !== pinnedStation) {
           this.leavingSinceByTrip.set(t.tripId, { stationId: pinnedStation, firstSeenMs: now });
@@ -439,13 +472,14 @@ export class DisruptionWatcher {
 
       // Preserve scheduled layover guard (departureSec - arrivalSec >= 180 && now <= scheduledDepartureSec + 120)
       const staticTrip = this.index.tripById.get(train.tripId);
-      const stopTuple = staticTrip?.stopTimes.find(([pi]) => {
-        const plat = this.index.platformByIndex[pi];
-        return (
-          plat?.stationId === leaving.stationId &&
-          (!train.nextPlatformStopId || plat.stopId === train.nextPlatformStopId)
-        );
-      }) ??
+      const stopTuple =
+        staticTrip?.stopTimes.find(([pi]) => {
+          const plat = this.index.platformByIndex[pi];
+          return (
+            plat?.stationId === leaving.stationId &&
+            (!train.nextPlatformStopId || plat.stopId === train.nextPlatformStopId)
+          );
+        }) ??
         staticTrip?.stopTimes.find(
           ([pi]) => this.index.platformByIndex[pi]?.stationId === leaving.stationId,
         );

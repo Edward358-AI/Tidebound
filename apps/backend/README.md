@@ -5,8 +5,8 @@ Single-process Node 24 API and realtime fan-out server (Express 5 + `socket.io` 
 ## Commands
 
 ```bash
-pnpm --filter @tidebound/backend dev       # tsx watch src/index.ts
-pnpm --filter @tidebound/backend build     # bundle ESM output into dist/index.js via tsup
+pnpm --filter @tidebound/backend dev       # tsx watch src/dev.ts (loads git-untracked .bart-sim/ if present)
+pnpm --filter @tidebound/backend build     # bundle production ESM output from src/index.ts into dist/index.js via tsup
 pnpm --filter @tidebound/backend start     # run compiled dist/index.js
 pnpm --filter @tidebound/backend test      # run offline Vitest suite (mocks + static data)
 ```
@@ -20,6 +20,13 @@ pnpm --filter @tidebound/backend test      # run offline Vitest suite (mocks + s
 - `peak-disrupted` — active evening disruption ticks (`ticks.json` + frozen `static.json`)
 - `steady-baseline` — daytime baseline traffic (`ticks.json` + frozen `static.json`)
 - `post-midnight` — post-midnight service continuity (`>= 86400` s on the prior `serviceDate`; `ticks.json` + frozen `static.json`)
+- `evening-peak-sync` — 3-tick strided (~6 min step, ~12–15 min span) weekday PM peak replay (`ticks.json` + frozen `static.json`), extracted with `scripts/extract-feed-fixture.ts --stride`
+
+## Train Sync Layer 0 simulator & dev hooks
+
+- [`src/sync-sim/`](src/sync-sim/scenarios.test.ts) runs deterministic multi-rider Train Sync scenarios against `createBackendServer({ enablePoller: false, nowMs })`, single-pass 50-station [`synthesizeBaselineSnapshot`](src/sync-sim/synthesizer.ts), and 9 transition invariants in [`invariants.ts`](src/sync-sim/invariants.ts).
+- [`BackendServer`](src/server.ts) exposes `staticData`, `disruptionWatcher`, `evaluateNow()`, and switchable `setNowMs()`, while [`DisruptionWatcher.reset()`](src/disruptions/watcher.ts) and [`BartPoller`](src/poller/bart-poller.ts) in-flight cancellation (`stopGeneration`) let local dev and tests switch cleanly between real and simulated clocks without restarting the process.
+- [`src/dev.ts`](src/dev.ts) optionally loads git-untracked repo-root `.bart-sim/attach.ts` (`attachDaySimulator`) when `NODE_ENV !== "production" && !VITEST`; production [`src/index.ts`](src/index.ts) and `dist/index.js` contain zero simulator code.
 
 Each scenario carries its own frozen `static.json` subset so schedule refreshes in `packages/bart-data/generated/` never break historical replays. To extract a new scenario from local raw NDJSON logs, run [`scripts/extract-feed-fixture.ts`](scripts/extract-feed-fixture.ts).
 

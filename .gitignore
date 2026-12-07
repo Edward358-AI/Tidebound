@@ -39,3 +39,6 @@ brag-output*/
 # playwright E2E artifacts
 playwright-report/
 test-results/
+
+# local untracked BART Day Simulator (Layer 3)
+.bart-sim/

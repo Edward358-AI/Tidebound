@@ -28,23 +28,23 @@ Web Push registrations survive routine backend restarts.
 
 ## Repo map
 
-| Path                     | What it is                                                                                                                                                                                |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/bart-config`   | Shared tsconfig (strict), ESLint flat config, Prettier                                                                                                                                    |
-| `packages/bart-data`     | GTFS refresh pipeline (`src/pipeline/`), Zod schemas (`src/schemas.ts`), checked-in dataset (`generated/`). See its [README](packages/bart-data/README.md)                                |
-| `packages/bart-math`     | Pure transit logic (fares, RAPTOR trip planner, train positions, ETD resolution, Train Sync). See its [README](packages/bart-math/README.md)                                              |
-| `packages/bart-ui`       | Platform-neutral brand tokens (`tokens.css` / `tokens.ts`), signage copy/disclaimer (`copy.ts`), and optimized logo SVGs (`assets/`). See its [README](packages/bart-ui/README.md)        |
-| `apps/backend`           | Express 5 + `socket.io` API, 10s/60s BART poller, raw NDJSON logger, in-memory stores. See its [README](apps/backend/README.md)                                                           |
-| `apps/web`               | Next.js 16 App Router web portal wired to `apps/backend` REST + `socket.io` (with sample-data fallback when `NEXT_PUBLIC_API_URL` is unset in prod). See its [README](apps/web/README.md) |
-| `docs/PLAN.md`           | The plan (canonical)                                                                                                                                                                      |
-| `docs/plan.html`         | The maintainer's published plan page; must render the same content as PLAN.md                                                                                                             |
-| `docs/DESIGN.md`         | Web design spec: tokens, motion, components, page layouts, copy. Build UI to this; there is no Figma                                                                                      |
-| `docs/OFFLINE.md`        | Offline mode spec: what works with no signal, the estimates computed on the device, and the saved street map                                                                              |
-| `docs/REAL-WORLD.md`     | Checklist of what only real BART, phones, or riders can confirm; add a check whenever you build something that depends on them                                                            |
-| `docs/DISRUPTIONS.md`    | Map disruptions spec (T-29): closed and delayed stretches, minutes badges, elevator badges, and the backend watcher                                                                       |
-| `docs/TRAIN-TRACKING.md` | 3-layer train tracking spec (Layers 1–2 `T-40`/`T-56` implemented: ATO/curvature speed profiles, dwell modeling, forward dead-reckoning, offline Pass A/B calibration; Layer 3 `T-57` future Phase 3/4 GPS assist) |
-| `docs/sync-rework.md`    | Train Sync v2 spec (T-50–T-53): pre-flight checks, 4-rider Host controls, live check-ins, went-dark recovery, readiness chips, car picker, and return sync                                |
-| `docs/design/`           | Locked logo vector masters (`tidebound-mark.svg` transparent, `tidebound-app-icon.svg` on `#090B0E`). Shipped/optimized copies go in `bart-ui/assets/`                                    |
+| Path                     | What it is                                                                                                                                                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/bart-config`   | Shared tsconfig (strict), ESLint flat config, Prettier                                                                                                                                                                      |
+| `packages/bart-data`     | GTFS refresh pipeline (`src/pipeline/`), Zod schemas (`src/schemas.ts`), checked-in dataset (`generated/`). See its [README](packages/bart-data/README.md)                                                                  |
+| `packages/bart-math`     | Pure transit logic (fares, RAPTOR trip planner, train positions, ETD resolution, Train Sync). See its [README](packages/bart-math/README.md)                                                                                |
+| `packages/bart-ui`       | Platform-neutral brand tokens (`tokens.css` / `tokens.ts`), signage copy/disclaimer (`copy.ts`), and optimized logo SVGs (`assets/`). See its [README](packages/bart-ui/README.md)                                          |
+| `apps/backend`           | Express 5 + `socket.io` API, 10s/60s BART poller, raw NDJSON logger, in-memory stores, `src/sync-sim/` Layer 0 harness, and dev-only `src/dev.ts` hook for untracked `.bart-sim/`. See its [README](apps/backend/README.md) |
+| `apps/web`               | Next.js 16 App Router web portal wired to `apps/backend` REST + `socket.io` (with sample-data fallback when `NEXT_PUBLIC_API_URL` is unset in prod). See its [README](apps/web/README.md)                                   |
+| `docs/PLAN.md`           | The plan (canonical)                                                                                                                                                                                                        |
+| `docs/plan.html`         | The maintainer's published plan page; must render the same content as PLAN.md                                                                                                                                               |
+| `docs/DESIGN.md`         | Web design spec: tokens, motion, components, page layouts, copy. Build UI to this; there is no Figma                                                                                                                        |
+| `docs/OFFLINE.md`        | Offline mode spec: what works with no signal, the estimates computed on the device, and the saved street map                                                                                                                |
+| `docs/REAL-WORLD.md`     | Checklist of what only real BART, phones, or riders can confirm; add a check whenever you build something that depends on them                                                                                              |
+| `docs/DISRUPTIONS.md`    | Map disruptions spec (T-29): closed and delayed stretches, minutes badges, elevator badges, and the backend watcher                                                                                                         |
+| `docs/TRAIN-TRACKING.md` | 3-layer train tracking spec (Layers 1–2 `T-40`/`T-56` implemented: ATO/curvature speed profiles, dwell modeling, forward dead-reckoning, offline Pass A/B calibration; Layer 3 `T-57` future Phase 3/4 GPS assist)          |
+| `docs/sync-rework.md`    | Train Sync v2 spec (T-50–T-53): pre-flight checks, 4-rider Host controls, live check-ins, went-dark recovery, readiness chips, car picker, and return sync                                                                  |
+| `docs/design/`           | Locked logo vector masters (`tidebound-mark.svg` transparent, `tidebound-app-icon.svg` on `#090B0E`). Shipped/optimized copies go in `bart-ui/assets/`                                                                      |
 
 ## Two agents, two worktrees
 
@@ -96,7 +96,7 @@ pnpm install
 node scripts/worktree.mjs <name> <web port> <api port>   # set up an agent's worktree
 pnpm check          # lint + typecheck + test + build across the workspace (what CI runs)
 pnpm test           # tests only
-pnpm test:e2e       # builds @tidebound/web with NEXT_PUBLIC_API_URL=http://127.0.0.1:4399 and runs Playwright Chromium & WebKit across Desktop, Mobile Chrome, Mobile Safari, and Mobile Narrow (360x740) (offline, no live BART; one-time `pnpm exec playwright install chromium webkit`)
+pnpm test:e2e       # builds @tidebound/web with NEXT_PUBLIC_API_URL=http://127.0.0.1:4399 and runs Playwright Chromium & WebKit across Desktop, Mobile Chrome, Mobile Safari, and Mobile Narrow (360x740), including time-traveled Train Sync journeys via `POST /__sim/tick` / `/__sim/reset` (offline, no live BART; one-time `pnpm exec playwright install chromium webkit`)
 pnpm refresh-data   # re-download BART GTFS and regenerate packages/bart-data/generated (network!)
 pnpm --filter @tidebound/bart-data refresh -- --from-file path/to/google_transit.zip   # offline
 pnpm --filter @tidebound/bart-data check-schedule   # which file BART's link points to (network!)
@@ -175,6 +175,7 @@ pnpm --filter @tidebound/bart-data calibrate-profiles [-- --traces path/to/trace
   Tailscale Serve (`**.ts.net`) in front of ports `3000` / `3100` / `3200`. `apps/web/next.config.mjs`
   allows the machine's LAN IPs (read at startup) plus `**.ts.net` in `allowedDevOrigins`;
   restart the dev server after switching networks, or the page loads but never becomes interactive.
+- `.gitignore` excludes `logs/`, `*.pmtiles`, and `.bart-sim/` (local git-untracked Layer 3 BART Day Simulator served at `http://localhost:4100/__sim` via `apps/backend/src/dev.ts`, never bundled into production `dist/index.js`).
 - `.prettierignore` excludes `packages/bart-data/generated/` and `logs/` so `pnpm format`
   never rewrites generated dataset files.
 - Windows PowerShell 5.1's `Set-Content`/`Out-File` add a UTF-8 BOM. Don't rewrite JSON or
