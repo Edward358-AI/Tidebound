@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 
-import { MapView } from "@/components/pages/MapView";
 import { AppShell } from "@/components/shell/AppShell";
+import { PersistentMapSlot } from "@/components/shell/PersistentMapSlot";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
@@ -14,9 +13,7 @@ export const metadata: Metadata = buildPageMetadata({
 export default function MapPage() {
   return (
     <AppShell hideFooter>
-      <Suspense fallback={<div style={{ height: "calc(100dvh - 64px)" }} />}>
-        <MapView />
-      </Suspense>
+      <PersistentMapSlot />
     </AppShell>
   );
 }

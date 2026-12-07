@@ -528,4 +528,107 @@ describe("LiveDataProvider and live hooks", () => {
     expect(mockFetchTrains).toHaveBeenCalledTimes(trainsBeforeUnmount);
     expect(mockFetchAlerts).toHaveBeenCalledTimes(alertsBeforeUnmount);
   });
+
+  it("pauses useLiveTrains and useLiveTrainDetail while preserving cached state when enabled=false, and refreshes immediately on re-enable", async () => {
+    vi.useFakeTimers();
+    const baseMs = 1_700_000_000_000;
+    vi.setSystemTime(baseMs);
+
+    mockFetchAlerts.mockResolvedValue({
+      alerts: [],
+      planned: [],
+      snapshot: makeSnapshot(1, 100),
+    });
+    mockFetchOverlay.mockResolvedValue({
+      overlay: { trips: {} } satisfies RealtimeOverlay,
+      snapshot: makeSnapshot(1, 100),
+    });
+    mockFetchTrains.mockResolvedValue({
+      trains: [makeTrain("T1", { delaySec: 60 })],
+      disruptions: [],
+      snapshot: makeSnapshot(2, 100),
+    });
+    mockFetchTrainDetail.mockResolvedValue({
+      train: makeTrain("T1", { delaySec: 60 }),
+      snapshot: makeSnapshot(2, 100),
+    });
+
+    function Probe({ enabled }: { enabled: boolean }) {
+      const { trains } = useLiveTrains(10_000, { enabled });
+      const { train } = useLiveTrainDetail("T1", { enabled, liveSocket: true });
+      return (
+        <div>
+          <span data-testid="count">{trains.length}</span>
+          <span data-testid="detail">{train?.delaySec ?? "none"}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <Probe enabled />
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockFetchTrains).toHaveBeenCalledTimes(1);
+    expect(mockFetchTrainDetail).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("count").textContent).toBe("1");
+    expect(screen.getByTestId("detail").textContent).toBe("60");
+    expect(trainSubscribers.get("T1")?.size ?? 0).toBe(1);
+
+    // Pause when navigating away from /map.
+    rerender(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <Probe enabled={false} />
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    // Cached train list & detail stay intact; socket listener unsubscribes.
+    expect(screen.getByTestId("count").textContent).toBe("1");
+    expect(screen.getByTestId("detail").textContent).toBe("60");
+    expect(trainSubscribers.get("T1")?.size ?? 0).toBe(0);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40_000);
+    });
+    expect(mockFetchTrains).toHaveBeenCalledTimes(1);
+    expect(mockFetchTrainDetail).toHaveBeenCalledTimes(1);
+
+    // Returning to /map immediately refreshes both and re-subscribes.
+    mockFetchTrains.mockResolvedValueOnce({
+      trains: [makeTrain("T1", { delaySec: 120 }), makeTrain("T2")],
+      disruptions: [],
+      snapshot: makeSnapshot(3, 100),
+    });
+    mockFetchTrainDetail.mockResolvedValueOnce({
+      train: makeTrain("T1", { delaySec: 120 }),
+      snapshot: makeSnapshot(3, 100),
+    });
+
+    rerender(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <Probe enabled />
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockFetchTrains).toHaveBeenCalledTimes(2);
+    expect(mockFetchTrainDetail).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("count").textContent).toBe("2");
+    expect(screen.getByTestId("detail").textContent).toBe("120");
+    expect(trainSubscribers.get("T1")?.size ?? 0).toBe(1);
+  });
 });

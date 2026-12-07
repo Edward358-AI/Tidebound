@@ -710,3 +710,25 @@
   min-height: 36px;
   padding-inline: 4px;
 }
+
+.persistentMapParking {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100dvh;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.persistentMapHost,
+.mapSlot {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}

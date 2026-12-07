@@ -6,7 +6,7 @@ import type { Disruption } from "@tidebound/bart-math";
 import { OSM_ATTRIBUTION } from "@tidebound/bart-ui";
 import { Minus, Plus } from "lucide-react";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { IconButton } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
@@ -46,6 +46,8 @@ import type { TrackedTrain } from "@/lib/types";
 import styles from "./MapCanvas.module.css";
 
 export interface MapCanvasProps {
+  /** False when parked off `/map` so animations/resize pause without destroying WebGL. */
+  active?: boolean;
   trains: readonly TrackedTrain[];
   disruptions?: readonly Disruption[];
   elevatorStationIds?: readonly string[];
@@ -421,6 +423,7 @@ function setTrainLayerOpacity(m: MapLibreMap | null, opacity: number): void {
  * basemap stays blank and the lines still draw.
  */
 export function MapCanvas({
+  active = true,
   trains,
   disruptions = [],
   elevatorStationIds = [],
@@ -476,6 +479,7 @@ export function MapCanvas({
   const lastSnapshotMsRef = useRef<number>(0);
   const wasHiddenRef = useRef<boolean>(typeof document !== "undefined" ? document.hidden : false);
   const trainFadeRafRef = useRef<number>(0);
+  const wasActiveRef = useRef(active);
   const overlayRef = useRef({
     resolvedTheme,
     activeLineIds,
@@ -855,6 +859,35 @@ export function MapCanvas({
     if (reduced) stopWakeFade(true);
   }, [reduced, stopWakeFade]);
 
+  useLayoutEffect(() => {
+    if (!active) {
+      wasActiveRef.current = false;
+      wasHiddenRef.current = true;
+      stopWakeFade(true);
+      chooserRef.current = null;
+      setChooser(null);
+      return;
+    }
+    const returning = !wasActiveRef.current;
+    wasActiveRef.current = true;
+    if (!map || !returning) return;
+    const sourceList =
+      baseTrainsRef.current.length > 0 ? baseTrainsRef.current : renderedTrainsRef.current;
+    if (sourceList.length > 0) {
+      const nowServerMs = serverNowMs();
+      applyPositions(
+        sourceList.map((t) => extrapolateTrainAlongTrack(snapTrainToTrack(t), nowServerMs)),
+      );
+    }
+    const raf = window.requestAnimationFrame(() => {
+      map.resize();
+      map.triggerRepaint();
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+    };
+  }, [map, active, applyPositions, stopWakeFade]);
+
   // Forward dead-reckon train markers along track curves with a 1.5 s poll-correction blend,
   // or snap + 350 ms micro-fade on tab wake / > 15 s snapshot gap.
   useEffect(() => {
@@ -864,14 +897,14 @@ export function MapCanvas({
     const nowServerMs = serverNowMs(nowWallMs);
     const prevSnapshotMs = lastSnapshotMsRef.current;
     const isStaleGap = prevSnapshotMs > 0 && nowWallMs - prevSnapshotMs > WAKE_SNAP_GAP_MS;
-    const isWakeSnap = !document.hidden && (wasHiddenRef.current || isStaleGap);
+    const isWakeSnap = active && !document.hidden && (wasHiddenRef.current || isStaleGap);
 
-    if (trains.length > 0 && !document.hidden) {
+    if (trains.length > 0 && active && !document.hidden) {
       lastSnapshotMsRef.current = nowWallMs;
       wasHiddenRef.current = false;
     }
 
-    if (!map || reduced || document.hidden) {
+    if (!active || !map || reduced || document.hidden) {
       applyPositions(snappedTrains.map((t) => extrapolateTrainAlongTrack(t, nowServerMs)));
       return;
     }
@@ -921,11 +954,11 @@ export function MapCanvas({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [map, trains, reduced, applyPositions, runWakeFade]);
+  }, [map, trains, reduced, active, applyPositions, runWakeFade]);
 
   // Recompute minimum zoom on panel resize/collapse and re-center overview when toggling collapsed.
   useEffect(() => {
-    if (!map) return;
+    if (!map || !active) return;
     const isCollapsed = desktopPanelWidth === 0;
     const collapsedToggled = prevCollapsedRef.current !== isCollapsed;
     prevCollapsedRef.current = isCollapsed;
@@ -947,11 +980,11 @@ export function MapCanvas({
         duration: reduced ? 0 : 220,
       });
     }
-  }, [map, desktopPanelWidth, followedTripId, reduced]);
+  }, [map, desktopPanelWidth, followedTripId, reduced, active]);
 
   // Focus the camera on a disrupted stretch when picked from the HUD.
   useEffect(() => {
-    if (!map || !focusDisruption) return;
+    if (!map || !active || !focusDisruption) return;
     const disruption = overlayRef.current.disruptions.find((d) => d.id === focusDisruption.id);
     if (!disruption) return;
     const coords = disruption.stationIds
@@ -990,11 +1023,11 @@ export function MapCanvas({
       ],
       { padding, maxZoom: 12.5, duration },
     );
-  }, [map, focusDisruption, reduced]);
+  }, [map, focusDisruption, reduced, active]);
 
   // Focus the camera on a station when requested (e.g. from Train Sync rider map link).
   useEffect(() => {
-    if (!map || !focusStation) return;
+    if (!map || !active || !focusStation) return;
     const coord = stationCoordById.get(focusStation.id);
     if (!coord) return;
     map.easeTo({
@@ -1003,11 +1036,11 @@ export function MapCanvas({
       padding: panelPadding(desktopPanelWidthRef.current, containerRef.current?.clientWidth),
       duration: reduced ? 0 : 450,
     });
-  }, [map, focusStation, reduced]);
+  }, [map, focusStation, reduced, active]);
 
   // Follow the train. MapLibre skips the animation when the rider prefers reduced motion.
   useEffect(() => {
-    if (!map || !followedTripId) return;
+    if (!map || !active || !followedTripId) return;
     const train = trains.find((t) => t.tripId === followedTripId);
     if (!train) return;
     map.easeTo({
@@ -1015,18 +1048,18 @@ export function MapCanvas({
       zoom: Math.max(map.getZoom(), FOLLOW_DEFAULT_ZOOM),
       padding: panelPadding(desktopPanelWidthRef.current, containerRef.current?.clientWidth),
     });
-  }, [map, followedTripId, trains]);
+  }, [map, followedTripId, trains, active]);
 
   // Step back to default follow zoom only if the user zoomed further in than FOLLOW_DEFAULT_ZOOM.
   useEffect(() => {
-    if (!map || !resetZoomNonce) return;
+    if (!map || !active || !resetZoomNonce) return;
     if (map.getZoom() <= FOLLOW_DEFAULT_ZOOM) return;
     map.easeTo({
       zoom: FOLLOW_DEFAULT_ZOOM,
       padding: panelPadding(desktopPanelWidthRef.current, containerRef.current?.clientWidth),
       duration: reduced ? 0 : 450,
     });
-  }, [map, resetZoomNonce, reduced]);
+  }, [map, resetZoomNonce, reduced, active]);
 
   const closeChooser = () => {
     chooserRef.current = null;

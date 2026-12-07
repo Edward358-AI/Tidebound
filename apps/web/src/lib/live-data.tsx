@@ -463,7 +463,10 @@ export function useLiveDepartures(
   };
 }
 
-export function useLiveTrains(intervalMs = 10_000): {
+export function useLiveTrains(
+  intervalMs = 10_000,
+  opts?: { enabled?: boolean },
+): {
   trains: readonly TrackedTrain[];
   disruptions: readonly Disruption[];
   loading: boolean;
@@ -472,6 +475,7 @@ export function useLiveTrains(intervalMs = 10_000): {
   const { reportSnapshot, setOffline, storedOverlay } = useLiveData();
   const storedOverlayRef = useRef(storedOverlay);
   storedOverlayRef.current = storedOverlay;
+  const enabled = opts?.enabled ?? true;
 
   const [trains, setTrains] = useState<readonly TrackedTrain[]>(
     SAMPLE_DATA_ONLY ? MOCK_TRAINS : [],
@@ -487,6 +491,10 @@ export function useLiveTrains(intervalMs = 10_000): {
       setDisruptions([]);
       setLoading(false);
       setEstimated(false);
+      return;
+    }
+    if (!enabled) {
+      setLoading(false);
       return;
     }
 
@@ -589,18 +597,19 @@ export function useLiveTrains(intervalMs = 10_000): {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
     };
-  }, [intervalMs, reportSnapshot, setOffline]);
+  }, [enabled, intervalMs, reportSnapshot, setOffline]);
 
   return { trains, disruptions, loading, estimated };
 }
 
 export function useLiveTrainDetail(
   tripId: string | null,
-  opts?: { liveSocket?: boolean },
+  opts?: { enabled?: boolean; liveSocket?: boolean },
 ): { train: TrackedTrain | null; loading: boolean; estimated: boolean } {
   const { reportSnapshot, setOffline, storedOverlay } = useLiveData();
   const storedOverlayRef = useRef(storedOverlay);
   storedOverlayRef.current = storedOverlay;
+  const enabled = opts?.enabled ?? true;
   const liveSocket = opts?.liveSocket ?? false;
   const [train, setTrain] = useState<TrackedTrain | null>(() =>
     SAMPLE_DATA_ONLY && tripId ? (MOCK_TRAINS.find((t) => t.tripId === tripId) ?? null) : null,
@@ -620,6 +629,11 @@ export function useLiveTrainDetail(
       setTrain(MOCK_TRAINS.find((t) => t.tripId === tripId) ?? null);
       setLoading(false);
       setEstimated(false);
+      return;
+    }
+
+    if (!enabled) {
+      setLoading(false);
       return;
     }
 
@@ -712,7 +726,7 @@ export function useLiveTrainDetail(
       window.removeEventListener("online", onOnline);
       unsub();
     };
-  }, [liveSocket, reportSnapshot, setOffline, tripId]);
+  }, [enabled, liveSocket, reportSnapshot, setOffline, tripId]);
 
   return { train, loading, estimated };
 }

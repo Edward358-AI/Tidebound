@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { JetBrains_Mono, Manrope } from "next/font/google";
 import type { ReactNode } from "react";
 
+import { PersistentMapProvider } from "@/components/shell/PersistentMapHost";
 import { ServiceWorkerRegistrar } from "@/components/shell/ServiceWorkerRegistrar";
 import { WebAnalytics } from "@/components/shell/WebAnalytics";
 import { LiveDataProvider } from "@/lib/live-data";
@@ -83,7 +84,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body>
         <PreferencesProvider>
-          <LiveDataProvider>{children}</LiveDataProvider>
+          <LiveDataProvider>
+            <PersistentMapProvider>{children}</PersistentMapProvider>
+          </LiveDataProvider>
         </PreferencesProvider>
         <ServiceWorkerRegistrar />
         <WebAnalytics />

@@ -80,20 +80,24 @@ const DESKTOP_PANEL_MAX_PX = 480;
 const nextSnap = (s: MapSheetSnap): MapSheetSnap =>
   s === "peek" ? "half" : s === "half" ? "full" : "peek";
 
-export function MapView() {
+export function MapView({ active = true }: { active?: boolean } = {}) {
   const searchParams = useSearchParams();
-  const { trains: allTrains, disruptions, estimated: trainsEstimated } = useLiveTrains(10_000);
+  const { trains: allTrains, disruptions, estimated: trainsEstimated } = useLiveTrains(10_000, {
+    enabled: active,
+  });
   const { alerts: globalAlerts } = useLiveData();
 
-  const initialTrain = searchParams.get("train");
-  const initialFollow = searchParams.get("follow") === "1";
-  const initialStationParam = searchParams.get("station");
+  const initialTrain = active ? searchParams.get("train") : null;
+  const initialFollow = active && searchParams.get("follow") === "1";
+  const initialStationParam = active ? searchParams.get("station") : null;
   const initialStation =
     !initialTrain && initialStationParam && stationById.has(initialStationParam)
       ? (initialStationParam as StationId)
       : null;
-  const initialLine = searchParams.get("line");
-  const initialSyncCode = searchParams.get("sync")?.trim().toUpperCase() || null;
+  const initialLine = active ? searchParams.get("line") : null;
+  const initialSyncCode = active ? searchParams.get("sync")?.trim().toUpperCase() || null : null;
+  const searchKey = active ? searchParams.toString() : "";
+  const hasInitializedRef = useRef(false);
 
   const { hydrated, resolvedTheme, isStationSaved, toggleSavedStation } = usePreferences();
   const activeSync = useActiveSync();
@@ -122,9 +126,11 @@ export function MapView() {
 
   const detailTripId = selectedTripId ?? followedTripId;
   const liveTrainSocket =
+    active &&
     detailTripId !== null &&
     (followedTripId === detailTripId || (selectedTripId === detailTripId && showAlarm));
   const { train: detailedTrain, estimated: detailEstimated } = useLiveTrainDetail(detailTripId, {
+    enabled: active,
     liveSocket: liveTrainSocket,
   });
   const selectedTrainEstimated = detailEstimated || trainsEstimated;
@@ -188,41 +194,85 @@ export function MapView() {
   };
 
   useEffect(() => {
-    const resolved = resolveMapInitialState(
-      {
-        line: initialLine,
-        train: initialTrain ?? null,
-        station: initialStation,
-        follow: initialFollow,
-      },
-      readSpaSlice("map"),
-      clampDesktopWidth,
-    );
-    setSelectedLineFilter(
-      resolved.selectedLineFilter && lineById.has(resolved.selectedLineFilter)
-        ? resolved.selectedLineFilter
-        : null,
-    );
-    setSelectedTripId(resolved.selectedTripId);
-    setSelectedStationId(
-      resolved.selectedStationId && stationById.has(resolved.selectedStationId)
-        ? resolved.selectedStationId
-        : null,
-    );
-    setSelectedDisruptionId(resolved.selectedDisruptionId);
-    setFollowedTripId(resolved.followedTripId);
-    setShowList(resolved.showList);
-    setShowAlarm(resolved.showAlarm);
-    setSheetSnap(resolved.sheetSnap);
-    setDesktopCollapsed(resolved.desktopCollapsed);
-    setDesktopWidth(resolved.desktopWidth);
-    viewportRef.current = resolved.viewport;
-    setStateRestored(true);
-    const cleanTarget = buildMapSyncUrl({ sync: initialSyncCode });
-    if (window.location.pathname + window.location.search !== cleanTarget) {
-      window.history.replaceState(null, "", cleanTarget);
+    if (!active) return;
+    const params = new URLSearchParams(searchKey);
+    const paramTrain = params.get("train");
+    const paramFollow = params.get("follow") === "1";
+    const paramStationRaw = params.get("station");
+    const paramStation =
+      !paramTrain && paramStationRaw && stationById.has(paramStationRaw)
+        ? (paramStationRaw as StationId)
+        : null;
+    const paramLine = params.get("line");
+    const paramSync = params.get("sync")?.trim().toUpperCase() || null;
+
+    if (!hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      const resolved = resolveMapInitialState(
+        {
+          line: paramLine,
+          train: paramTrain,
+          station: paramStation,
+          follow: paramFollow,
+        },
+        readSpaSlice("map"),
+        clampDesktopWidth,
+      );
+      setSelectedLineFilter(
+        resolved.selectedLineFilter && lineById.has(resolved.selectedLineFilter)
+          ? resolved.selectedLineFilter
+          : null,
+      );
+      setSelectedTripId(resolved.selectedTripId);
+      setSelectedStationId(
+        resolved.selectedStationId && stationById.has(resolved.selectedStationId)
+          ? resolved.selectedStationId
+          : null,
+      );
+      setSelectedDisruptionId(resolved.selectedDisruptionId);
+      setFollowedTripId(resolved.followedTripId);
+      setShowList(resolved.showList);
+      setShowAlarm(resolved.showAlarm);
+      setSheetSnap(resolved.sheetSnap);
+      setDesktopCollapsed(resolved.desktopCollapsed);
+      setDesktopWidth(resolved.desktopWidth);
+      viewportRef.current = resolved.viewport;
+      setStateRestored(true);
+    } else if (paramTrain || paramStation || paramLine) {
+      if (paramLine !== null) {
+        setSelectedLineFilter(lineById.has(paramLine) ? paramLine : null);
+      }
+      if (paramTrain) {
+        setSelectedTripId(paramTrain);
+        setFollowedTripId(paramFollow ? paramTrain : null);
+        setSelectedStationId(null);
+        setSelectedDisruptionId(null);
+        setShowList(false);
+        setShowAlarm(false);
+        setDesktopCollapsed(false);
+        setSheetSnap("half");
+        setScrollToDetailNonce((n) => n + 1);
+      } else if (paramStation) {
+        setSelectedStationId(paramStation);
+        setSelectedTripId(null);
+        setSelectedDisruptionId(null);
+        setFollowedTripId(null);
+        setShowList(false);
+        setShowAlarm(false);
+        setDesktopCollapsed(false);
+        setSheetSnap("half");
+        setScrollToDetailNonce((n) => n + 1);
+        setFocusStationReq((prev) => ({ id: paramStation, nonce: (prev?.nonce ?? 0) + 1 }));
+      }
     }
-  }, []);
+
+    if (window.location.pathname === "/map") {
+      const cleanTarget = buildMapSyncUrl({ sync: paramSync });
+      if (window.location.pathname + window.location.search !== cleanTarget) {
+        window.history.replaceState(null, "", cleanTarget);
+      }
+    }
+  }, [active, searchKey]);
 
   const startDesktopResize = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -350,6 +400,7 @@ export function MapView() {
       setSyncMyRiderId(null);
       return;
     }
+    if (!active) return;
 
     const storedRider = readStoredRiderId(activeSyncCode);
     setSyncMyRiderId(storedRider);
@@ -403,7 +454,7 @@ export function MapView() {
       controller.abort();
       unsub();
     };
-  }, [activeSyncCode]);
+  }, [active, activeSyncCode]);
 
   const mapTrains = useMemo(
     () => resolveMapTrains(allTrains, detailedTrain, liveTrainSocket),
@@ -417,7 +468,7 @@ export function MapView() {
 
   // Keep map UI, selections, and camera in SPA memory across route swaps; reload resets cleanly.
   useEffect(() => {
-    if (!stateRestored) return;
+    if (!active || !stateRestored) return;
     writeSpaSlice("map", {
       selectedLineFilter,
       selectedTripId,
@@ -443,6 +494,7 @@ export function MapView() {
     showAlarm,
     showList,
     stateRestored,
+    active,
   ]);
 
   useEffect(
@@ -1282,6 +1334,7 @@ export function MapView() {
   return (
     <div className={styles.mapPage}>
       <MapCanvas
+        active={active}
         trains={mapTrains}
         disruptions={disruptions}
         elevatorStationIds={elevatorStationIds}
