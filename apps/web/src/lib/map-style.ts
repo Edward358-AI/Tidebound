@@ -18,6 +18,7 @@ import type {
 
 import { MAP_STATIONS } from "../generated/map-geo";
 import { lineById } from "./bart-static";
+import { formatClockTime } from "./format";
 import {
   buildDisruptionsGeoJson,
   splitLinesForClosures,
@@ -28,7 +29,7 @@ import {
   type DelayRingTier,
 } from "./map-disruptions";
 import { getStitchedTracks, projectOntoTrack } from "./track-snap";
-import type { SyncSession, TrackedTrain } from "./types";
+import type { SyncSession, TrackedTrain, UpcomingStop } from "./types";
 
 // The tile file lives on Cloudflare R2 in production (NEXT_PUBLIC_MAP_TILES_URL, see
 // apps/web/README.md); in dev it's served from the gitignored public/map folder.
@@ -280,6 +281,7 @@ export interface MapOverlayState {
   activeLineIds: readonly string[];
   selectedTripId: string | null;
   selectedTrain?: TrackedTrain | null;
+  estimated?: boolean;
   selectedStationId?: string | null;
   followedTripId: string | null;
   syncHighlight?: MapSyncHighlight | null;
@@ -678,6 +680,60 @@ export function buildSelectedCorridorGeoJson(
   return { type: "FeatureCollection" as const, features };
 }
 
+/** Slices a train's `upcomingStops` starting at `nextStationId` so passed stops never linger. */
+export function sliceUpcomingStopsFromNext(
+  stops: readonly UpcomingStop[],
+  nextStationId: string,
+): readonly UpcomingStop[] {
+  const nextIdx = stops.findIndex((s) => s.stationId === nextStationId);
+  return nextIdx > 0 ? stops.slice(nextIdx) : stops;
+}
+
+/**
+ * Projects compact clock-time ETA chips onto non-skipped upcoming stops along the selected
+ * train's remaining corridor.
+ */
+export function buildCorridorEtaGeoJson(
+  selectedTrain: TrackedTrain | null | undefined,
+  options?: { estimated?: boolean },
+) {
+  const features: Array<{
+    type: "Feature";
+    properties: { stationId: string; label: string; delayed: boolean; sortKey: number };
+    geometry: { type: "Point"; coordinates: [number, number] };
+  }> = [];
+
+  if (!selectedTrain || selectedTrain.upcomingStops.length === 0) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  const seen = new Set<string>();
+  const prefix = options?.estimated ? "~" : "";
+  for (const stop of sliceUpcomingStopsFromNext(
+    selectedTrain.upcomingStops,
+    selectedTrain.nextStationId,
+  )) {
+    if (stop.skipped || seen.has(stop.stationId)) continue;
+    const coords = syncStationCoords.get(stop.stationId);
+    if (!coords) continue;
+    seen.add(stop.stationId);
+    const delayMin = Math.floor((stop.delaySec ?? 0) / 60);
+    const timeStr = `${prefix}${formatClockTime(stop.arrivalSec)}`;
+    features.push({
+      type: "Feature",
+      properties: {
+        stationId: stop.stationId,
+        label: delayMin >= 1 ? `${timeStr} +${delayMin}m` : timeStr,
+        delayed: delayMin >= 1,
+        sortKey: features.length,
+      },
+      geometry: { type: "Point", coordinates: coords },
+    });
+  }
+
+  return { type: "FeatureCollection" as const, features };
+}
+
 /**
  * The whole map style for one theme and overlay state. MapLibre diffs successive styles, so the
  * canvas rebuilds this on every change instead of patching layers by hand.
@@ -758,6 +814,9 @@ export function buildMapStyle(
   const linesData = splitLinesForClosures(disruptions);
   const corridorData = showCorridor
     ? buildSelectedCorridorGeoJson(activeCorridorTrain, disruptions)
+    : { type: "FeatureCollection" as const, features: [] };
+  const corridorEtasData = showCorridor
+    ? buildCorridorEtaGeoJson(activeCorridorTrain, { estimated: overlayState.estimated })
     : { type: "FeatureCollection" as const, features: [] };
   const disruptionsData = buildDisruptionsGeoJson(disruptions);
   const syncPalette = SYNC_HIGHLIGHT_COLORS[theme];
@@ -996,6 +1055,41 @@ export function buildMapStyle(
         ],
       },
     },
+    ...(showCorridor
+      ? [
+          {
+            id: "bart-corridor-etas",
+            type: "symbol",
+            source: "bart-corridor-etas",
+            layout: {
+              "text-field": ["get", "label"],
+              "text-font": [FONT_BOLD],
+              "text-size": 10.5,
+              "text-variable-anchor": ["bottom", "top", "left", "right"],
+              "text-radial-offset": 1.55,
+              "symbol-sort-key": ["get", "sortKey"],
+              "icon-image": [
+                "case",
+                ["boolean", ["get", "delayed"], false],
+                chipImageId(t.surface2, t.signalAttention),
+                chipImageId(t.surface2, t.borderStrong),
+              ],
+              "icon-text-fit": "both",
+              "icon-text-fit-padding": [2, 5, 2, 5],
+              "icon-allow-overlap": false,
+              "text-allow-overlap": false,
+            },
+            paint: {
+              "text-color": [
+                "case",
+                ["boolean", ["get", "delayed"], false],
+                t.signalAttention,
+                t.text1,
+              ],
+            },
+          } satisfies LayerSpecification,
+        ]
+      : []),
     {
       // Transfer stations are always labeled; the rest from zoom 11 (DESIGN.md §11.5).
       id: "bart-station-labels",
@@ -1180,6 +1274,7 @@ export function buildMapStyle(
       },
       "bart-lines": { type: "geojson", data: linesData },
       "bart-selected-corridor": { type: "geojson", data: corridorData },
+      "bart-corridor-etas": { type: "geojson", data: corridorEtasData },
       "bart-stations": { type: "geojson", data: MAP_STATIONS },
       "bart-sync-stations": { type: "geojson", data: syncStationsData },
       "bart-disruptions": { type: "geojson", data: disruptionsData },

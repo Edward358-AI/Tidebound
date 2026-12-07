@@ -450,6 +450,11 @@
   gap: 4px;
 }
 
+.provenanceLine {
+  color: var(--text-3);
+  margin: 2px 0 0;
+}
+
 .approxBox {
   background-color: var(--bg);
   border: 1px solid var(--border);

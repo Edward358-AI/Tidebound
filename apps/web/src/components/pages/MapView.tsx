@@ -49,7 +49,12 @@ import {
 } from "@/lib/bart-static";
 import { formatClockTime, formatDelay, formatEpochClockTime, formatShareCode } from "@/lib/format";
 import { useLiveData, useLiveDepartures, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
-import { deriveMapSyncHighlight, resolveMapTrains, SYNC_HIGHLIGHT_COLORS } from "@/lib/map-style";
+import {
+  deriveMapSyncHighlight,
+  resolveMapTrains,
+  sliceUpcomingStopsFromNext,
+  SYNC_HIGHLIGHT_COLORS,
+} from "@/lib/map-style";
 import { buildMapSyncUrl } from "@/lib/map-url";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import { resolveRiderActiveLocation } from "@/lib/sync-perspective";
@@ -99,6 +104,22 @@ const DESKTOP_PANEL_DEFAULT_PX = 340;
 const DESKTOP_PANEL_MAX_PX = 480;
 const nextSnap = (s: MapSheetSnap): MapSheetSnap =>
   s === "peek" ? "half" : s === "half" ? "full" : "peek";
+
+function resolveTrainProvenanceLabel(train: TrackedTrain, estimated: boolean): string {
+  if (estimated) return "Offline schedule estimate";
+  switch (train.positionBasis) {
+    case "etd-pinned":
+      return "Pinned at platform · ETD";
+    case "rt-calibrated":
+      return "Live RT · calibrated";
+    case "rt-physics":
+      return "Live RT · physics";
+    case "scheduled":
+      return "Schedule estimate";
+    default:
+      return train.realtime ? "Live RT" : "Schedule estimate";
+  }
+}
 
 export function MapView({ active = true }: { active?: boolean } = {}) {
   const searchParams = useSearchParams();
@@ -1077,13 +1098,11 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       lineById.get(selectedTrain.lineId)?.color ?? "var(--text-1)",
       resolvedTheme,
     );
-    const nextIdxInUpcoming = selectedTrain.upcomingStops.findIndex(
-      (s) => s.stationId === selectedTrain.nextStationId,
+    const futureUpcomingStops = sliceUpcomingStopsFromNext(
+      selectedTrain.upcomingStops,
+      selectedTrain.nextStationId,
     );
-    const futureUpcomingStops =
-      nextIdxInUpcoming > 0
-        ? selectedTrain.upcomingStops.slice(nextIdxInUpcoming)
-        : selectedTrain.upcomingStops;
+    const provenanceLabel = resolveTrainProvenanceLabel(selectedTrain, selectedTrainEstimated);
     const visibleUpcomingStops =
       futureUpcomingStops.length > 3 && !showAllUpcomingStops
         ? futureUpcomingStops.slice(0, 3)
@@ -1215,11 +1234,9 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               {selectedTrainEstimated ? `~${delayLabel}` : delayLabel}
             </p>
           )}
-          {!selectedTrain.realtime && !selectedTrainEstimated && (
-            <p className="type-small" style={{ color: "var(--text-2)" }}>
-              Scheduled time. BART has no live data for this train.
-            </p>
-          )}
+          <p className={`${styles.provenanceLine} type-micro`} data-testid="train-provenance">
+            {provenanceLabel}
+          </p>
         </div>
 
         {futureUpcomingStops.length > 0 && (
@@ -1681,6 +1698,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
         activeLineIds={activeLines}
         selectedTripId={selectedTripId}
         selectedTrain={selectedTrain}
+        selectedTrainEstimated={selectedTrainEstimated}
         selectedStationId={selectedStationId}
         followedTripId={followedTripId}
         syncHighlight={syncHighlight}

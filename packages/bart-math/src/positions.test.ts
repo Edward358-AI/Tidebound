@@ -1068,4 +1068,73 @@ describe("Observed-departure downstream cascade and effective delaySec regressio
     const delayedSouth = disruptions.filter((d) => d.kind === "delayed" && d.lineId === "yellow");
     expect(delayedSouth).toEqual([]);
   });
+
+  it("derives additive positionBasis for scheduled, rt-physics, rt-calibrated, and etd-pinned states", () => {
+    // 1. Scheduled (empty overlay)
+    const sched = deriveTrainPosition(data, EMPTY_OVERLAY, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29100,
+    })!;
+    expect(sched.realtime).toBe(false);
+    expect(sched.approximate).toBe(true);
+    expect(sched.positionBasis).toBe("scheduled");
+
+    // 2. Live RT on uncalibrated segment (no segmentProfiles on synthetic data) -> rt-physics
+    const liveOverlay: RealtimeOverlay = {
+      updatedAtMs: 1_000,
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          stopTimeUpdates: [{ stopId: "K20-1", arrivalDelaySec: 0, departureDelaySec: 0 }],
+        },
+      },
+    };
+    const rtPhys = deriveTrainPosition(data, liveOverlay, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29100,
+    })!;
+    expect(rtPhys.realtime).toBe(true);
+    expect(rtPhys.approximate).toBe(true);
+    expect(rtPhys.positionBasis).toBe("rt-physics");
+
+    // 3. Live RT on calibrated segment (samples >= 3) -> rt-calibrated
+    const linearCurve = Array.from({ length: 21 }, (_, i) => i / 20);
+    const calibratedData = {
+      ...data,
+      segmentProfiles: {
+        generatedAt: "2026-12-06T00:00:00Z",
+        segments: {
+          "MCAR->19TH": {
+            medianRunSec: 120,
+            scheduledRunSec: 120,
+            originDwellSec: 30,
+            curve: linearCurve,
+            samples: 10,
+            source: "log-calibrated" as const,
+          },
+        },
+      },
+    };
+    const rtCal = deriveTrainPosition(calibratedData, liveOverlay, "Y-S-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 29100,
+    })!;
+    expect(rtCal.realtime).toBe(true);
+    expect(rtCal.approximate).toBe(true);
+    expect(rtCal.positionBasis).toBe("rt-calibrated");
+
+    // 4. Held at station by ETD "Leaving" pin -> etd-pinned
+    const etdPinned = deriveTrainPosition(
+      calibratedData,
+      liveOverlay,
+      "Y-S-04",
+      { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 29085 },
+      { etdPinnedStations: new Map([["Y-S-04", "MCAR"]]) },
+    )!;
+    expect(etdPinned.status).toBe("AT_STATION");
+    expect(etdPinned.realtime).toBe(true);
+    expect(etdPinned.approximate).toBe(true);
+    expect(etdPinned.positionBasis).toBe("etd-pinned");
+  });
 });

@@ -791,4 +791,32 @@ describe("MapView micro-location card copy", () => {
     expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
     expect(screen.queryByRole("dialog", { name: "Change stop alarm" })).toBeNull();
   });
+
+  it("renders single-line feed-provenance cue across positionBasis, offline, and legacy fallback states", () => {
+    const cases: Array<{
+      label: string;
+      train: Partial<TrackedTrain>;
+      estimated?: boolean;
+    }> = [
+      { label: "Pinned at platform · ETD", train: { positionBasis: "etd-pinned", realtime: true } },
+      { label: "Live RT · calibrated", train: { positionBasis: "rt-calibrated", realtime: true } },
+      { label: "Live RT · physics", train: { positionBasis: "rt-physics", realtime: true } },
+      { label: "Schedule estimate", train: { positionBasis: "scheduled", realtime: false } },
+      { label: "Live RT", train: { positionBasis: undefined, realtime: true } },
+      { label: "Schedule estimate", train: { positionBasis: undefined, realtime: false } },
+      {
+        label: "Offline schedule estimate",
+        train: { positionBasis: "rt-calibrated", realtime: false },
+        estimated: true,
+      },
+    ];
+
+    const { rerender } = render(<MapView />);
+    for (const c of cases) {
+      mockDetailEstimated = Boolean(c.estimated);
+      mockTrain = makeTrain(c.train);
+      rerender(<MapView />);
+      expect(screen.getAllByTestId("train-provenance")[0]?.textContent).toBe(c.label);
+    }
+  });
 });

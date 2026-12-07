@@ -17,6 +17,8 @@ import type { BartStaticData, RealtimeOverlay, ServiceClock } from "./types";
 
 export type TrainStatus = "AT_STATION" | "IN_TRANSIT";
 
+export type TrainPositionBasis = "etd-pinned" | "rt-calibrated" | "rt-physics" | "scheduled";
+
 export interface ObservedDeparture {
   stationId: StationId;
   departedAtMs: number;
@@ -52,6 +54,8 @@ export interface TrainPosition {
   etaNextSec: number;
   /** True when live TripUpdate data backs this trip on a realtime line. */
   realtime: boolean;
+  /** Derivation basis for this position snapshot. */
+  positionBasis?: TrainPositionBasis;
   /** Always true: BART publishes no VehiclePositions feed, so positions are interpolated. */
   approximate: true;
 }
@@ -472,6 +476,18 @@ function deriveSingleTripPosition(
       }
 
       const bearingDeg = bearingDegrees(refFrom.lat, refFrom.lng, refTo.lat, refTo.lng);
+      const realtimeBackbone = isRealtime && !touchesUnmatched;
+      const stopCalibrated =
+        next !== undefined && next.stationId !== stop.stationId
+          ? getCalibratedSegmentProfile(index, stop.stationId, next.stationId)
+          : undefined;
+      const positionBasis: TrainPositionBasis = pinnedByEtd
+        ? "etd-pinned"
+        : !realtimeBackbone
+          ? "scheduled"
+          : stopCalibrated
+            ? "rt-calibrated"
+            : "rt-physics";
       return {
         pos: {
           tripId,
@@ -500,7 +516,8 @@ function deriveSingleTripPosition(
                 )
               : Math.max(stop.arrivalDelaySec, leavingStop.departureDelaySec),
           etaNextSec: 0,
-          realtime: isRealtime && !touchesUnmatched,
+          realtime: realtimeBackbone,
+          positionBasis,
           approximate: true,
         },
         resolved,
@@ -561,6 +578,12 @@ function deriveSingleTripPosition(
         progress,
         index,
       );
+      const realtimeBackbone = isRealtime && !touchesUnmatched;
+      const positionBasis: TrainPositionBasis = !realtimeBackbone
+        ? "scheduled"
+        : calibrated
+          ? "rt-calibrated"
+          : "rt-physics";
       return {
         pos: {
           tripId,
@@ -585,7 +608,8 @@ function deriveSingleTripPosition(
             Math.round(arrSec - toStop.scheduledArrivalSec),
           ),
           etaNextSec: Math.max(0, arrSec - timeSec),
-          realtime: isRealtime && !touchesUnmatched,
+          realtime: realtimeBackbone,
+          positionBasis,
           approximate: true,
         },
         segmentLengthM: motion.lengthM,

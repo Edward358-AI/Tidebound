@@ -152,16 +152,18 @@ Using the existing `[lat, lng, distTraveled]` polylines in GTFS `shapes`:
 
 ### 3.3 Additive `TrainPosition` Kinematics Metadata
 
-Extend `TrainPosition` in [`packages/bart-math/src/positions.ts`](../packages/bart-math/src/positions.ts) with two **optional, backward-compatible** fields:
+Extend `TrainPosition` in [`packages/bart-math/src/positions.ts`](../packages/bart-math/src/positions.ts) with **optional, backward-compatible** metadata fields:
 
 ```ts
 /** Instantaneous along-track speed estimate (m/s) at evaluation time (`0` when `AT_STATION` or held). */
 speedMps?: number;
 /** Epoch ms timestamp at which this position & speed were evaluated (server clock). */
 computedAtMs?: number;
+/** Derivation basis for this position snapshot (`"etd-pinned" | "rt-calibrated" | "rt-physics" | "scheduled"`). */
+positionBasis?: TrainPositionBasis;
 ```
 
-No breaking schema changes to `/v1/trains`, `/v1/trains/:tripId`, or `train:position` socket payloads; offline `deriveTrainPositions` populates `computedAtMs = nowMs()` cleanly too.
+No breaking schema changes to `/v1/trains`, `/v1/trains/:tripId`, or `train:position` socket payloads; offline `deriveTrainPositions` populates `computedAtMs = nowMs()` and `positionBasis` cleanly too.
 
 ### 3.4 Client Forward Dead-Reckoning (`MapCanvas.tsx` + `track-snap.ts`)
 

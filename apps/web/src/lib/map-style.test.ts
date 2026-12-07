@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { getOrderedStationsForLine } from "./bart-timetable";
 import {
+  buildCorridorEtaGeoJson,
   buildMapStyle,
   buildSelectedCorridorGeoJson,
   buildTrainsGeoJson,
@@ -30,6 +31,7 @@ const TRAIN_LAYERS = ["bart-trains", "bart-trains-top"];
 /** Symbol layers whose images (arrows, chips, badges) the canvas draws itself. */
 const CANVAS_IMAGE_LAYERS = [
   ...TRAIN_LAYERS,
+  "bart-corridor-etas",
   "bart-disruption-chips",
   "bart-train-delays",
   "bart-train-delay-rings",
@@ -1194,5 +1196,90 @@ describe("T-33 buildSelectedCorridorGeoJson & buildMapStyle corridor isolation",
     expect(baseStyle.layers.map((l) => l.id)).not.toContain("bart-selected-corridor");
     const baseLines = baseStyle.layers.find((l) => l.id === "bart-lines");
     expect(baseLines?.type === "line" ? baseLines.paint?.["line-opacity"] : undefined).toBe(1);
+    expect(baseStyle.layers.map((l) => l.id)).not.toContain("bart-corridor-etas");
+  });
+
+  it("projects non-overlapping corridor ETA labels for remaining non-skipped stops and omits when unselected", () => {
+    expect(buildCorridorEtaGeoJson(null).features).toHaveLength(0);
+
+    const trainWithEtas: TrackedTrain = {
+      ...sampleYellow,
+      nextStationId: "MCAR",
+      upcomingStops: [
+        {
+          stationId: "19TH",
+          arrivalSec: 36_060,
+          scheduledArrivalSec: 36_060,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "MCAR",
+          arrivalSec: 36_180,
+          scheduledArrivalSec: 36_060,
+          delaySec: 120,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "ROCK",
+          arrivalSec: 36_360,
+          scheduledArrivalSec: 36_360,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "ORIN",
+          arrivalSec: 86_700, // post-midnight >= 86400 (12:05 am)
+          scheduledArrivalSec: 86_700,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "LAFY",
+          arrivalSec: 87_000,
+          scheduledArrivalSec: 87_000,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: true,
+        },
+      ],
+    };
+
+    const etaFc = buildCorridorEtaGeoJson(trainWithEtas);
+    // Passed 19TH sliced off; skipped LAFY omitted => MCAR, ROCK, ORIN
+    expect(etaFc.features.map((f) => f.properties.stationId)).toEqual(["MCAR", "ROCK", "ORIN"]);
+    expect(etaFc.features.map((f) => f.properties.label)).toEqual([
+      "10:03 am +2m",
+      "10:06 am",
+      "12:05 am",
+    ]);
+    expect(etaFc.features[0]?.properties.delayed).toBe(true);
+    expect(etaFc.features[1]?.properties.delayed).toBe(false);
+
+    const estFc = buildCorridorEtaGeoJson(trainWithEtas, { estimated: true });
+    expect(estFc.features[1]?.properties.label).toBe("~10:06 am");
+
+    const style = buildMapStyle("dark", "http://localhost:3000", {
+      trains: [trainWithEtas],
+      activeLineIds: [],
+      selectedTripId: trainWithEtas.tripId,
+      selectedTrain: trainWithEtas,
+      followedTripId: null,
+    });
+    const ids = style.layers.map((l) => l.id);
+    const etaIdx = ids.indexOf("bart-corridor-etas");
+    const stationLabelIdx = ids.indexOf("bart-station-labels");
+    expect(etaIdx).toBeGreaterThan(-1);
+    expect(etaIdx).toBeLessThan(stationLabelIdx);
+    expect(ids.slice(-2)).toEqual(TRAIN_LAYERS);
+
+    const etaLayer = style.layers[etaIdx];
+    if (!etaLayer || etaLayer.type !== "symbol") throw new Error("expected symbol layer");
+    expect(etaLayer.layout?.["text-allow-overlap"]).toBe(false);
+    expect(etaLayer.layout?.["icon-allow-overlap"]).toBe(false);
   });
 });

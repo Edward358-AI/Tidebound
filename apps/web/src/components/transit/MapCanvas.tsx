@@ -15,6 +15,7 @@ import { getStationName } from "@/lib/bart-static";
 import { useLiveData } from "@/lib/live-data";
 import { trainHeldText, type CalloutCorner, type DelayRingTier } from "@/lib/map-disruptions";
 import {
+  buildCorridorEtaGeoJson,
   buildMapStyle,
   buildSelectedCorridorGeoJson,
   buildTrainsGeoJson,
@@ -55,6 +56,7 @@ export interface MapCanvasProps {
   activeLineIds: readonly string[];
   selectedTripId: string | null;
   selectedTrain?: TrackedTrain | null;
+  selectedTrainEstimated?: boolean;
   selectedStationId?: string | null;
   followedTripId: string | null;
   syncHighlight?: MapSyncHighlight | null;
@@ -432,6 +434,7 @@ export function MapCanvas({
   activeLineIds,
   selectedTripId,
   selectedTrain = null,
+  selectedTrainEstimated = false,
   selectedStationId = null,
   followedTripId,
   syncHighlight = null,
@@ -488,6 +491,7 @@ export function MapCanvas({
     activeLineIds,
     selectedTripId,
     selectedTrain,
+    selectedTrainEstimated,
     selectedStationId,
     followedTripId,
     syncHighlight,
@@ -499,6 +503,7 @@ export function MapCanvas({
     activeLineIds,
     selectedTripId,
     selectedTrain,
+    selectedTrainEstimated,
     selectedStationId,
     followedTripId,
     syncHighlight,
@@ -765,6 +770,7 @@ export function MapCanvas({
         activeLineIds: lines,
         selectedTripId,
         selectedTrain: overlayRef.current.selectedTrain,
+        estimated: overlayRef.current.selectedTrainEstimated,
         selectedStationId,
         followedTripId,
         syncHighlight: overlayRef.current.syncHighlight,
@@ -786,6 +792,21 @@ export function MapCanvas({
     elevatorKey,
     offlineMapRev,
   ]);
+
+  useEffect(() => {
+    if (!map) return;
+    const etaSource = map.getSource("bart-corridor-etas") as GeoJSONSource | undefined;
+    if (!etaSource) return;
+    const lines = overlayRef.current.activeLineIds;
+    const show = Boolean(
+      selectedTrain && (lines.length === 0 || lines.includes(selectedTrain.lineId)),
+    );
+    etaSource.setData(
+      show
+        ? buildCorridorEtaGeoJson(selectedTrain, { estimated: selectedTrainEstimated })
+        : { type: "FeatureCollection", features: [] },
+    );
+  }, [map, selectedTrain, selectedTrainEstimated, activeLinesKey, resolvedTheme]);
 
   const applyPositions = useCallback((list: readonly TrackedTrain[]) => {
     renderedTrainsRef.current = list;
