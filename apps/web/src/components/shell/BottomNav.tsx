@@ -17,7 +17,7 @@ const BOTTOM_NAV_ITEMS = [
   { href: "/plan", label: "Plan", Icon: Route },
   { href: "/departures", label: "Arrivals", Icon: Clock },
   { href: "/map", label: "Map", Icon: MapIcon },
-  { href: "/alerts", label: "Alerts", Icon: TriangleAlert },
+  { href: "/alerts", label: "Advisories", Icon: TriangleAlert },
 ] as const;
 
 export function BottomNav() {

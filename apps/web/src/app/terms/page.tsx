@@ -59,7 +59,7 @@ const SECTIONS: readonly LegalSection[] = [
     heading: "Train Sync",
     body: (
       <p>
-        Anyone with a sync code can view the room&apos;s riders, stations, and plan—and up to 5
+        Anyone with a sync code can view the room&apos;s riders, stations, and plan—and up to 4
         riders can join unless the host locks the room—so share codes only with people you know. The
         room&apos;s host can change room settings, remove riders, or end the sync. Tidebound only
         suggests trains; you&apos;re responsible for your own safety and plans when meeting someone.

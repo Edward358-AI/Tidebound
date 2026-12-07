@@ -31,7 +31,7 @@ export function AlertCard({ alert }: { alert: ServiceAlert }) {
           {alert.source === "elevator" ? (
             <Accessibility size={18} strokeWidth={1.5} />
           ) : (
-            <SignalGlyph tone="muted" size={11} />
+            <SignalGlyph tone="muted" shape="triangle" size={11} />
           )}
         </span>
         <h2 className="type-body-strong">

@@ -268,7 +268,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: var(--signal-fine);
+  background-color: var(--text-1);
   flex-shrink: 0;
 }
 
@@ -325,7 +325,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: var(--signal-fine);
+  background-color: var(--text-1);
 }
 
 .settingsGearLink:hover {

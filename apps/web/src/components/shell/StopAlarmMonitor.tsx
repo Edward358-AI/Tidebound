@@ -240,9 +240,7 @@ export function StopAlarmMonitor() {
             key={alarm.id}
             style={{
               borderBottom: "1px solid var(--border-strong)",
-              background: isCanceled
-                ? "var(--surface-raised)"
-                : "var(--surface-elevated, var(--surface-raised))",
+              background: "var(--surface-2)",
               padding: "10px 16px",
               display: "flex",
               alignItems: "center",

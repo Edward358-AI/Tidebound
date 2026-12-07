@@ -1,4 +1,4 @@
-import { ERROR_COPY } from "@tidebound/bart-ui";
+import { ERROR_COPY, getLineCssColor } from "@tidebound/bart-ui";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -23,7 +23,7 @@ export default function NotFound() {
               <span
                 key={line.id}
                 className={styles.lineBar}
-                style={{ backgroundColor: line.color }}
+                style={{ backgroundColor: getLineCssColor(line.id, line.color) }}
               />
             ))}
           </div>

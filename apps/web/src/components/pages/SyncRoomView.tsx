@@ -232,7 +232,7 @@ export function SyncRoomView({ code }: { code: string }) {
                         Arrived
                       </Button>
                     ) : (
-                      <span className="type-small-strong" style={{ color: "var(--signal-fine)" }}>
+                      <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
                         {myRider.departedLegTripId === null ? "Checked in" : "On board"}
                         {(() => {
                           const live = myRider.liveTrainStatus;

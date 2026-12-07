@@ -14,19 +14,19 @@ meet at a transfer station, and re-plans live as delays happen.
 
 ## 1. Status
 
-| Workstream                                  | State                                                                                                                                                                                                                                                                                                                                                                  | Commit / date                      |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Phase 0: monorepo scaffold                  | ✅ done                                                                                                                                                                                                                                                                                                                                                                | `dec7651` · 2026-08-10             |
-| Node 24 toolchain                           | ✅ done                                                                                                                                                                                                                                                                                                                                                                | `0aff20b` · 2026-08-27             |
-| Phase 1a: GTFS data pipeline (`bart-data`)  | ✅ done (BART's `_v04` file, service through `2027-01-10`; `segment-profiles.json` + Pass A/B `calibrate-profiles` `T-56`)                                                                                                                                                                                                                                             | `97a3bb6` / `98fa576` · 2026-12-05 |
-| Phase 1b: transit logic (`bart-math`)       | ✅ done (`deriveUpcomingStops`, `deriveDisruptions` / `matchDisruptionAlerts` `T-29`, `deriveHeldTrains` `T-32`, `diagnoseSyncAvailability`, `lockedTrip`, `sync-progress` `T-50`–`T-53`, `kinematics.ts` ATO/curvature tracking + ETD pin + padding compensation `T-40`/`T-56`)                                                                                       | `05a217a` / `1ad9ed0` · 2026-12-05 |
-| Phase 1c: backend engine (`apps/backend`)   | ✅ done (live BART feeds verified; `upcomingStops`, `DisruptionWatcher`, stuck-`"Leaving"` held-train detection, `etdPinnedStations`/`observedDepartures`, Web Push, Train Sync v2 5-rider Host/check-in engine, `T-43` gzip/CORS/snapshot caching + weak `ETag`/`304`, and `T-54`/`T-55` idle auto-pause, 0-observer skip/lazy catch-up, & tiered TTL cleanup)        | 2026-12-06                         |
-| Phase 2: web portal (`apps/web`)            | ✅ live (`apps/backend` REST + `socket.io`, stop alarms, forward dead-reckoning + wake snap/fade & micro-location `T-40`, T-09–T-15 visual fixes, shared-track offsets, map disruptions `T-29`, `Held (+Nm)` `T-32`, offline mode `T-17`–`T-23`, `T-43` `httpAgeMs` cache clock compensation, and `T-54`/`T-55` `Sync paused` + expiry copy; Train Sync v2 Slices A–D) | 2026-12-06                         |
-| Web deploy                                  | ✅ live at https://tidebound.org with live BART data (Vercel; map tiles on Cloudflare R2)                                                                                                                                                                                                                                                                              | 2026-12-03                         |
-| Backend deploy                              | ✅ live on Northflank's free Sandbox, one always-on instance (settings in `apps/backend/README.md`)                                                                                                                                                                                                                                                                    | `a55974b` · 2026-12-03             |
-| Design spec ([`docs/DESIGN.md`](DESIGN.md)) | ✅ settled (`2026-12-02`); `/` dashboard + footer slogan + typography draft (`2026-12-03`) pending build                                                                                                                                                                                                                                                               | 2026-12-03                         |
-| Brand kit / logo (`packages/bart-ui`)       | ✅ scaffolded (`tokens.css`, `tokens.ts`, `copy.ts`, optimized SVGs)                                                                                                                                                                                                                                                                                                   | 2026-12-02                         |
-| Sync-flow UX                                | ✅ settled in `docs/DESIGN.md` §11.2 (auto-plan on join confirmed)                                                                                                                                                                                                                                                                                                     | 2026-12-02                         |
+| Workstream                                  | State                                                                                                                                                                                                                                                                                                                                                                                     | Commit / date                      |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Phase 0: monorepo scaffold                  | ✅ done                                                                                                                                                                                                                                                                                                                                                                                   | `dec7651` · 2026-08-10             |
+| Node 24 toolchain                           | ✅ done                                                                                                                                                                                                                                                                                                                                                                                   | `0aff20b` · 2026-08-27             |
+| Phase 1a: GTFS data pipeline (`bart-data`)  | ✅ done (BART's `_v04` file, service through `2027-01-10`; `segment-profiles.json` + Pass A/B `calibrate-profiles` `T-56`)                                                                                                                                                                                                                                                                | `97a3bb6` / `98fa576` · 2026-12-05 |
+| Phase 1b: transit logic (`bart-math`)       | ✅ done (`deriveUpcomingStops`, `deriveDisruptions` / `matchDisruptionAlerts` `T-29`, `deriveHeldTrains` `T-32`, `diagnoseSyncAvailability`, `lockedTrip`, `sync-progress` `T-50`–`T-53`, `kinematics.ts` ATO/curvature tracking + ETD pin + padding compensation `T-40`/`T-56`)                                                                                                          | `05a217a` / `1ad9ed0` · 2026-12-05 |
+| Phase 1c: backend engine (`apps/backend`)   | ✅ done (live BART feeds verified; `upcomingStops`, `DisruptionWatcher`, stuck-`"Leaving"` held-train detection, `etdPinnedStations`/`observedDepartures`, Web Push + `STATE_DIR` persistence, Train Sync v2 4-rider Host/check-in engine, `T-43` gzip/CORS/snapshot caching + weak `ETag`/`304`, and `T-54`/`T-55` idle auto-pause, 0-observer skip/lazy catch-up, & tiered TTL cleanup) | 2026-12-06                         |
+| Phase 2: web portal (`apps/web`)            | ✅ live (`apps/backend` REST + `socket.io`, stop alarms, forward dead-reckoning + wake snap/fade & micro-location `T-40`, T-09–T-15 visual fixes, shared-track offsets, map disruptions `T-29`, `Held (+Nm)` `T-32`, offline mode `T-17`–`T-23`, `T-43` `httpAgeMs` cache clock compensation, and `T-54`/`T-55` `Sync paused` + expiry copy; Train Sync v2 Slices A–D)                    | 2026-12-06                         |
+| Web deploy                                  | ✅ live at https://tidebound.org with live BART data (Vercel; map tiles on Cloudflare R2)                                                                                                                                                                                                                                                                                                 | 2026-12-03                         |
+| Backend deploy                              | ✅ live on Northflank's free Sandbox, one always-on instance (settings in `apps/backend/README.md`)                                                                                                                                                                                                                                                                                       | `a55974b` · 2026-12-03             |
+| Design spec ([`docs/DESIGN.md`](DESIGN.md)) | ✅ settled (`2026-12-02`); `/` dashboard + footer slogan + typography draft (`2026-12-03`) pending build                                                                                                                                                                                                                                                                                  | 2026-12-03                         |
+| Brand kit / logo (`packages/bart-ui`)       | ✅ scaffolded (`tokens.css`, `tokens.ts`, `copy.ts`, optimized SVGs)                                                                                                                                                                                                                                                                                                                      | 2026-12-02                         |
+| Sync-flow UX                                | ✅ settled in `docs/DESIGN.md` §11.2 (auto-plan on join confirmed)                                                                                                                                                                                                                                                                                                                        | 2026-12-02                         |
 
 CI is green on every commit. No work happened between 2026-09-22 and 2026-11-19, so the
 September/October timeline below was missed and has been revised.
@@ -104,7 +104,7 @@ with a freeze around 2026-10-15. It was missed because no work happened that aut
 ├── docs/                          PLAN.md (this file), plan.html, DESIGN.md, OFFLINE.md, design/, archive/
 ├── apps/
 │   ├── backend/                   Express + socket.io; single process, no external services
-│   ├── web/                       Phase 2 (Next.js App Router, UI design layer on fixtures)
+│   ├── web/                       Phase 2 (Next.js App Router web portal)
 │   └── mobile/                    Phase 3 (Expo), not yet created
 └── packages/
     ├── bart-config/               shared tsconfig, ESLint flat config, Prettier
@@ -125,7 +125,7 @@ with a freeze around 2026-10-15. It was missed because no work happened that aut
    Storage sits behind small interfaces (`SnapshotStore`, `SessionStore`), so Redis can be
    dropped in if scale ever requires more than one instance.
 3. **BART's scale makes "advanced" things cheap.** About 50 stations, 40–60 active trains,
-   and roughly 4,400 trips a day mean that re-deriving every train position, re-checking
+   and 6,644 trips across all service calendars mean that re-deriving every train position, re-checking
    every transfer, and re-planning every sync session every 10 seconds are small loops.
    Prefer simple exhaustive computation over clever caching.
 4. **Clients never call BART directly.** The server polls once every 10 seconds no matter how
@@ -161,10 +161,10 @@ with a freeze around 2026-10-15. It was missed because no work happened that aut
   Use jittered exponential backoff on failure. Always serve the last good snapshot along with
   its age rather than an error.
 
-### Dataset facts (feed v72, generated 2026-09-22)
+### Dataset facts (feed v72, generated 2026-12-03, `_v04`)
 
 - **50 stations**, keyed by BART's four-letter abbreviation (e.g. `EMBR`, `MCAR`).
-- **Stops are platform-level:** 105 platforms, each with a GTFS `stop_id` (e.g. `A10-1`) and a
+- **Stops are platform-level:** 109 platforms, each with a GTFS `stop_id` (e.g. `A10-1`) and a
   rider-facing `platform_code`. The platform mapping comes straight from GTFS, so no
   hand-curated file is needed. Live ETD platform numbers still override it during
   single-tracking and maintenance.
@@ -173,7 +173,7 @@ with a freeze around 2026-10-15. It was missed because no work happened that aut
   `#FF0000`, Blue `#0099CC`, and the Grey OAK airport connector `#B0BEC7`, which has no
   realtime) plus two bus-bridge routes currently in the feed. Colors and text colors come
   from GTFS `route_color` and are the app's line palette.
-- **Timetable:** 11 service calendars and 4,417 trips (57,188 stop times). Times are seconds
+- **Timetable:** 14 service calendars and 6,644 trips (81,020 stop times). Times are seconds
   since midnight of the service day, and can exceed 86,400 for post-midnight trips. Service
   calendars run 2026-08-10 → **2027-01-10**. `feed_info`'s published end date is stale;
   the calendars are authoritative.
@@ -268,11 +268,8 @@ reference is in [`apps/backend/README.md`](../apps/backend/README.md).
   `GET /alerts`, and `GET /overlay`. Every realtime response includes the snapshot's age.
 - **Sync sessions** (`SessionStore` in memory, 6-character share code, tiered TTL: 35 min while solo `WAITING`, up to 4 hours once a 2nd rider joins, 25 min post-`COMPLETED`; evicts oldest solo `WAITING`/`COMPLETED` rooms before returning `503` at the `1,000`-room cap): `POST /sync`, `POST /sync/:code/join`, `GET /sync/:code`, `POST /sync/:code/plan`.
 - **Realtime:** one socket.io room per sync code. Observed rooms (`> 0` connected sockets or `> 0` Web Push watchers) re-run `replanSync` on snapshot updates / 10s ticks and auto-pause (`PAUSED`) after 2 consecutive unconfirmed auto-misses with `0` boarded riders (1-tap `Resume sync` via `POST /sync/:code/plan`); unobserved rooms skip background replans and catch up lazily on `sync:subscribe` or `GET /sync/:code`. Clients can also subscribe to follow a single train (`tripId`).
-- **Planned for Phase 2:** add `upcomingStops` to train payloads (`GET /v1/trains/:tripId`,
-  `train:position`) for stop alarms. `bart-math`'s `resolveTripSchedule` already computes the
-  times.
-- **Accepted tradeoff:** a restart drops active sync sessions. They're short-lived anyway;
-  a periodic JSON dump can be added later if it matters.
+- **Web Push (`/v1/push/*`):** `WebPushService` stores VAPID-subscribed browser/PWA endpoints (`4h` max TTL, capped at `15` per sync room) for stop-alarm delay/fire/cancel alerts and Train Sync updates.
+- **Routine-restart persistence (`STATE_DIR`):** when `STATE_DIR` (e.g., `/data` on Northflank) is mounted, `sessions.json` and `push-state.json` survive routine server restarts without adding a database. If `STATE_DIR` is unset, active sync sessions and push registrations stay purely in memory.
 
 ## 8. Phase 2 — `apps/web`
 
@@ -285,8 +282,8 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
   - Live train map: MapLibre with GTFS shapes in our own style, over a **self-hosted street
     map** (a Bay Area OpenStreetMap extract in one PMTiles file, so no third-party tile
     service sees visitors).
-  - Stop alarms that work while the tab is open.
-  - Offline mode (planned, [`docs/OFFLINE.md`](OFFLINE.md)). With no signal, departures, the
+  - Stop alarms (in-tab plus optional Web Push background alerts for installed PWAs via `/settings`).
+  - Offline mode (implemented, [`docs/OFFLINE.md`](OFFLINE.md)). With no signal, departures, the
     map, trip planning, and stop alarms keep working as labeled estimates from the schedule
     and the last live delays. Riders can save the street map for offline use.
   - Alerts banner, line badges, station pages, and a `/stations` list to browse them (A–Z,
@@ -330,14 +327,10 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
 - **Sync-flow UX:** settled in `docs/DESIGN.md` §11.2. It covers creating or joining by code
   or link, a waiting state, auto-plan when the second rider joins, a status banner, a merge
   diagram, and silent handling of small `ADJUSTED` shifts.
-- **Deploy (decided 2026-12-02):**
-  - **Web app:** Vercel (Hobby), on its `.vercel.app` address until the maintainer buys a
-    domain. Public from the start, labeled as a sample-data preview until the backend is wired
-    in. Setup is in `apps/web/README.md`. Live at https://tidebound-1.vercel.app since 2026-12-02.
-  - **Map tiles:** the 195 MB PMTiles file on Cloudflare R2 (range requests, no bandwidth
-    fees), on its `r2.dev` address for now. That address is rate-limited, so move it to a
-    custom domain with the site's.
-  - **Backend:** still open (Render or Fly). Vercel can't run the poller or `socket.io`.
+- **Deploy (live since 2026-12-03):**
+  - **Web app:** Vercel (`apps/web/README.md`), live at https://tidebound.org (with a sample-data preview mode whenever `NEXT_PUBLIC_API_URL` is unset).
+  - **Map tiles:** the PMTiles bay-area extract on Cloudflare R2 served via `map.tidebound.org` (range requests, no bandwidth fees).
+  - **Backend:** live on Northflank's free Sandbox (`apps/backend/README.md`), one always-on Node process with optional `/data` (`STATE_DIR`) persistent volume. Vercel can't run the poller or `socket.io`.
   - The map credits OpenStreetMap, as its license (ODbL) requires. Both the privacy policy and
     Terms of Service must exist before public launch (drafted 2026-12-02).
 - Playwright smoke tests.

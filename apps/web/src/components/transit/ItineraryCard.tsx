@@ -95,7 +95,7 @@ export function ItineraryCard({
         <div className={styles.warningsList}>
           {relevantWarnings.map((alert) => (
             <Link key={alert.id} href={`/alerts#${alert.id}`} className={styles.warningRow}>
-              <SignalGlyph tone="muted" size={10} />
+              <SignalGlyph tone="muted" shape="triangle" size={10} />
               <span className="type-small">{formatAlertHeadline(alert)}</span>
             </Link>
           ))}

@@ -20,11 +20,9 @@ with what really happens.
 
 These have a date attached, so do them first.
 
-- [ ] **Red and Green off all day, Sunday Dec 6** 🏠
-  - Departures, the planner, and the map shouldn't offer any Red or Green train that day.
-  - If T-29 has landed by then: both lines show as dashed ghosts with "No Red trains today"
-    and "No Green trains today".
-  - Pass if no Red or Green trains appear anywhere, and other lines look normal.
+- [x] **Red and Green off all day, Sunday Dec 6** 🏠 (2026-12-06)
+  - Verified live during the Dec 6 ride: Red showed as dashed closed corridor while Yellow served the SFO Wye and `Held (+7m)` triggered on a held train; no Red or Green trains ran and other lines looked normal.
+  - Both lines show as dashed ghosts with "No Red trains today" and "No Green trains today".
 - [ ] **New schedule before Jan 10, 2027** 🏠
   - The checked-in timetable runs out on 2027-01-10. The daily `Refresh schedule` GitHub job
     should land BART's next file on `main` by itself when BART posts it. Starting 7 days before
@@ -36,8 +34,8 @@ These have a date attached, so do them first.
   - Pass if a new file is on `main` before Jan 10. If BART hasn't posted one by early
     January, the app will show no scheduled trains after the 10th.
 - [ ] **Christmas (Dec 25) and New Year's Day run the Sunday timetable** 🏠
-  - Departures and the planner should show Sunday service. If T-29 has landed, the map
-    should show no closure marks: a holiday isn't a shutdown.
+  - Departures and the planner should show Sunday service, and the map should show no closure
+    marks: a holiday isn't a shutdown.
 
 ## Live departures
 
@@ -89,8 +87,8 @@ These have a date attached, so do them first.
     layovers (e.g. `R60-1`, `K30-2`, or terminals).
   - Pass if a train stalled ≥4 min at the same `nextStationId` gets the `Held (+Nm)` pill,
     critical ring, and `held-train` disruption mark while scheduled layovers show no held badge.
-    *(2026-12-05 note: live Fruitvale/Coliseum field check confirmed `Held (+8m)` and `Held (+9m)`
-    fired on held trains once downstream slip accumulated; layovers still to verify.)*
+    _(2026-12-05 note: live Fruitvale/Coliseum field check confirmed `Held (+8m)` and `Held (+9m)`
+    fired on held trains once downstream slip accumulated; layovers still to verify.)_
 - [ ] **Train crossing timing & station dwell alignment (`T-40` / `T-56`, `TRAIN-TRACKING.md`)** 🚆
   - Layers 1 & 2 are implemented (`1ad9ed0`, `a712eb8`, `98fa576`, plus Pass B `.gpx`/`.json` & `--align-logs`); `2026-12-05` `n = 1` Strava GPX baseline (`FTVL → CAST`) established step-down ATO (`68 → 48 → 34 mph`), `33–39 s` dwells, and ETD/GTFS-RT lag bounds. Pending `n > 1` validation rides (`DUBL → CIVC → DBRK → DUBL` and `MLBR ↔ SBRN`):
   - Ride both a padded straight corridor (e.g., Colma → Daly City) and a curved corridor (e.g.,
@@ -146,11 +144,11 @@ These have a date attached, so do them first.
 - [ ] **Locked screen and installed PWA Web Push** (`T-49`) 🚆
   - Repeat on iPhone Safari (added to Home Screen; Safari browser tab alone cannot receive iOS
     Web Push) and Android Chrome, each with the screen locked after tapping `"Enable & test"` on
-    `/alerts`, arming a stop alarm on `/map`, or joining a Train Sync.
+    `/settings`, arming a stop alarm on `/map`, or joining a Train Sync.
   - Pass if push notifications arrive on the lock screen and tapping the notification opens
     `/map?train=...` or `/sync/<code>`. Note any OS-specific delivery delay.
 
-## Disruptions on the map (after T-29 lands)
+## Disruptions on the map (`T-29`)
 
 See [`DISRUPTIONS.md`](DISRUPTIONS.md).
 

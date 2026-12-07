@@ -410,10 +410,11 @@
           <td class="state-done">
             Done (live BART feeds verified; <code>upcomingStops</code>,
             <code>DisruptionWatcher</code>, stuck-<code>"Leaving"</code> held-train detection,
-            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push, Train Sync v2
-            5-rider Host/check-in engine, <code>T-43</code> gzip/CORS/snapshot caching + weak
-            <code>ETag</code>/<code>304</code>, and <code>T-54</code>/<code>T-55</code> idle
-            auto-pause, 0-observer skip/lazy catch-up, &amp; tiered TTL cleanup)
+            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push +
+            <code>STATE_DIR</code> persistence, Train Sync v2 4-rider Host/check-in engine,
+            <code>T-43</code> gzip/CORS/snapshot caching + weak <code>ETag</code>/<code>304</code>,
+            and <code>T-54</code>/<code>T-55</code> idle auto-pause, 0-observer skip/lazy catch-up,
+            &amp; tiered TTL cleanup)
           </td>
           <td>Dec 6, 2026</td>
         </tr>
@@ -616,7 +617,7 @@
 ├── docs/                          PLAN.md, plan.html (this page), DESIGN.md, OFFLINE.md, design/, archive/
 ├── apps/
 │   ├── backend/                   Express + socket.io; single process, no external services
-│   ├── web/                       Phase 2 (Next.js App Router, UI design layer on fixtures)
+│   ├── web/                       Phase 2 (Next.js App Router web portal)
 │   └── mobile/                    Phase 3 (Expo), not yet created
 └── packages/
     ├── bart-config/               shared tsconfig, ESLint flat config, Prettier
@@ -642,8 +643,9 @@
     </li>
     <li>
       <strong>BART's scale makes "advanced" things cheap.</strong> About 50 stations, 40–60 active
-      trains, and roughly 4,400 trips a day mean that re-deriving every train position, re-checking
-      every transfer, and re-planning every sync session every 10 seconds are small loops.
+      trains, and 6,644 trips across all service calendars mean that re-deriving every train
+      position, re-checking every transfer, and re-planning every sync session every 10 seconds are
+      small loops.
     </li>
     <li>
       <strong>Clients never call BART directly.</strong> The server polls once every 10 seconds no
@@ -694,14 +696,14 @@
       Always serve the last good snapshot along with its age rather than an error.
     </li>
   </ul>
-  <h3>Dataset facts (feed v72, generated Sept 22, 2026)</h3>
+  <h3>Dataset facts (feed v72, generated Dec 3, 2026, <code>_v04</code>)</h3>
   <ul>
     <li>
       <strong>50 stations</strong>, keyed by BART's four-letter abbreviation (e.g.
       <code>EMBR</code>, <code>MCAR</code>).
     </li>
     <li>
-      <strong>Stops are platform-level:</strong> 105 platforms, each with a GTFS
+      <strong>Stops are platform-level:</strong> 109 platforms, each with a GTFS
       <code>stop_id</code> (e.g. <code>A10-1</code>) and a rider-facing platform code. No
       hand-curated mapping is needed. Live ETD platform numbers still override it during
       single-tracking and maintenance.
@@ -717,7 +719,7 @@
       realtime) plus two bus-bridge routes. These colors are the app's line palette.
     </li>
     <li>
-      <strong>Timetable:</strong> 11 service calendars and 4,417 trips (57,188 stop times), in
+      <strong>Timetable:</strong> 14 service calendars and 6,644 trips (81,020 stop times), in
       seconds since midnight of the service day (post-midnight values allowed). Service runs through
       <strong>Jan 10, 2027</strong>. The calendars are authoritative over <code>feed_info</code>'s
       stale end date.
@@ -862,12 +864,17 @@
       <code>sync:subscribe</code> or <code>GET</code>.
     </li>
     <li>
-      <strong>Planned for Phase 2:</strong> add <code>upcomingStops</code> to train payloads (<code
-        >GET /v1/trains/:tripId</code
-      >, <code>train:position</code>) for stop alarms. <code>bart-math</code>'s
-      <code>resolveTripSchedule</code> already computes the times.
+      <strong>Web Push (<code>/v1/push/*</code>):</strong> <code>WebPushService</code> stores
+      VAPID-subscribed browser/PWA endpoints (4h max TTL, capped at 15 per sync room) for stop-alarm
+      delay/fire/cancel alerts and Train Sync updates.
     </li>
-    <li><strong>Accepted tradeoff:</strong> a restart drops active sync sessions.</li>
+    <li>
+      <strong>Routine-restart persistence (<code>STATE_DIR</code>):</strong> when
+      <code>STATE_DIR</code> (e.g., <code>/data</code> on Northflank) is mounted,
+      <code>sessions.json</code> and <code>push-state.json</code> survive routine server restarts
+      without adding a database. If <code>STATE_DIR</code> is unset, active sync sessions and push
+      registrations stay purely in memory.
+    </li>
   </ul>
 
   <h2>8. Phase 2 — web portal</h2>
@@ -883,11 +890,14 @@
           <strong>self-hosted street map</strong> (a Bay Area OpenStreetMap extract in one PMTiles
           file, so no third-party tile service sees visitors).
         </li>
-        <li>Stop alarms that work while the tab is open.</li>
         <li>
-          Offline mode (planned, <code>docs/OFFLINE.md</code>). With no signal, departures, the map,
-          trip planning, and stop alarms keep working as labeled estimates from the schedule and the
-          last live delays. Riders can save the street map for offline use.
+          Stop alarms (in-tab plus optional Web Push background alerts for installed PWAs via
+          <code>/settings</code>).
+        </li>
+        <li>
+          Offline mode (implemented, <code>docs/OFFLINE.md</code>). With no signal, departures, the
+          map, trip planning, and stop alarms keep working as labeled estimates from the schedule
+          and the last live delays. Riders can save the street map for offline use.
         </li>
         <li>
           Alerts banner, line badges, station pages, and a <code>/stations</code> list to browse
@@ -958,22 +968,22 @@
       status banner, a merge diagram, and silent handling of small <code>ADJUSTED</code> shifts.
     </li>
     <li>
-      <strong>Deploy (decided 2026-12-02):</strong>
+      <strong>Deploy (live since Dec 3, 2026):</strong>
       <ul>
         <li>
-          <strong>Web app:</strong> Vercel (Hobby), on its <code>.vercel.app</code> address until
-          the maintainer buys a domain. Public from the start, labeled as a sample-data preview
-          until the backend is wired in. Setup is in <code>apps/web/README.md</code>. Live at
-          <a href="https://tidebound-1.vercel.app">tidebound-1.vercel.app</a> since Dec 2, 2026.
+          <strong>Web app:</strong> Vercel (<code>apps/web/README.md</code>), live at
+          <a href="https://tidebound.org">tidebound.org</a> (with a sample-data preview mode
+          whenever <code>NEXT_PUBLIC_API_URL</code> is unset).
         </li>
         <li>
-          <strong>Map tiles:</strong> the 195 MB PMTiles file on Cloudflare R2 (range requests, no
-          bandwidth fees), on its <code>r2.dev</code> address for now. That address is rate-limited,
-          so move it to a custom domain with the site's.
+          <strong>Map tiles:</strong> the PMTiles bay-area extract on Cloudflare R2 served via
+          <code>map.tidebound.org</code> (range requests, no bandwidth fees).
         </li>
         <li>
-          <strong>Backend:</strong> still open (Render or Fly). Vercel can't run the poller or
-          <code>socket.io</code>.
+          <strong>Backend:</strong> live on Northflank's free Sandbox
+          (<code>apps/backend/README.md</code>), one always-on Node process with optional
+          <code>/data</code> (<code>STATE_DIR</code>) persistent volume. Vercel can't run the poller
+          or <code>socket.io</code>.
         </li>
         <li>
           The map credits OpenStreetMap, as its license (ODbL) requires. Both the privacy policy and

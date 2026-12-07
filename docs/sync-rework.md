@@ -4,7 +4,7 @@
 **Date:** 2026-12-04  
 **Scope:** `packages/bart-math`, `packages/bart-ui`, `apps/backend`, `apps/web`
 
-Train Sync is Tidebound's flagship feature: friends starting from different BART stations meet cleanly on the same train or transfer station, with live re-planning when trains shift or break. This spec reworks Train Sync to handle real-world edge cases cleanly: service cutoffs, bus bridges, mid-trip edits, live 1-tap check-ins, 3–5 rider groups, host controls & change requests, join-code previews, and "went dark" recovery.
+Train Sync is Tidebound's flagship feature: friends starting from different BART stations meet cleanly on the same train or transfer station, with live re-planning when trains shift or break. This spec reworks Train Sync to handle real-world edge cases cleanly: service cutoffs, bus bridges, mid-trip edits, live 1-tap check-ins, 3–4 rider groups, host controls & change requests, join-code previews, and "went dark" recovery.
 
 ---
 
@@ -375,7 +375,7 @@ Whether entering a 6-character code on `/sync` (`SyncHomeView.tsx`) or opening `
 
 - Once 6 valid code characters are entered, debounce **200 ms** and call `GET /v1/sync/:code`.
 - Render a compact **Room Preview card** inline under the code input (and above the join form on `/sync/[code]`):
-  - **Who's already in:** e.g., `Alex (Host · Fremont) · Maya (Hayward)` with a `2 / 5` capacity badge.
+  - **Who's already in:** e.g., `Alex (Host · Fremont) · Maya (Hayward)` with a `2 / 4` capacity badge.
   - **Final destination:** e.g., `→ Embarcadero` _(or `Meeting on train / transfer station` when unset)_.
   - **Room state summary:** `Waiting to plan` · `Planned · meet at MacArthur at 8:42 AM` · `In progress · 1 on board`.
   - **Pre-join compatibility check:** Runs §1.1 check against the joiner's selected station & the room's destination so any closed station or missing corridor warning appears _before_ pressing **Join sync**.
@@ -454,7 +454,7 @@ Each slice can land and pass `pnpm check` independently:
 
 Verification requirements across slices:
 
-- Synthetic unit tests in `bart-math` (closed station, no A→B direction, GTFS bus bridge + emergency bridge block/redirect, 3–5 rider convergence, `lockedTrip`, dynamic rollback, went-dark fallback) and `apps/backend` (every endpoint, `riderToken` authorization checks, Host kick/succession/lock/end/nudge/requests, 10s auto-miss loop, state persistence across restart).
+- Synthetic unit tests in `bart-math` (closed station, no A→B direction, GTFS bus bridge + emergency bridge block/redirect, 3–4 rider convergence, `lockedTrip`, dynamic rollback, went-dark fallback) and `apps/backend` (every endpoint, `riderToken` authorization checks, Host kick/succession/lock/end/nudge/requests, 10s auto-miss loop, state persistence across restart).
 - Real-world BART verification checklist entries added to `docs/REAL-WORLD.md` (missed train auto-detection timing against live BART ETD disappearance, late-night last-train went-dark transition, Transbay Tube check-in queue replay).
 
 ---
@@ -465,8 +465,8 @@ Verification requirements across slices:
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1. Unplanned emergency bus bridges**      | Block creating/joining inside an unscheduled bridge gap, show rough estimated bridge time for context, and provide a 1-tap button to start/join at the far rail station after the bus.          |
 | **2. Auto-miss at live departure `+2 min`** | Hold in `ASSUMED_MISSED` (60–90 s grace window with standby plan ready) before switching everyone; tapping `"I actually made it"` dynamically locks `BOARDED` and rolls the group back cleanly. |
-| **3. Group rider cap**                      | Cap at **4 riders** (`MAX_RIDERS_PER_SYNC_SESSION = 4`), with compact mobile track spacing on `MergeDiagram`.                                                                  |
-| **4. Extra features (§8)**                  | Two-phase `On time` / `Catch next train` toggle (`> 10m` out, 30s cooldown & live auto-reset), 1-tap Car Picker in `Boarded`, and `Return Sync`.                                                            |
+| **3. Group rider cap**                      | Cap at **4 riders** (`MAX_RIDERS_PER_SYNC_SESSION = 4`), with compact mobile track spacing on `MergeDiagram`.                                                                                   |
+| **4. Extra features (§8)**                  | Two-phase `On time` / `Catch next train` toggle (`> 10m` out, 30s cooldown & live auto-reset), 1-tap Car Picker in `Boarded`, and `Return Sync`.                                                |
 | **5. Host / organizer controls (§6)**       | Creator is visible `Host`; Host-only destination/lock/end/kick/succession/nudge + rider change requests with live impact preview, secured with invisible per-device ephemeral `riderToken`.     |
 
 ---

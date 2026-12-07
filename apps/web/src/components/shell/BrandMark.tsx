@@ -17,7 +17,7 @@ export function BrandMark({ variant = "auto", size = 24, className = "" }: Brand
     variant === "auto"
       ? size < 24
         ? resolvedTheme === "light"
-          ? "app-icon"
+          ? "mono"
           : "color"
         : resolvedTheme === "light"
           ? "app-icon"

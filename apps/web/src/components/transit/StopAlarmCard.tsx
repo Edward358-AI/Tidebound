@@ -98,7 +98,11 @@ export function StopAlarmCard({
   );
   const resolvedStopId = selectedStop?.stationId ?? selectedStopId;
 
-  const baseArrivalSec = selectedStop?.arrivalSec ?? 18 * 3600 + 17 * 60;
+  const alarmForStop =
+    existingAlarm && existingAlarm.stationId === resolvedStopId ? existingAlarm : null;
+  const baseArrivalSec = alarmForStop
+    ? alarmForStop.arrivalSec
+    : (selectedStop?.arrivalSec ?? 18 * 3600 + 17 * 60);
   const arrivalSec = baseArrivalSec + simulatedShiftSec;
   const isArmed = Boolean(existingAlarm);
   const isPreview = previewDelayShiftSec !== undefined || previewState !== undefined;
@@ -118,7 +122,12 @@ export function StopAlarmCard({
       })),
     [arrivalSec, nowSec],
   );
-  const movedByDelay = simulatedShiftSec >= 60;
+  const liveShiftSec =
+    simulatedShiftSec === 0 && alarmForStop?.movedFromSec != null
+      ? alarmSec - alarmForStop.movedFromSec
+      : 0;
+  const movedByDelay = simulatedShiftSec >= 60 || Math.abs(liveShiftSec) >= 60;
+  const alarmTriggerKey = `${simulatedShiftSec}:${alarmForStop?.movedFromSec ?? ""}:${alarmSec}`;
   const showPreviewDelayButton = SAMPLE_DATA_ONLY || previewDelayShiftSec !== undefined;
 
   const handleArm = () => {
@@ -240,7 +249,7 @@ export function StopAlarmCard({
           ) : (
             <>
               Alarm at{" "}
-              <ChangedValue changed={movedByDelay} triggerKey={simulatedShiftSec}>
+              <ChangedValue changed={movedByDelay} triggerKey={alarmTriggerKey}>
                 {timePrefix}
                 {formatClockTime(alarmSec)}
               </ChangedValue>
@@ -253,8 +262,11 @@ export function StopAlarmCard({
         </p>
         {movedByDelay && resolvedLead !== null && (
           <p className="type-small" style={{ color: "var(--signal-attention)" }}>
-            Train running {Math.round(simulatedShiftSec / 60)} min late. Alarm moved to{" "}
-            {formatClockTime(alarmSec)}.
+            {simulatedShiftSec >= 60
+              ? `Train running ${Math.round(simulatedShiftSec / 60)} min late. Alarm moved to ${formatClockTime(alarmSec)}.`
+              : liveShiftSec >= 60
+                ? `Train running ${Math.max(1, Math.round(((alarmForStop?.delaySec ?? 0) >= 60 ? (alarmForStop?.delaySec ?? liveShiftSec) : liveShiftSec) / 60))} min late. Alarm moved to ${formatClockTime(alarmSec)}.`
+                : `Train running earlier. Alarm moved to ${formatClockTime(alarmSec)}.`}
           </p>
         )}
       </div>
