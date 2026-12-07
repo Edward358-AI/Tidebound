@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MapView } from "@/components/pages/MapView";
@@ -19,6 +19,8 @@ const updateStopAlarmMock = vi.fn();
 const cancelStopAlarmMock = vi.fn();
 const registerAlarmPushMock = vi.fn(async () => ({ id: "push-reg-1" }));
 const unregisterAlarmPushMock = vi.fn(async () => undefined);
+const showToastMock = vi.fn();
+const dismissToastMock = vi.fn();
 let lastMapCanvasProps: {
   selectedTripId: string | null;
   selectedTrain?: TrackedTrain | null;
@@ -118,6 +120,8 @@ vi.mock("@/lib/preferences", () => ({
     armStopAlarm: armStopAlarmMock,
     updateStopAlarm: updateStopAlarmMock,
     cancelStopAlarm: cancelStopAlarmMock,
+    showToast: showToastMock,
+    dismissToast: dismissToastMock,
     defaultAlarmLeadMin: 2 as const,
     notificationPrefs: {
       enabled: false,
@@ -207,6 +211,8 @@ describe("MapView micro-location card copy", () => {
     cancelStopAlarmMock.mockReset();
     registerAlarmPushMock.mockClear();
     unregisterAlarmPushMock.mockClear();
+    showToastMock.mockReset();
+    dismissToastMock.mockReset();
     lastMapCanvasProps = null;
   });
 
@@ -575,5 +581,214 @@ describe("MapView micro-location card copy", () => {
     fireEvent.click(armedBell);
     expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
     expect(unregisterAlarmPushMock).toHaveBeenCalledWith({ id: "push-1", tripId: "T-MICRO" });
+  });
+
+  it("filters passed stops before nextStationId, collapses to 3 stops by default with expand toggle, removes redundant Set stop alarm/Next lines, and moves Follow train to header (T-33)", () => {
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      status: "IN_TRANSIT",
+      previousStationId: "FTVL",
+      nextStationId: "COLS",
+      nextPlatformCode: "1",
+      upcomingStops: [
+        {
+          stationId: "FTVL",
+          arrivalSec: 36_000,
+          scheduledArrivalSec: 35_040,
+          delaySec: 960,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "COLS",
+          arrivalSec: 36_180,
+          scheduledArrivalSec: 35_220,
+          delaySec: 960,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "SANL",
+          arrivalSec: 36_420,
+          scheduledArrivalSec: 35_460,
+          delaySec: 960,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "BAYF",
+          arrivalSec: 36_660,
+          scheduledArrivalSec: 35_700,
+          delaySec: 960,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "HAYW",
+          arrivalSec: 36_900,
+          scheduledArrivalSec: 36_000,
+          delaySec: 900,
+          platformCode: "1",
+          skipped: false,
+        },
+      ],
+    });
+
+    render(<MapView />);
+
+    const upcomingSection = screen.getAllByRole("region", { name: "Upcoming stops" })[0]!;
+    // Passed stop FTVL excluded; count is 4 stops (COLS, SANL, BAYF, HAYW), collapsed to 3.
+    expect(within(upcomingSection).queryByText("Fruitvale")).toBeNull();
+    expect(within(upcomingSection).getByText("4 stops")).toBeTruthy();
+    expect(within(upcomingSection).getByText("Coliseum")).toBeTruthy();
+    expect(within(upcomingSection).getByText("San Leandro")).toBeTruthy();
+    expect(within(upcomingSection).getByText("Bay Fair")).toBeTruthy();
+    expect(within(upcomingSection).queryByText("Hayward")).toBeNull();
+
+    // Redundant Set stop alarm button and Next: line are removed
+    expect(screen.queryByRole("button", { name: "Set stop alarm" })).toBeNull();
+    expect(screen.queryByText(/^Next:/)).toBeNull();
+
+    // Follow train sits in the train card top header alongside Toward Antioch
+    const followBtn = screen.getAllByRole("button", { name: "Follow train" })[0]!;
+    expect(followBtn.closest("[data-testid='train-card-header']")?.textContent).toContain(
+      "Toward Antioch",
+    );
+
+    // Expand reveals 4th stop, collapse returns to 3
+    fireEvent.click(screen.getAllByRole("button", { name: "Show all 4 stops" })[0]!);
+    expect(within(upcomingSection).getByText("Hayward")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Show fewer" })[0]!);
+    expect(within(upcomingSection).queryByText("Hayward")).toBeNull();
+  });
+
+  it("shows Alarm set for N min toast with Change modal that modifies/deletes alarm, disables expired leads live, and auto-closes on window expiry (T-33)", () => {
+    mockNowMs = new Date("2026-12-06T10:00:00").getTime(); // 36,000s
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      nextStationId: "19TH",
+      upcomingStops: [
+        {
+          stationId: "19TH",
+          arrivalSec: 36_120,
+          scheduledArrivalSec: 36_120,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "MCAR",
+          arrivalSec: 36_320, // 320s ahead => 5 min valid initially
+          scheduledArrivalSec: 36_320,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+      ],
+    });
+
+    const { rerender } = render(<MapView />);
+
+    // 1-tap bell fires toast with lead time and Change action
+    fireEvent.click(screen.getAllByRole("button", { name: "Set stop alarm for MacArthur" })[0]!);
+    expect(showToastMock).toHaveBeenCalledWith(
+      "Alarm set for 2 min before MacArthur",
+      expect.objectContaining({
+        actionLabel: "Change",
+        onAction: expect.any(Function),
+      }),
+    );
+
+    // Arm alarm in store & click toast Change action to open modal
+    mockStopAlarms = [
+      {
+        id: "alarm-mcar",
+        tripId: "T-MICRO",
+        lineId: "yellow",
+        headsign: "Antioch",
+        stationId: "MCAR",
+        leadMinutes: 2,
+        arrivalSec: 36_320,
+        delaySec: 0,
+        alarmSec: 36_200,
+        createdAtMs: mockNowMs,
+        pushRegistrationId: "push-mcar",
+        state: "ARMED",
+      },
+    ];
+    rerender(<MapView />);
+
+    const toastOpts = showToastMock.mock.calls[0]?.[1] as { onAction?: () => void };
+    act(() => {
+      toastOpts.onAction?.();
+    });
+    expect(dismissToastMock).toHaveBeenCalled();
+
+    const dialog = screen.getByRole("dialog", { name: "Change stop alarm" });
+    const fiveMinBtn = within(dialog).getByRole("tab", { name: "5 min" }) as HTMLButtonElement;
+    expect(fiveMinBtn.disabled).toBe(false);
+
+    // Modifying lead time to 5 min updates store alarm
+    fireEvent.click(fiveMinBtn);
+    expect(armStopAlarmMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tripId: "T-MICRO",
+        stationId: "MCAR",
+        leadMinutes: 5,
+        alarmSec: 36_020,
+      }),
+    );
+
+    // Advance time to 10:00:30 (MCAR is 290s away < 300s): 5 min disables dynamically while 2 min stays enabled
+    mockNowMs = new Date("2026-12-06T10:00:30").getTime();
+    rerender(<MapView />);
+    expect((within(dialog).getByRole("tab", { name: "5 min" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((within(dialog).getByRole("tab", { name: "2 min" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    // Advance time to 10:04:40 (MCAR is 40s away < 60s min lead): modal auto-closes, cancels alarm, shows window passed toast
+    showToastMock.mockReset();
+    mockNowMs = new Date("2026-12-06T10:04:40").getTime();
+    rerender(<MapView />);
+    expect(screen.queryByRole("dialog", { name: "Change stop alarm" })).toBeNull();
+    expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
+    expect(unregisterAlarmPushMock).toHaveBeenCalledWith({ id: "push-mcar", tripId: "T-MICRO" });
+    expect(showToastMock).toHaveBeenCalledWith("Alarm window passed for MacArthur");
+
+    // Re-open with valid window & test manual delete
+    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockStopAlarms = [];
+    showToastMock.mockReset();
+    cancelStopAlarmMock.mockReset();
+    rerender(<MapView />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Set stop alarm for MacArthur" })[0]!);
+    mockStopAlarms = [
+      {
+        id: "alarm-mcar",
+        tripId: "T-MICRO",
+        lineId: "yellow",
+        headsign: "Antioch",
+        stationId: "MCAR",
+        leadMinutes: 2,
+        arrivalSec: 36_320,
+        delaySec: 0,
+        alarmSec: 36_200,
+        createdAtMs: mockNowMs,
+        pushRegistrationId: "push-mcar",
+        state: "ARMED",
+      },
+    ];
+    rerender(<MapView />);
+    const toastOpts2 = showToastMock.mock.calls[0]?.[1] as { onAction?: () => void };
+    act(() => {
+      toastOpts2.onAction?.();
+    });
+    const dialog2 = screen.getByRole("dialog", { name: "Change stop alarm" });
+    fireEvent.click(within(dialog2).getByRole("button", { name: "Delete alarm" }));
+    expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
+    expect(screen.queryByRole("dialog", { name: "Change stop alarm" })).toBeNull();
   });
 });

@@ -376,8 +376,19 @@
 
 .trainCardTop {
   display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.trainCardHeading {
+  display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  flex: 1 1 170px;
 }
 
 .trainCardTopRow {
@@ -385,6 +396,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.trainHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.headerFollowBtn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 .heldBadge {
@@ -731,20 +758,17 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 210px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 
 .upcomingRow {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 4px 2px;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 4px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -767,16 +791,78 @@
 .upcomingStopInfo {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .upcomingMeta {
   color: var(--text-2);
+  line-height: 1.35;
 }
 
 .upcomingTime {
   color: var(--text-1);
   white-space: nowrap;
+}
+
+.upcomingToggleBtn {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upcomingToggleBtn:hover {
+  color: var(--text-1);
+}
+
+.alarmScrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background-color: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.alarmDialog {
+  width: 100%;
+  max-width: 420px;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.alarmDialogHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.alarmDialogField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alarmDialogActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .upcomingBellBtn {

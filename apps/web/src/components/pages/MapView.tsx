@@ -38,6 +38,7 @@ import { StopAlarmCard } from "@/components/transit/StopAlarmCard";
 import { Button, IconButton } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { ApiError, getSyncSession } from "@/lib/api";
 import {
   getStationName,
@@ -80,7 +81,12 @@ import { useActiveSync, useClockNowMs, usePreferences } from "@/lib/preferences"
 import { registerAlarmPush, unregisterAlarmPush } from "@/lib/push";
 import { subscribeSyncSession } from "@/lib/realtime";
 import { resolveMapSheetSnap, type MapSheetSnap } from "@/lib/sheet-drag";
-import { resolveAvailableLeadMinutes } from "@/lib/stop-alarm-logic";
+import {
+  isStopAlarmLeadSelectable,
+  resolveAvailableLeadMinutes,
+  STOP_ALARM_LEAD_OPTIONS,
+  type StopAlarmLeadMinutes,
+} from "@/lib/stop-alarm-logic";
 import { readStoredRiderId } from "@/lib/sync-storage";
 import { TRAIN_ARROW_PATH } from "@/lib/train-arrow";
 import type { SyncSession, TrackedTrain, UpcomingStop } from "@/lib/types";
@@ -126,6 +132,8 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     armStopAlarm,
     updateStopAlarm,
     cancelStopAlarm,
+    showToast,
+    dismissToast,
     defaultAlarmLeadMin = 2,
     notificationPrefs,
   } = usePreferences();
@@ -142,6 +150,11 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
   );
   const [showList, setShowList] = useState(false);
   const [showAlarm, setShowAlarm] = useState(false);
+  const [showAllUpcomingStops, setShowAllUpcomingStops] = useState(false);
+  const [editingAlarmTarget, setEditingAlarmTarget] = useState<{
+    tripId: string;
+    stationId: StationId;
+  } | null>(null);
   const [showDisruptionsMenu, setShowDisruptionsMenu] = useState(false);
   const [focusDisruptionReq, setFocusDisruptionReq] = useState<{
     id: string;
@@ -545,6 +558,10 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     [],
   );
 
+  useEffect(() => {
+    setShowAllUpcomingStops(false);
+  }, [selectedTripId]);
+
   const handleViewportChange = (viewport: MapViewportState) => {
     viewportRef.current = viewport;
     if (!stateRestored) return;
@@ -586,6 +603,73 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     }
     return detail ?? fromAll;
   }, [allTrains, detailedTrain, liveTrainSocket, selectedTripId]);
+
+  const nowSec = !SAMPLE_DATA_ONLY && nowMs > 0 ? toServiceClock(new Date(nowMs)).timeSec : null;
+  const editingAlarm = useMemo(
+    () =>
+      editingAlarmTarget
+        ? (stopAlarms.find(
+            (a) =>
+              a.tripId === editingAlarmTarget.tripId &&
+              a.stationId === editingAlarmTarget.stationId &&
+              a.state === "ARMED",
+          ) ?? null)
+        : null,
+    [editingAlarmTarget, stopAlarms],
+  );
+  const editingModalTrain = useMemo(() => {
+    if (!editingAlarmTarget) return null;
+    if (selectedTrain?.tripId === editingAlarmTarget.tripId) return selectedTrain;
+    return mapTrains.find((t) => t.tripId === editingAlarmTarget.tripId) ?? null;
+  }, [editingAlarmTarget, mapTrains, selectedTrain]);
+  const editingModalStop = useMemo(
+    () =>
+      editingAlarmTarget && editingModalTrain
+        ? (editingModalTrain.upcomingStops.find(
+            (s) => s.stationId === editingAlarmTarget.stationId,
+          ) ?? null)
+        : null,
+    [editingAlarmTarget, editingModalTrain],
+  );
+  const editingModalArrivalSec = editingModalStop?.arrivalSec ?? editingAlarm?.arrivalSec ?? 0;
+
+  useEffect(() => {
+    if (!editingAlarmTarget) return;
+    if (!editingAlarm) {
+      setEditingAlarmTarget(null);
+      return;
+    }
+    const windowPassed =
+      Boolean(editingModalStop?.skipped) ||
+      (nowSec !== null && resolveAvailableLeadMinutes(editingModalArrivalSec, 1, nowSec) === null);
+    if (!windowPassed) return;
+    cancelStopAlarm?.(editingAlarmTarget.tripId);
+    if (!SAMPLE_DATA_ONLY) {
+      void unregisterAlarmPush({
+        id: editingAlarm.pushRegistrationId,
+        tripId: editingAlarmTarget.tripId,
+      });
+    }
+    setEditingAlarmTarget(null);
+    showToast?.(`Alarm window passed for ${getStationName(editingAlarmTarget.stationId)}`);
+  }, [
+    cancelStopAlarm,
+    editingAlarm,
+    editingAlarmTarget,
+    editingModalArrivalSec,
+    editingModalStop?.skipped,
+    nowSec,
+    showToast,
+  ]);
+
+  useEffect(() => {
+    if (!editingAlarm || !editingAlarmTarget) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setEditingAlarmTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editingAlarm, editingAlarmTarget]);
 
   const { departures: nextStationDepartures } = useLiveDepartures(
     selectedTrain?.nextStationId ?? "",
@@ -906,29 +990,20 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     );
   };
 
-  const handleToggleQuickStopAlarm = (
-    train: TrackedTrain,
-    stop: UpcomingStop,
-    nowSec: number | null,
+  const armQuickStopAlarm = (
+    trainMeta: Pick<TrackedTrain, "tripId" | "lineId" | "headsign" | "delaySec">,
+    stop: { stationId: StationId; arrivalSec: number; delaySec?: number },
+    leadMinutes: StopAlarmLeadMinutes,
+    options?: { previousPushId?: string; toast?: boolean },
   ) => {
-    const existing = stopAlarms.find((a) => a.tripId === train.tripId);
-    if (existing?.stationId === stop.stationId && existing.state !== "CANCELED") {
-      cancelStopAlarm?.(train.tripId);
-      if (!SAMPLE_DATA_ONLY) {
-        void unregisterAlarmPush({ id: existing.pushRegistrationId, tripId: train.tripId });
-      }
-      return;
+    if (options?.previousPushId && !SAMPLE_DATA_ONLY) {
+      void unregisterAlarmPush({ id: options.previousPushId, tripId: trainMeta.tripId });
     }
-    const leadMinutes = resolveAvailableLeadMinutes(stop.arrivalSec, defaultAlarmLeadMin, nowSec);
-    if (leadMinutes === null) return;
-    if (existing?.pushRegistrationId && !SAMPLE_DATA_ONLY) {
-      void unregisterAlarmPush({ id: existing.pushRegistrationId, tripId: train.tripId });
-    }
-    const delaySec = stop.delaySec ?? train.delaySec;
+    const delaySec = stop.delaySec ?? trainMeta.delaySec;
     armStopAlarm?.({
-      tripId: train.tripId,
-      lineId: train.lineId,
-      headsign: train.headsign,
+      tripId: trainMeta.tripId,
+      lineId: trainMeta.lineId,
+      headsign: trainMeta.headsign,
       stationId: stop.stationId,
       leadMinutes,
       arrivalSec: stop.arrivalSec,
@@ -938,20 +1013,53 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     if (!SAMPLE_DATA_ONLY && notificationPrefs?.enabled && notificationPrefs?.stopAlarms) {
       void registerAlarmPush(
         {
-          tripId: train.tripId,
+          tripId: trainMeta.tripId,
           stationId: stop.stationId,
           leadMinutes,
-          lineId: train.lineId,
-          headsign: train.headsign,
+          lineId: trainMeta.lineId,
+          headsign: trainMeta.headsign,
           arrivalSec: stop.arrivalSec,
         },
         { requestPermission: false },
       ).then((reg) => {
         if (reg) {
-          updateStopAlarm?.(train.tripId, (cur) => ({ ...cur, pushRegistrationId: reg.id }));
+          updateStopAlarm?.(trainMeta.tripId, (cur) => ({ ...cur, pushRegistrationId: reg.id }));
         }
       });
     }
+    if (options?.toast) {
+      showToast?.(`Alarm set for ${leadMinutes} min before ${getStationName(stop.stationId)}`, {
+        durationMs: 5000,
+        actionLabel: "Change",
+        onAction: () => {
+          dismissToast?.();
+          setEditingAlarmTarget({ tripId: trainMeta.tripId, stationId: stop.stationId });
+        },
+      });
+    }
+  };
+
+  const handleToggleQuickStopAlarm = (train: TrackedTrain, stop: UpcomingStop) => {
+    const existing = stopAlarms.find((a) => a.tripId === train.tripId);
+    if (existing?.stationId === stop.stationId && existing.state !== "CANCELED") {
+      cancelStopAlarm?.(train.tripId);
+      if (!SAMPLE_DATA_ONLY) {
+        void unregisterAlarmPush({ id: existing.pushRegistrationId, tripId: train.tripId });
+      }
+      if (
+        editingAlarmTarget?.tripId === train.tripId &&
+        editingAlarmTarget.stationId === stop.stationId
+      ) {
+        setEditingAlarmTarget(null);
+      }
+      return;
+    }
+    const leadMinutes = resolveAvailableLeadMinutes(stop.arrivalSec, defaultAlarmLeadMin, nowSec);
+    if (leadMinutes === null) return;
+    armQuickStopAlarm(train, stop, leadMinutes, {
+      previousPushId: existing?.pushRegistrationId,
+      toast: true,
+    });
   };
 
   const renderSelectedTrainCard = (alarmRef?: RefObject<HTMLDivElement | null>) => {
@@ -963,14 +1071,24 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       );
     }
     const isFollowing = followedTripId === selectedTrain.tripId;
-    const nowSec = !SAMPLE_DATA_ONLY && nowMs > 0 ? toServiceClock(new Date(nowMs)).timeSec : null;
     const existingAlarm = stopAlarms.find((a) => a.tripId === selectedTrain.tripId) ?? null;
     const lineColor = getLineColor(
       selectedTrain.lineId,
       lineById.get(selectedTrain.lineId)?.color ?? "var(--text-1)",
       resolvedTheme,
     );
-    const activeUpcomingCount = selectedTrain.upcomingStops.filter((s) => !s.skipped).length;
+    const nextIdxInUpcoming = selectedTrain.upcomingStops.findIndex(
+      (s) => s.stationId === selectedTrain.nextStationId,
+    );
+    const futureUpcomingStops =
+      nextIdxInUpcoming > 0
+        ? selectedTrain.upcomingStops.slice(nextIdxInUpcoming)
+        : selectedTrain.upcomingStops;
+    const visibleUpcomingStops =
+      futureUpcomingStops.length > 3 && !showAllUpcomingStops
+        ? futureUpcomingStops.slice(0, 3)
+        : futureUpcomingStops;
+    const activeUpcomingCount = futureUpcomingStops.filter((s) => !s.skipped).length;
     const heldLabel = trainHeldText(selectedTrain);
     const delayLabel = formatDelay(selectedTrain.delaySec);
     const etaMin = Math.max(1, Math.round(selectedTrain.etaNextSec / 60));
@@ -1001,12 +1119,45 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
 
     return (
       <div className={styles.trainCard}>
-        <div className={styles.trainCardTop}>
-          <div className={styles.trainCardTopRow}>
-            <LineTag lineId={selectedTrain.lineId} variant="full" />
-            {heldLabel && <span className={styles.heldBadge}>{heldLabel}</span>}
+        <div className={styles.trainCardTop} data-testid="train-card-header">
+          <div className={styles.trainCardHeading}>
+            <div className={styles.trainCardTopRow}>
+              <LineTag lineId={selectedTrain.lineId} variant="full" />
+              {heldLabel && <span className={styles.heldBadge}>{heldLabel}</span>}
+            </div>
+            <span className="type-subheading">Toward {selectedTrain.headsign}</span>
           </div>
-          <span className="type-subheading">Toward {selectedTrain.headsign}</span>
+          <div className={styles.trainHeaderActions}>
+            {isFollowing ? (
+              <>
+                <Button variant="primary" className={styles.headerFollowBtn} disabled>
+                  Following
+                </Button>
+                <Button
+                  variant="quiet"
+                  className={styles.headerFollowBtn}
+                  onClick={() => {
+                    setFollowedTripId(null);
+                    setResetZoomNonce((n) => n + 1);
+                    setSelectedTripId(null);
+                    setShowAlarm(false);
+                    setSheetSnap("peek");
+                    if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
+                  }}
+                >
+                  Stop following
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                className={styles.headerFollowBtn}
+                onClick={() => setFollowedTripId(selectedTrain.tripId)}
+              >
+                Follow train
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className={styles.trainMeta}>
@@ -1030,13 +1181,14 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                 .join(", ")}
             </p>
           )}
-          {!(selectedTrain.status === "AT_STATION" && selectedTrain.etaNextSec === 0) && (
-            <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
-              Next: {getStationName(selectedTrain.nextStationId)} in{" "}
-              {`${selectedTrainEstimated ? "~" : ""}${etaMin} min`}, Platform{" "}
-              {effectiveNextPlatform}
-            </p>
-          )}
+          {futureUpcomingStops.length === 0 &&
+            !(selectedTrain.status === "AT_STATION" && selectedTrain.etaNextSec === 0) && (
+              <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                Next: {getStationName(selectedTrain.nextStationId)} in{" "}
+                {`${selectedTrainEstimated ? "~" : ""}${etaMin} min`}, Platform{" "}
+                {effectiveNextPlatform}
+              </p>
+            )}
           {nextPlatformChanged && (
             <p className="type-small">
               <span
@@ -1070,7 +1222,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
           )}
         </div>
 
-        {selectedTrain.upcomingStops.length > 0 && (
+        {futureUpcomingStops.length > 0 && (
           <section className={styles.upcomingSection} aria-label="Upcoming stops">
             <div className={styles.upcomingHeader}>
               <span className="type-small-strong">Upcoming stops</span>
@@ -1080,9 +1232,13 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               </span>
             </div>
             <ol className={styles.upcomingList}>
-              {selectedTrain.upcomingStops.map((stop, idx) => {
+              {visibleUpcomingStops.map((stop, idx) => {
                 const stationName = getStationName(stop.stationId);
                 const delayMin = !stop.skipped ? Math.floor((stop.delaySec ?? 0) / 60) : 0;
+                const rowPlatform =
+                  idx === 0 && stop.stationId === selectedTrain.nextStationId
+                    ? effectiveNextPlatform || stop.platformCode
+                    : stop.platformCode;
                 const isArmed =
                   !stop.skipped &&
                   existingAlarm?.stationId === stop.stationId &&
@@ -1109,8 +1265,8 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                     <div className={styles.upcomingStopInfo}>
                       <span className="type-small-strong">{stationName}</span>
                       <span className={`${styles.upcomingMeta} type-micro tnum`}>
-                        {stop.platformCode ? `Platform ${stop.platformCode}` : ""}
-                        {stop.skipped ? `${stop.platformCode ? " · " : ""}Skipped` : ""}
+                        {rowPlatform ? `Platform ${rowPlatform}` : ""}
+                        {stop.skipped ? `${rowPlatform ? " · " : ""}Skipped` : ""}
                         {delayMin >= 1 ? (
                           <span style={{ color: "var(--signal-attention)" }}> +{delayMin}m</span>
                         ) : null}
@@ -1139,7 +1295,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                               : `Alert ${lead} min before arrival`
                         }
                         disabled={!isArmed && lead === null}
-                        onClick={() => handleToggleQuickStopAlarm(selectedTrain, stop, nowSec)}
+                        onClick={() => handleToggleQuickStopAlarm(selectedTrain, stop)}
                       >
                         {isArmed ? (
                           <BellRing size={15} strokeWidth={2} aria-hidden="true" />
@@ -1152,6 +1308,18 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                 );
               })}
             </ol>
+            {futureUpcomingStops.length > 3 && (
+              <button
+                type="button"
+                className={styles.upcomingToggleBtn}
+                aria-expanded={showAllUpcomingStops}
+                onClick={() => setShowAllUpcomingStops((v) => !v)}
+              >
+                {showAllUpcomingStops
+                  ? "Show fewer"
+                  : `Show all ${futureUpcomingStops.length} stops`}
+              </button>
+            )}
           </section>
         )}
 
@@ -1162,41 +1330,19 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
           </p>
         </div>
 
-        <div className={styles.trainActions}>
-          {isFollowing ? (
-            <>
-              <Button variant="primary" disabled>
-                Following
+        {futureUpcomingStops.length === 0 && (
+          <>
+            <div className={styles.trainActions}>
+              <Button variant="secondary" onClick={() => setShowAlarm((v) => !v)}>
+                {showAlarm ? "Hide alarm" : "Set stop alarm"}
               </Button>
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  setFollowedTripId(null);
-                  setResetZoomNonce((n) => n + 1);
-                  setSelectedTripId(null);
-                  setShowAlarm(false);
-                  setSheetSnap("peek");
-                  if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
-                }}
-              >
-                Stop following
-              </Button>
-            </>
-          ) : (
-            <Button variant="primary" onClick={() => setFollowedTripId(selectedTrain.tripId)}>
-              Follow train
-            </Button>
-          )}
-
-          <Button variant="secondary" onClick={() => setShowAlarm((v) => !v)}>
-            {showAlarm ? "Hide alarm" : "Set stop alarm"}
-          </Button>
-        </div>
-
-        {showAlarm && (
-          <div ref={alarmRef}>
-            <StopAlarmCard train={selectedTrain} />
-          </div>
+            </div>
+            {showAlarm && (
+              <div ref={alarmRef}>
+                <StopAlarmCard train={selectedTrain} />
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -1704,6 +1850,101 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
           )}
         </div>
       </aside>
+
+      {editingAlarm && editingAlarmTarget && (
+        <div
+          className={styles.alarmScrim}
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingAlarmTarget(null);
+          }}
+        >
+          <div
+            className={styles.alarmDialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Change stop alarm"
+          >
+            <div className={styles.alarmDialogHeader}>
+              <div>
+                <h2 className="type-subheading">
+                  Stop alarm · {getStationName(editingAlarm.stationId)}
+                </h2>
+                <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                  Toward {editingAlarm.headsign} · Arrives{" "}
+                  {`${selectedTrainEstimated ? "~" : ""}${formatClockTime(editingModalArrivalSec)}`}
+                </p>
+              </div>
+              <IconButton
+                aria-label="Close stop alarm dialog"
+                onClick={() => setEditingAlarmTarget(null)}
+              >
+                <X size={18} strokeWidth={1.5} />
+              </IconButton>
+            </div>
+
+            <div className={styles.alarmDialogField}>
+              <span className="type-small" style={{ color: "var(--text-2)" }}>
+                Alert lead time
+              </span>
+              <SegmentedControl
+                ariaLabel="Alert lead time"
+                options={STOP_ALARM_LEAD_OPTIONS.map((mins) => ({
+                  value: String(mins) as `${StopAlarmLeadMinutes}`,
+                  label: `${mins} min`,
+                  disabled: !isStopAlarmLeadSelectable(editingModalArrivalSec, mins, nowSec),
+                }))}
+                value={String(editingAlarm.leadMinutes) as `${StopAlarmLeadMinutes}`}
+                onChange={(val) => {
+                  const nextLead = Number(val) as StopAlarmLeadMinutes;
+                  armQuickStopAlarm(
+                    {
+                      tripId: editingAlarm.tripId,
+                      lineId: editingAlarm.lineId,
+                      headsign: editingAlarm.headsign,
+                      delaySec: editingAlarm.delaySec,
+                    },
+                    {
+                      stationId: editingAlarm.stationId,
+                      arrivalSec: editingModalArrivalSec,
+                      delaySec: editingModalStop?.delaySec,
+                    },
+                    nextLead,
+                    { previousPushId: editingAlarm.pushRegistrationId },
+                  );
+                }}
+              />
+            </div>
+
+            <p className="type-body tnum">
+              Alarm at {formatClockTime(editingModalArrivalSec - editingAlarm.leadMinutes * 60)} (
+              {editingAlarm.leadMinutes} min before)
+            </p>
+
+            <div className={styles.alarmDialogActions}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  cancelStopAlarm?.(editingAlarm.tripId);
+                  if (!SAMPLE_DATA_ONLY) {
+                    void unregisterAlarmPush({
+                      id: editingAlarm.pushRegistrationId,
+                      tripId: editingAlarm.tripId,
+                    });
+                  }
+                  setEditingAlarmTarget(null);
+                  showToast?.("Alarm removed");
+                }}
+              >
+                Delete alarm
+              </Button>
+              <Button variant="primary" onClick={() => setEditingAlarmTarget(null)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
