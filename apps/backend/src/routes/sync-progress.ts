@@ -1,12 +1,16 @@
 import {
   BOARDING_LEAD_SEC,
   deriveMissedStopRecovery,
+  deriveTrainPosition,
+  deriveUpcomingStops,
   findOverrideTrainCandidates,
   hasLegStartedDeparting,
   MANUAL_TRAIN_OVERRIDE_UNDO_MS,
   QUIET_ARRIVAL_AFTER_SEC,
+  resolveTripSchedule,
   TRANSFER_LEAD_SEC,
   UNDO_WINDOW_MS,
+  type SyncItinerary,
   type TripLeg,
 } from "@tidebound/bart-math";
 import { Router } from "express";
@@ -211,6 +215,33 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
         : Math.max(rider.earliestDepartureSec ?? clock.timeSec, clock.timeSec) + 60;
     };
 
+    const preserveBoardedItinerary = (
+      riders: SyncSession["riders"],
+    ): SyncItinerary | null => {
+      const hasBoardedRider = riders.some(
+        (r) => r.progress === "BOARDED" || r.progress === "ARRIVAL_PROMPT",
+      );
+      if (!hasBoardedRider || !session.itinerary) return null;
+      return {
+        ...session.itinerary,
+        riders: session.itinerary.riders.map((rp) => {
+          const st = riders.find((r) => r.id === rp.riderId);
+          if (st && (st.progress === "BOARDED" || st.progress === "ARRIVAL_PROMPT")) {
+            return rp;
+          }
+          return {
+            ...rp,
+            legs: [],
+            transfers: [],
+            approachLegs: [],
+            approachTransfers: [],
+            sharedLeg: null,
+            instructions: [],
+          };
+        }),
+      };
+    };
+
     const buildMissReplan = (missedTripId: string | null, minNextDepSec: number): SyncSession => {
       const nextOrigin = legIdx > 0 && riderLeg ? riderLeg.originStationId : rider.origin;
       const bumpedRiders = session.riders.map((r) =>
@@ -248,34 +279,10 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
         keepUndoRiderId: rider.id,
       });
       if (!fields.itinerary) {
-        const hasBoardedRider = fields.riders.some(
-          (r) => r.progress === "BOARDED" || r.progress === "ARRIVAL_PROMPT",
-        );
-        const preservedItinerary =
-          hasBoardedRider && session.itinerary
-            ? {
-                ...session.itinerary,
-                riders: session.itinerary.riders.map((rp) => {
-                  const st = fields.riders.find((r) => r.id === rp.riderId);
-                  if (st && (st.progress === "BOARDED" || st.progress === "ARRIVAL_PROMPT")) {
-                    return rp;
-                  }
-                  return {
-                    ...rp,
-                    legs: [],
-                    transfers: [],
-                    approachLegs: [],
-                    approachTransfers: [],
-                    sharedLeg: null,
-                    instructions: [],
-                  };
-                }),
-              }
-            : null;
         return {
           ...base,
           ...fields,
-          itinerary: preservedItinerary,
+          itinerary: preserveBoardedItinerary(fields.riders),
           status: "NO_SERVICE_REMAINING",
           lastChangeSummary: `${rider.label} missed the last train for today`,
         };
@@ -326,6 +333,7 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
 
     let updated: SyncSession;
     let broadcastKind: "RIDER_PROGRESS" | "NO_SERVICE_REMAINING" | "COMPLETED" = "RIDER_PROGRESS";
+    let didReplanUndoTransfer = false;
     let changeSummary = "";
 
     switch (parsed.data.action) {
@@ -765,6 +773,25 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
           effectiveLeg?.destinationStationId ??
           session.itinerary?.meetStationId ??
           rider.origin;
+        if (canPostTransferMiss && tripIdForMiss) {
+          const upcoming = deriveUpcomingStops(staticData, snapshot.overlay, tripIdForMiss, evalDate);
+          if (upcoming && upcoming.length > 0) {
+            const targetIdx = upcoming.findIndex(
+              (s) => !s.skipped && s.stationId === targetStationId,
+            );
+            const pos =
+              targetIdx === 0
+                ? deriveTrainPosition(staticData, snapshot.overlay, tripIdForMiss, evalDate)
+                : null;
+            if (
+              targetIdx > 0 ||
+              (targetIdx === 0 && !(pos?.status === "AT_STATION" && pos.nextStationId === targetStationId))
+            ) {
+              res.status(409).json({ error: "Your previous train hasn't reached the transfer station yet." });
+              return;
+            }
+          }
+        }
         const recovery = tripIdForMiss
           ? deriveMissedStopRecovery(
               staticData,
@@ -818,6 +845,193 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
           res.status(409).json({ error: "No completed or missed-stop step to undo." });
           return;
         }
+        const restoreTripId = rider.boardedTripId ?? riderLeg?.tripId ?? null;
+        const restorePos = restoreTripId
+          ? deriveTrainPosition(staticData, snapshot.overlay, restoreTripId, evalDate)
+          : null;
+        const staticRestoreTrip = restoreTripId ? index.tripById.get(restoreTripId) : undefined;
+        const resolvedRestoreTrip = staticRestoreTrip
+          ? resolveTripSchedule(staticRestoreTrip, index, snapshot.overlay, clock.serviceDate)
+          : null;
+        const finalRestoreStop = resolvedRestoreTrip?.stops.filter((s) => !s.skipped).at(-1);
+
+        if (rider.progress === "MISSED_STOP") {
+          const tripFinished =
+            !restoreTripId ||
+            Boolean(resolvedRestoreTrip?.canceled) ||
+            Boolean(finalRestoreStop && clock.timeSec > finalRestoreStop.arrivalSec + 60) ||
+            Boolean(riderLeg && clock.timeSec >= riderLeg.arrivalSec + 30 && restorePos === null);
+          const recoveryCompleted = Boolean(
+            rider.missedStopRecovery && clock.timeSec >= rider.missedStopRecovery.arrivalSec,
+          );
+          if (tripFinished || recoveryCompleted) {
+            const totalLegs = riderPlan?.legs.length ?? 1;
+            const hasNextLeg = Boolean(riderPlan && legIdx < totalLegs - 1);
+            const targetStationId =
+              rider.missedStopRecovery?.targetStationId ??
+              (hasNextLeg ? riderLeg?.destinationStationId : session.destination) ??
+              riderLeg?.destinationStationId ??
+              rider.origin;
+
+            if (!hasNextLeg) {
+              const arrivedRiders = session.riders.map((r) =>
+                r.id === rider.id
+                  ? {
+                      ...r,
+                      origin: targetStationId,
+                      progress: "ARRIVED" as const,
+                      boardedTripId: null,
+                      departedLegTripId: null,
+                      previousBoardedTripId: null,
+                      carPosition: null,
+                      manualOverride: false,
+                      manualOverrideUndoDeadlineMs: null,
+                      progressUpdatedAtMs: now,
+                      undoDeadlineMs: null,
+                      quietArrivalSuppressedUntilMs: null,
+                      missedStopRecovery: null,
+                      liveTrainStatus: null,
+                    }
+                  : r,
+              );
+              const allDone =
+                arrivedRiders.length > 0 &&
+                arrivedRiders.every((r) => r.progress === "ARRIVED" || r.progress === "LIKELY_ARRIVED");
+              const finalDestId = session.destination ?? targetStationId;
+              changeSummary = allDone
+                ? `All riders arrived at ${stationLabel(finalDestId)}`
+                : `${rider.label} arrived at ${stationLabel(finalDestId)}`;
+              broadcastKind = allDone ? "COMPLETED" : "RIDER_PROGRESS";
+              updated = {
+                ...session,
+                updatedAtMs: now,
+                revision: (session.revision ?? 1) + 1,
+                status: allDone ? "COMPLETED" : session.status,
+                ...(allDone
+                  ? {
+                      expiresAtMs: resolveSessionExpiresAtMs(now, sessionTtlMs, {
+                        riders: arrivedRiders,
+                        status: "COMPLETED",
+                        expiresAtMs: session.expiresAtMs,
+                      }),
+                    }
+                  : {}),
+                riders: arrivedRiders,
+                lastChangeSummary: changeSummary,
+              };
+              break;
+            }
+
+            const nextLeg = riderPlan!.legs[legIdx + 1]!;
+            if (clock.timeSec < nextLeg.departureSec) {
+              const nextProgress =
+                clock.timeSec >= nextLeg.departureSec - TRANSFER_LEAD_SEC
+                  ? ("BOARDING_PROMPT" as const)
+                  : ("WAITING" as const);
+              changeSummary = `${rider.label} is back on track at ${stationLabel(targetStationId)}`;
+              updated = {
+                ...session,
+                updatedAtMs: now,
+                revision: (session.revision ?? 1) + 1,
+                riders: session.riders.map((r) =>
+                  r.id === rider.id
+                    ? {
+                        ...r,
+                        origin: targetStationId,
+                        activeLegIndex: legIdx + 1,
+                        progress: nextProgress,
+                        boardedTripId: null,
+                        departedLegTripId: null,
+                        previousBoardedTripId: null,
+                        carPosition: null,
+                        manualOverride: false,
+                        manualOverrideUndoDeadlineMs: null,
+                        progressUpdatedAtMs: now,
+                        undoDeadlineMs: null,
+                        quietArrivalSuppressedUntilMs: null,
+                        missedStopRecovery: null,
+                        liveTrainStatus: null,
+                      }
+                    : r,
+                ),
+                lastChangeSummary: changeSummary,
+              };
+              break;
+            }
+
+            // Next planned leg already departed -> replan from targetStationId at current time
+            const baseReplan: SyncSession = {
+              ...session,
+              updatedAtMs: now,
+              revision: (session.revision ?? 1) + 1,
+              riders: session.riders.map((r) =>
+                r.id === rider.id
+                  ? {
+                      ...r,
+                      origin: targetStationId,
+                      earliestDepartureSec: clock.timeSec,
+                      skippedTripId: null,
+                      skippedOriginStationId: null,
+                      skippedDepartureSec: null,
+                      activeLegIndex: 0,
+                      progress: "WAITING" as const,
+                      boardedTripId: null,
+                      departedLegTripId: null,
+                      previousBoardedTripId: null,
+                      carPosition: null,
+                      manualOverride: false,
+                      manualOverrideUndoDeadlineMs: null,
+                      progressUpdatedAtMs: now,
+                      assumedMissedAtMs: null,
+                      assumedMissedTripId: null,
+                      undoDeadlineMs: null,
+                      quietArrivalSuppressedUntilMs: null,
+                      missedStopRecovery: null,
+                      liveTrainStatus: null,
+                    }
+                  : r,
+              ),
+            };
+            const fields = recomputeSyncFields(baseReplan, snapshot, clock, { clockMs: now });
+            if (baseReplan.riders.length < 2) {
+              changeSummary = `${rider.label} is back on track at ${stationLabel(targetStationId)}`;
+              updated = {
+                ...baseReplan,
+                ...fields,
+                lastChangeSummary: changeSummary,
+              };
+              break;
+            }
+            if (!fields.itinerary) {
+              changeSummary = `${rider.label} has no compatible trains remaining for today`;
+              broadcastKind = "NO_SERVICE_REMAINING";
+              updated = {
+                ...baseReplan,
+                ...fields,
+                itinerary: preserveBoardedItinerary(fields.riders),
+                status: "NO_SERVICE_REMAINING",
+                lastChangeSummary: changeSummary,
+              };
+              break;
+            }
+            changeSummary = `${rider.label} is back on track — updated sync plan`;
+            didReplanUndoTransfer = true;
+            updated = {
+              ...baseReplan,
+              ...fields,
+              lastChangeSummary: changeSummary,
+            };
+            break;
+          }
+        } else if (
+          restoreTripId &&
+          (resolvedRestoreTrip?.canceled ||
+            (finalRestoreStop && clock.timeSec > finalRestoreStop.arrivalSec + 1800))
+        ) {
+          res.status(409).json({ error: "That train has already finished its run." });
+          return;
+        }
+
         const restoredProgress = rider.progress === "LIKELY_ARRIVED" ? "ARRIVAL_PROMPT" : "BOARDED";
         changeSummary = `${rider.label} returned to their ride step`;
         const reopened = session.status === "COMPLETED" && Boolean(session.itinerary);
@@ -947,6 +1161,7 @@ export function createSyncProgressRouter(ctx: V1Context): Router {
       parsed.data.action === "MISSED" ||
       parsed.data.action === "SWITCH_TO_STANDBY" ||
       parsed.data.action === "MISSED_STOP" ||
+      (parsed.data.action === "UNDO_TRANSFER" && didReplanUndoTransfer) ||
       ((parsed.data.action === "OVERRIDE_TRAIN" || parsed.data.action === "UNDO_OVERRIDE") &&
         saved.riders.length >= 2) ||
       (parsed.data.action === "MADE_IT" && rider.progress !== "ASSUMED_MISSED");

@@ -13,6 +13,7 @@ import {
   isGhostUnconfirmedLeg,
   MANUAL_TRAIN_OVERRIDE_LOOKAHEAD_SEC,
   MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC,
+  QUIET_ARRIVAL_AFTER_SEC,
   type SyncRiderProgressState,
 } from "./sync-progress";
 import { findActiveServiceDate, getRealBartStaticData } from "./test-fixtures";
@@ -840,5 +841,237 @@ describe("sync-progress state machine & recovery helpers", () => {
         feedsFresh: true,
       }),
     ).toBe(true);
+  });
+
+  it("refreshes MISSED_STOP liveTrainStatus, clears it when the train ends, and auto-exits after recovery arrival or quiet timeout", () => {
+    const itin = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "DUBL" },
+        { id: "r2", origin: "RICH" },
+      ],
+      destination: "SFIA",
+      serviceDate,
+      timeSec: morningSec,
+    })!;
+    const multiRider = itin.riders.find((rp) => rp.legs.length >= 2)!;
+    const leg0 = multiRider.legs[0]!;
+    const idx = getTransitIndex(staticData);
+    const leg0Trip = idx.tripById.get(leg0.tripId)!;
+    const leg0LastArr = leg0Trip.stopTimes[leg0Trip.stopTimes.length - 1]![1];
+
+    const recovery = deriveMissedStopRecovery(
+      staticData,
+      EMPTY_OVERLAY,
+      leg0.tripId,
+      leg0.destinationStationId,
+      { serviceDate, timeSec: leg0.arrivalSec + 30 },
+    )!;
+    expect(recovery).not.toBeNull();
+
+    // 1. While train is still running downstream of transfer stop, liveTrainStatus stays updated
+    const missedState: SyncRiderProgressState = {
+      id: multiRider.riderId,
+      origin: multiRider.origin,
+      activeLegIndex: 0,
+      progress: "MISSED_STOP",
+      boardedTripId: leg0.tripId,
+      departedLegTripId: leg0.tripId,
+      progressUpdatedAtMs: 10_000,
+      missedStopRecovery: recovery,
+      liveTrainStatus: {
+        tripId: leg0.tripId,
+        lineId: leg0.lineId,
+        headsign: leg0.headsign,
+        status: "IN_TRANSIT",
+        nextStationId: leg0.destinationStationId,
+        etaNextSec: 120,
+        delaySec: 0,
+        trainLength: 8,
+      },
+    };
+    const midTick = evaluateRiderProgressTick(staticData, EMPTY_OVERLAY, itin, missedState, {
+      nowMs: 20_000,
+      clock: { serviceDate, timeSec: leg0.arrivalSec + 90 },
+      feedsFresh: false,
+    });
+    expect(midTick.changed).toBe(true);
+    expect(midTick.next.progress).toBe("MISSED_STOP");
+    expect(midTick.next.liveTrainStatus?.trainLength).toBe(8);
+    expect(midTick.next.liveTrainStatus?.tripId).toBe(leg0.tripId);
+    expect(midTick.next.liveTrainStatus?.etaNextSec).not.toBe(120);
+
+    // 2. Once overshot train ends its run (before recovery arrival), liveTrainStatus clears to null
+    const afterTrainEnds = Math.max(leg0LastArr + 120, recovery.arrivalSec - 30);
+    if (afterTrainEnds < recovery.arrivalSec + 180) {
+      const deadTrainTick = evaluateRiderProgressTick(
+        staticData,
+        EMPTY_OVERLAY,
+        itin,
+        midTick.next,
+        {
+          nowMs: 30_000,
+          clock: { serviceDate, timeSec: afterTrainEnds },
+          feedsFresh: false,
+        },
+      );
+      expect(deadTrainTick.next.progress).toBe("MISSED_STOP");
+      expect(deadTrainTick.next.liveTrainStatus).toBeNull();
+    }
+
+    // 3. Past recovery arrival + grace -> transfer-leg MISSED_STOP auto-exits to WAITING on next leg
+    const timedOutTransfer = evaluateRiderProgressTick(
+      staticData,
+      EMPTY_OVERLAY,
+      itin,
+      midTick.next,
+      {
+        nowMs: 90_000,
+        clock: { serviceDate, timeSec: recovery.arrivalSec + 200 },
+        feedsFresh: false,
+      },
+    );
+    expect(timedOutTransfer.changed).toBe(true);
+    expect(timedOutTransfer.next.activeLegIndex).toBe(1);
+    expect(timedOutTransfer.next.origin).toBe(recovery.targetStationId);
+    expect(timedOutTransfer.next.progress).toBe("WAITING");
+    expect(timedOutTransfer.next.boardedTripId).toBeNull();
+    expect(timedOutTransfer.next.missedStopRecovery).toBeNull();
+    expect(timedOutTransfer.next.liveTrainStatus).toBeNull();
+
+    // 4. Final-leg MISSED_STOP past recovery arrival -> auto-exits to LIKELY_ARRIVED
+    const singleLegRider = itin.riders.find((rp) => rp.legs.length >= 1)!;
+    const singleLastIdx = singleLegRider.legs.length - 1;
+    const singleFinalLeg = singleLegRider.legs[singleLastIdx]!;
+    const finalTimeout = evaluateRiderProgressTick(
+      staticData,
+      EMPTY_OVERLAY,
+      itin,
+      {
+        id: singleLegRider.riderId,
+        origin: singleLegRider.origin,
+        activeLegIndex: singleLastIdx,
+        progress: "MISSED_STOP",
+        boardedTripId: singleFinalLeg.tripId,
+        departedLegTripId: singleFinalLeg.tripId,
+        progressUpdatedAtMs: 10_000,
+        missedStopRecovery: {
+          ...recovery,
+          targetStationId: singleFinalLeg.destinationStationId,
+          arrivalSec: singleFinalLeg.arrivalSec + 300,
+        },
+      },
+      {
+        nowMs: 120_000,
+        clock: { serviceDate, timeSec: singleFinalLeg.arrivalSec + 500 },
+        feedsFresh: false,
+      },
+    );
+    expect(finalTimeout.changed).toBe(true);
+    expect(finalTimeout.next.progress).toBe("LIKELY_ARRIVED");
+    expect(finalTimeout.next.boardedTripId).toBeNull();
+    expect(finalTimeout.next.missedStopRecovery).toBeNull();
+
+    // 5. Null missedStopRecovery exits once overshot train left feed and quiet window elapsed
+    const nullRecExit = evaluateRiderProgressTick(
+      staticData,
+      EMPTY_OVERLAY,
+      itin,
+      {
+        id: multiRider.riderId,
+        origin: multiRider.origin,
+        activeLegIndex: 0,
+        progress: "MISSED_STOP",
+        boardedTripId: leg0.tripId,
+        progressUpdatedAtMs: 10_000,
+        missedStopRecovery: null,
+      },
+      {
+        nowMs: 10_000 + (QUIET_ARRIVAL_AFTER_SEC + 10) * 1000,
+        clock: { serviceDate, timeSec: leg0LastArr + 180 },
+        feedsFresh: false,
+      },
+    );
+    expect(nullRecExit.changed).toBe(true);
+    expect(nullRecExit.next.progress).toBe("WAITING");
+    expect(nullRecExit.next.activeLegIndex).toBe(1);
+  });
+
+  it("keeps a boarded rider aboard with ARRIVAL_PROMPT instead of auto-unboarding when a same-line wait-for-partner transfer is reached", () => {
+    // Plan a Yellow-corridor direct trip (CONC -> EMBR) and split r1's leg0 at MCAR onto a later Yellow leg1
+    const base = planSync(staticData, EMPTY_OVERLAY, {
+      riders: [
+        { id: "r1", origin: "CONC" },
+        { id: "r2", origin: "WCRK" },
+      ],
+      destination: "EMBR",
+      serviceDate,
+      timeSec: morningSec,
+    })!;
+    const r1Plan = base.riders[0]!;
+    const directLeg = r1Plan.legs[0]!;
+    const idx = getTransitIndex(staticData);
+    const directTrip = idx.tripById.get(directLeg.tripId)!;
+    const mcarIdx = directTrip.stopTimes.findIndex(
+      ([pi]) => idx.platformByIndex[pi]?.stationId === "MCAR",
+    );
+    const embrIdx = directTrip.stopTimes.findIndex(
+      ([pi]) => idx.platformByIndex[pi]?.stationId === "EMBR",
+    );
+    expect(mcarIdx).toBeGreaterThan(directLeg.originStopIndex);
+    expect(embrIdx).toBeGreaterThan(mcarIdx);
+
+    const mcarStop = directTrip.stopTimes[mcarIdx]!;
+    const splitLeg0 = {
+      ...directLeg,
+      destinationStationId: "MCAR" as const,
+      destinationPlatformCode: idx.platformByIndex[mcarStop[0]]!.code,
+      destinationStopIndex: mcarIdx,
+      arrivalSec: mcarStop[1],
+      scheduledArrivalSec: mcarStop[1],
+    };
+    const splitLeg1 = {
+      ...directLeg,
+      tripId: `${directLeg.tripId}-later`,
+      originStationId: "MCAR" as const,
+      originPlatformCode: idx.platformByIndex[mcarStop[0]]!.code,
+      originStopIndex: mcarIdx,
+      departureSec: mcarStop[2] + 900,
+      scheduledDepartureSec: mcarStop[2] + 900,
+      arrivalSec: directLeg.arrivalSec + 900,
+      scheduledArrivalSec: directLeg.arrivalSec + 900,
+    };
+    const splitItin = {
+      ...base,
+      kind: "nexus-board" as const,
+      meetStationId: "MCAR" as const,
+      riders: [
+        { ...r1Plan, legs: [splitLeg0, splitLeg1], approachLegs: [splitLeg0] },
+        ...base.riders.slice(1),
+      ],
+    };
+
+    const tick = evaluateRiderProgressTick(
+      staticData,
+      EMPTY_OVERLAY,
+      splitItin,
+      {
+        id: "r1",
+        origin: "CONC",
+        activeLegIndex: 0,
+        progress: "BOARDED",
+        boardedTripId: directLeg.tripId,
+        departedLegTripId: directLeg.tripId,
+        progressUpdatedAtMs: 1_000,
+      },
+      {
+        nowMs: 50_000,
+        clock: { serviceDate, timeSec: mcarStop[1] + 45 },
+        feedsFresh: false,
+        requireTransferConfirmation: true,
+      },
+    );
+    expect(tick.next.progress).toBe("ARRIVAL_PROMPT");
+    expect(tick.next.boardedTripId).toBe(directLeg.tripId);
+    expect(tick.next.activeLegIndex).toBe(0);
   });
 });

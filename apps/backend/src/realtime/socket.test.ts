@@ -791,4 +791,278 @@ describe("socket.io realtime sync & train tracking", () => {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
   });
+
+  it("clamps stale unboarded earliestDepartureSec on BROKEN recovery so waiting riders never receive already-departed trains", async () => {
+    let currentMs = baseEpochMs;
+    const snapshotStore = new InMemorySnapshotStore();
+    const sessionStore = new InMemorySessionStore({ nowMs: () => currentMs });
+    const broadcastRef: { fn?: typeof realtime.broadcastPlanned } = {};
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      "/v1",
+      createV1Router({
+        staticData,
+        snapshotStore,
+        sessionStore,
+        sessionTtlMs: 14_400_000,
+        nowMs: () => currentMs,
+        onSessionPlanned: (s, snap, meta) => broadcastRef.fn?.(s, snap, meta),
+      }),
+    );
+    const httpServer = createServer(app);
+    const realtime = attachRealtime(httpServer, {
+      staticData,
+      snapshotStore,
+      sessionStore,
+      nowMs: () => currentMs,
+      progressIntervalMs: 60_000,
+    });
+    broadcastRef.fn = realtime.broadcastPlanned;
+
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const port = (httpServer.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let client: Socket | undefined;
+
+    try {
+      const created = (await (
+        await fetch(`${baseUrl}/v1/sync`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ origin: "ROCK", destination: "EMBR", label: "Alex" }),
+        })
+      ).json()) as { session: { code: string }; riderId: string; riderToken: string };
+      const code = created.session.code;
+
+      const joined = (await (
+        await fetch(`${baseUrl}/v1/sync/${code}/join`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ origin: "19TH", label: "Sam" }),
+        })
+      ).json()) as {
+        session: {
+          itinerary: {
+            riders: Array<{
+              riderId: string;
+              legs: Array<{ tripId: string; departureSec: number }>;
+            }>;
+          };
+        };
+        riderId: string;
+        riderToken: string;
+      };
+
+      const samLeg = joined.session.itinerary.riders.find((r) => r.riderId === joined.riderId)!
+        .legs[0]!;
+      const alexLeg = joined.session.itinerary.riders.find((r) => r.riderId === created.riderId)!
+        .legs[0]!;
+
+      client = createClient(baseUrl, { transports: ["websocket"] });
+      await waitForConnect(client);
+      const initP = waitForEvent(client, "sync:state");
+      client.emit("sync:subscribe", { code });
+      await initP;
+
+      // Alex boards early; Sam has a stale earliestDepartureSec in the past while room is BROKEN 10 minutes later
+      await fetch(`${baseUrl}/v1/sync/${code}/riders/${created.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": created.riderToken },
+        body: JSON.stringify({ action: "BOARDED", tripId: alexLeg.tripId }),
+      });
+
+      const laterClockSec = samLeg.departureSec + 180;
+      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: laterClockSec }) * 1000;
+      const cur = sessionStore.get(code, currentMs)!;
+      sessionStore.save({
+        ...cur,
+        status: "BROKEN",
+        lastReevalAtMs: currentMs - 65_000,
+        riders: cur.riders.map((r) =>
+          r.id === joined.riderId
+            ? {
+                ...r,
+                progress: "WAITING",
+                earliestDepartureSec: samLeg.departureSec - 120,
+              }
+            : r,
+        ),
+      });
+
+      const recoveredP = waitForEvent<{
+        event: string;
+        session: {
+          status: string;
+          riders: Array<{ id: string; progress?: string; boardedTripId?: string | null }>;
+          itinerary: {
+            riders: Array<{
+              riderId: string;
+              legs: Array<{ tripId: string; departureSec: number }>;
+            }>;
+          } | null;
+        };
+      }>(client, "sync:update");
+      realtime.evaluateNow();
+      const rec = await recoveredP;
+      expect(rec.session.status).toBe("SYNC_OK");
+      expect(rec.session.itinerary).not.toBeNull();
+      const recoveredSamLeg0 = rec.session.itinerary!.riders.find(
+        (rp) => rp.riderId === joined.riderId,
+      )?.legs[0];
+      expect(recoveredSamLeg0?.departureSec).toBeGreaterThanOrEqual(laterClockSec);
+      const recoveredAlex = rec.session.riders.find((r) => r.id === created.riderId)!;
+      expect(recoveredAlex.progress).toBe("BOARDED");
+      expect(recoveredAlex.boardedTripId).toBe(alexLeg.tripId);
+    } finally {
+      client?.disconnect();
+      await realtime.dispose();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
+
+  it("does not silently unboard boarded riders onto WAITING when an unattended waiting rider auto-misses into a split transfer", async () => {
+    let currentMs = baseEpochMs;
+    const snapshotStore = new InMemorySnapshotStore();
+    const sessionStore = new InMemorySessionStore({ nowMs: () => currentMs });
+    const broadcastRef: { fn?: typeof realtime.broadcastPlanned } = {};
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      "/v1",
+      createV1Router({
+        staticData,
+        snapshotStore,
+        sessionStore,
+        sessionTtlMs: 14_400_000,
+        nowMs: () => currentMs,
+        onSessionPlanned: (s, snap, meta) => broadcastRef.fn?.(s, snap, meta),
+      }),
+    );
+    const httpServer = createServer(app);
+    const realtime = attachRealtime(httpServer, {
+      staticData,
+      snapshotStore,
+      sessionStore,
+      nowMs: () => currentMs,
+      progressIntervalMs: 60_000,
+    });
+    broadcastRef.fn = realtime.broadcastPlanned;
+
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const port = (httpServer.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let client: Socket | undefined;
+
+    try {
+      // G1 PITT & G2 CONC share direct Yellow Y1 -> EMBR; G3 DELN takes Red R1 -> MCAR -> Y1
+      const created = (await (
+        await fetch(`${baseUrl}/v1/sync`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            origin: "PITT",
+            destination: "EMBR",
+            nexusHint: "MCAR",
+            label: "G1",
+            padding: { minMinutes: 2, maxMinutes: 25 },
+          }),
+        })
+      ).json()) as { session: { code: string }; riderId: string; riderToken: string };
+      const code = created.session.code;
+
+      const j2 = (await (
+        await fetch(`${baseUrl}/v1/sync/${code}/join`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ origin: "CONC", label: "G2" }),
+        })
+      ).json()) as { riderId: string; riderToken: string };
+
+      const j3 = (await (
+        await fetch(`${baseUrl}/v1/sync/${code}/join`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ origin: "DELN", label: "G3" }),
+        })
+      ).json()) as {
+        session: {
+          itinerary: {
+            riders: Array<{
+              riderId: string;
+              legs: Array<{ tripId: string; departureSec: number }>;
+            }>;
+          };
+        };
+        riderId: string;
+        riderToken: string;
+      };
+
+      const g1Plan0 = j3.session.itinerary.riders.find((r) => r.riderId === created.riderId)!;
+      const g2Plan0 = j3.session.itinerary.riders.find((r) => r.riderId === j2.riderId)!;
+      expect(g1Plan0.legs).toHaveLength(1);
+      const g1Leg = g1Plan0.legs[0]!;
+      const g2Leg = g2Plan0.legs[0]!;
+      const g3Leg = j3.session.itinerary.riders.find((r) => r.riderId === j3.riderId)!.legs[0]!;
+      const sharedTripId = g1Leg.tripId;
+      expect(g2Leg.tripId).toBe(sharedTripId);
+
+      client = createClient(baseUrl, { transports: ["websocket"] });
+      await waitForConnect(client);
+      const initP = waitForEvent(client, "sync:state");
+      client.emit("sync:subscribe", { code });
+      await initP;
+
+      // G1 and G2 board inside their 10-minute boarding windows; G3 leaves ASHB unattended
+      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: g1Leg.departureSec - 60 }) * 1000;
+      const b1 = await fetch(`${baseUrl}/v1/sync/${code}/riders/${created.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": created.riderToken },
+        body: JSON.stringify({ action: "BOARDED", tripId: sharedTripId }),
+      });
+      expect(b1.status).toBe(200);
+      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: g2Leg.departureSec - 60 }) * 1000;
+      const b2 = await fetch(`${baseUrl}/v1/sync/${code}/riders/${j2.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": j2.riderToken },
+        body: JSON.stringify({ action: "BOARDED", tripId: sharedTripId }),
+      });
+      expect(b2.status).toBe(200);
+
+      // Trigger G3 ASSUMED_MISSED then commit auto-miss synchronously via evaluateNow()
+      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: g3Leg.departureSec + 130 }) * 1000;
+      realtime.evaluateNow();
+      const assumed = sessionStore.get(code, currentMs)!;
+      expect(assumed.riders.find((r) => r.id === j3.riderId)?.progress).toBe("ASSUMED_MISSED");
+      currentMs += 80_000;
+      realtime.evaluateNow();
+      const committed = sessionStore.get(code, currentMs)!;
+      expect(committed.status).toBe("ADJUSTED");
+      expect(committed.itinerary).not.toBeNull();
+
+      const g1AfterMiss = committed.itinerary!.riders.find(
+        (rp) => rp.riderId === created.riderId,
+      )!;
+      expect(g1AfterMiss.legs.length).toBeGreaterThanOrEqual(2);
+      // Advance past the newly invented transfer station arrival without G1 or G2 tapping anything
+      const transferArrSec = g1AfterMiss.legs[0]!.arrivalSec;
+      currentMs = serviceClockToEpochSec({ serviceDate, timeSec: transferArrSec + 45 }) * 1000;
+      realtime.evaluateNow();
+      const afterPass = sessionStore.get(code, currentMs)!;
+      const g1State = afterPass.riders.find((r) => r.id === created.riderId)!;
+      const g2State = afterPass.riders.find((r) => r.id === j2.riderId)!;
+      expect(g1State.boardedTripId).toBe(sharedTripId);
+      expect(g2State.boardedTripId).toBe(sharedTripId);
+      expect(g1State.progress).toBe("ARRIVAL_PROMPT");
+      expect(g2State.progress).toBe("ARRIVAL_PROMPT");
+      expect(g1State.activeLegIndex).toBe(0);
+      expect(g2State.activeLegIndex).toBe(0);
+    } finally {
+      client?.disconnect();
+      await realtime.dispose();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
 });

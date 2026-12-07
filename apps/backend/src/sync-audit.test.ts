@@ -1531,4 +1531,121 @@ describe("SYNC_AUDIT regressions (backend)", () => {
       await h.dispose();
     }
   });
+
+  it("rejects post-transfer MISSED_STOP before the previous train reaches the transfer station", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("LAKE", "ORIN", "H1")).data;
+      const code = r1.session.code;
+      await h.joinRoom(code, "EMBR", "H2");
+      const sess = h.sessionStore.get(code, h.getNow())!;
+      const h1Leg0 = sess.itinerary!.riders.find((rp) => rp.riderId === r1.riderId)!.legs[0]!;
+      expect(sess.itinerary!.riders.find((rp) => rp.riderId === r1.riderId)!.legs.length).toBeGreaterThanOrEqual(2);
+
+      // H1 boards leg 0 right around departure, then calls ARRIVED early before train reaches transfer stop
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: h1Leg0.departureSec }) * 1000);
+      const bRes = await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+        body: JSON.stringify({ action: "BOARDED", tripId: h1Leg0.tripId }),
+      });
+      expect(bRes.status).toBe(200);
+
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: h1Leg0.departureSec + 5 }) * 1000);
+      const arrEarly = await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+        body: JSON.stringify({ action: "ARRIVED" }),
+      });
+      expect(arrEarly.status).toBe(200);
+
+      // Post-transfer MISSED_STOP while leg 0 train is still well short of the transfer station MUST 409
+      const preTargetMiss = await fetch(
+        `${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+          body: JSON.stringify({ action: "MISSED_STOP" }),
+        },
+      );
+      expect(preTargetMiss.status).toBe(409);
+    } finally {
+      await h.dispose();
+    }
+  });
+
+  it("advances and replans on UNDO_TRANSFER from MISSED_STOP when the overshot train has finished instead of replaying the dead ride", async () => {
+    const h = await createAuditHarness(baseEpochMs);
+    try {
+      const r1 = (await h.createRoom("LAKE", "ORIN", "H1")).data;
+      const code = r1.session.code;
+      const r2 = (await h.joinRoom(code, "EMBR", "H2")).data;
+      const sess = h.sessionStore.get(code, h.getNow())!;
+      const h1Plan = sess.itinerary!.riders.find((rp) => rp.riderId === r1.riderId)!;
+      const leg0 = h1Plan.legs[0]!;
+      const leg1 = h1Plan.legs[1]!;
+
+      // H1 boards leg 0, arrives past transfer, taps MISSED_STOP
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: leg0.departureSec }) * 1000);
+      await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+        body: JSON.stringify({ action: "BOARDED", tripId: leg0.tripId }),
+      });
+
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: leg0.arrivalSec + 45 }) * 1000);
+      await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+        body: JSON.stringify({ action: "MISSED_STOP" }),
+      });
+
+      // Jump 2 hours forward: leg0 train is completely finished and leg1 departed long ago
+      const twoHoursLaterSec = leg1.departureSec + 7200;
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: twoHoursLaterSec }) * 1000);
+      const undoRes = await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r1.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r1.riderToken },
+        body: JSON.stringify({ action: "UNDO_TRANSFER" }),
+      });
+      expect(undoRes.status).toBe(200);
+      const undoBody = (await undoRes.json()) as { session: SyncSession };
+      const h1After = undoBody.session.riders.find((r) => r.id === r1.riderId)!;
+      expect(h1After.progress).toBe("WAITING");
+      expect(h1After.boardedTripId ?? null).toBeNull();
+      expect(h1After.origin).toBe(leg0.destinationStationId);
+      expect(h1After.missedStopRecovery ?? null).toBeNull();
+      const nextH1Leg = undoBody.session.itinerary?.riders.find((rp) => rp.riderId === r1.riderId)
+        ?.legs[0];
+      expect(nextH1Leg?.departureSec).toBeGreaterThanOrEqual(twoHoursLaterSec);
+
+      // Also guard LIKELY_ARRIVED UNDO_TRANSFER long after final train ended
+      const h2Leg = undoBody.session.itinerary?.riders.find((rp) => rp.riderId === r2.riderId)
+        ?.legs[0] ?? sess.itinerary!.riders.find((rp) => rp.riderId === r2.riderId)!.legs[0]!;
+      const curSess = h.sessionStore.get(code, h.getNow())!;
+      h.sessionStore.save({
+        ...curSess,
+        expiresAtMs: h.getNow() + 14_400_000,
+        riders: curSess.riders.map((r) =>
+          r.id === r2.riderId
+            ? {
+                ...r,
+                progress: "LIKELY_ARRIVED",
+                boardedTripId: h2Leg.tripId,
+                departedLegTripId: h2Leg.tripId,
+              }
+            : r,
+        ),
+      });
+      h.setNow(serviceClockToEpochSec({ serviceDate, timeSec: h2Leg.arrivalSec + 5400 }) * 1000);
+      const staleUndo = await fetch(`${h.baseUrl}/v1/sync/${code}/riders/${r2.riderId}/progress`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rider-token": r2.riderToken },
+        body: JSON.stringify({ action: "UNDO_TRANSFER" }),
+      });
+      expect(staleUndo.status).toBe(409);
+    } finally {
+      await h.dispose();
+    }
+  });
 });

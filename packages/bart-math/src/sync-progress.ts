@@ -17,6 +17,7 @@ export const AUTO_MISS_GRACE_MS = 75_000;
 export const URGENT_AUTO_MISS_GRACE_MS = 25_000;
 export const ARRIVAL_LEAD_SEC = 5 * 60;
 export const QUIET_ARRIVAL_AFTER_SEC = 5 * 60;
+export const MISSED_STOP_RECOVERY_GRACE_SEC = 3 * 60;
 export const UNDO_WINDOW_MS = 5 * 60_000;
 export const MANUAL_TRAIN_OVERRIDE_UNDO_MS = 3 * 60_000;
 export const MANUAL_TRAIN_OVERRIDE_LOOKBACK_SEC = 15 * 60;
@@ -108,6 +109,7 @@ export interface EvaluateRiderProgressContext {
   feedsFresh: boolean;
   urgentCommit?: boolean;
   graceMs?: number;
+  requireTransferConfirmation?: boolean;
 }
 
 export interface EvaluateRiderProgressResult {
@@ -642,13 +644,94 @@ export function evaluateRiderProgressTick(
     return { next: state, changed: false };
   }
 
-  if (
-    state.progress === "ARRIVED" ||
-    state.progress === "MISSED_STOP" ||
-    state.progress === "MISSED"
-  ) {
+  if (state.progress === "ARRIVED" || state.progress === "MISSED") {
     if (state.skippedTripId) {
       return { next: clearSkipState(state), changed: true };
+    }
+    return { next: state, changed: false };
+  }
+
+  if (state.progress === "MISSED_STOP") {
+    const cleaned = state.skippedTripId ? clearSkipState(state) : state;
+    const derivedStatus = state.boardedTripId
+      ? deriveRiderLiveTrainStatus(data, overlay, state.boardedTripId, ctx.clock)
+      : null;
+    const liveTrainStatus = derivedStatus
+      ? {
+          ...derivedStatus,
+          ...(state.liveTrainStatus?.trainLength !== undefined
+            ? { trainLength: state.liveTrainStatus.trainLength }
+            : {}),
+        }
+      : null;
+    const recoveryTimedOut = Boolean(
+      state.missedStopRecovery &&
+        ctx.clock.timeSec >= state.missedStopRecovery.arrivalSec + MISSED_STOP_RECOVERY_GRACE_SEC,
+    );
+    const noRecoveryTimedOut =
+      !state.missedStopRecovery &&
+      liveTrainStatus === null &&
+      ctx.nowMs - state.progressUpdatedAtMs >= QUIET_ARRIVAL_AFTER_SEC * 1000;
+
+    if (recoveryTimedOut || noRecoveryTimedOut) {
+      const legIdx =
+        riderPlan.legs.length > 0
+          ? Math.min(Math.max(0, state.activeLegIndex), riderPlan.legs.length - 1)
+          : 0;
+      const isFinalLeg = riderPlan.legs.length === 0 || legIdx >= riderPlan.legs.length - 1;
+      if (isFinalLeg) {
+        return {
+          changed: true,
+          next: {
+            ...cleaned,
+            progress: "LIKELY_ARRIVED",
+            boardedTripId: null,
+            departedLegTripId: null,
+            previousBoardedTripId: state.boardedTripId,
+            missedStopRecovery: null,
+            liveTrainStatus: null,
+            undoDeadlineMs: ctx.nowMs + UNDO_WINDOW_MS,
+            progressUpdatedAtMs: ctx.nowMs,
+          },
+        };
+      }
+      const nextIdx = legIdx + 1;
+      const nextLeg = riderPlan.legs[nextIdx]!;
+      const targetOrigin = state.missedStopRecovery?.targetStationId ?? nextLeg.originStationId;
+      const withinTransferPromptWindow =
+        ctx.clock.timeSec >= nextLeg.departureSec - TRANSFER_LEAD_SEC &&
+        ctx.clock.timeSec < nextLeg.departureSec;
+      return {
+        changed: true,
+        ...(withinTransferPromptWindow ? { pushHint: "TRANSFER_10M" as const } : {}),
+        next: {
+          ...cleaned,
+          origin: targetOrigin,
+          earliestDepartureSec: Math.max(
+            state.missedStopRecovery?.arrivalSec ?? ctx.clock.timeSec,
+            ctx.clock.timeSec,
+          ),
+          activeLegIndex: nextIdx,
+          progress: withinTransferPromptWindow ? "BOARDING_PROMPT" : "WAITING",
+          boardedTripId: null,
+          departedLegTripId: null,
+          previousBoardedTripId: null,
+          missedStopRecovery: null,
+          liveTrainStatus: null,
+          undoDeadlineMs: null,
+          progressUpdatedAtMs: ctx.nowMs,
+        },
+      };
+    }
+
+    if (!sameLiveTrain(state.liveTrainStatus, liveTrainStatus) || state.skippedTripId) {
+      return {
+        changed: true,
+        next: {
+          ...cleaned,
+          liveTrainStatus,
+        },
+      };
     }
     return { next: state, changed: false };
   }
@@ -849,7 +932,44 @@ export function evaluateRiderProgressTick(
           ctx.clock.timeSec >= leg.arrivalSec - 30) ||
         ctx.clock.timeSec >= leg.arrivalSec + 30;
 
-      if (reachedTransfer) {
+      const index = getTransitIndex(data);
+      const activeTrip = index.tripById.get(activeTripId);
+      const isSameLineWaitTransfer =
+        leg.lineId === nextLeg.lineId &&
+        Boolean(
+          activeTrip?.stopTimes.some(
+            ([pi], idx) =>
+              idx > leg.destinationStopIndex &&
+              index.platformByIndex[pi]?.stationId === nextLeg.destinationStationId,
+          ),
+        );
+      const requireConfirm = Boolean(ctx.requireTransferConfirmation) || isSameLineWaitTransfer;
+
+      if (requireConfirm) {
+        const leftOriginStation = liveTrainStatus
+          ? liveTrainStatus.nextStationId !== leg.originStationId &&
+            (liveTrainStatus.stopIndex === undefined ||
+              liveTrainStatus.stopIndex > leg.originStopIndex)
+          : true;
+        if (
+          state.progress === "BOARDED" &&
+          (reachedTransfer ||
+            (startedDeparting &&
+              leftOriginStation &&
+              ctx.clock.timeSec >= leg.arrivalSec - ARRIVAL_LEAD_SEC))
+        ) {
+          return {
+            changed: true,
+            next: {
+              ...state,
+              progress: "ARRIVAL_PROMPT",
+              departedLegTripId: nextDepartedLegTripId,
+              liveTrainStatus,
+              progressUpdatedAtMs: ctx.nowMs,
+            },
+          };
+        }
+      } else if (reachedTransfer) {
         const nextProgress: RiderLegStatus = withinTransferPromptWindow
           ? "BOARDING_PROMPT"
           : "WAITING";
