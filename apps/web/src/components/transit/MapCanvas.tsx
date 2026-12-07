@@ -16,6 +16,7 @@ import { useLiveData } from "@/lib/live-data";
 import { trainHeldText, type CalloutCorner, type DelayRingTier } from "@/lib/map-disruptions";
 import {
   buildMapStyle,
+  buildSelectedCorridorGeoJson,
   buildTrainsGeoJson,
   classifyTrainHitsAtPoint,
   MAP_TILE_BOUNDS,
@@ -53,6 +54,7 @@ export interface MapCanvasProps {
   elevatorStationIds?: readonly string[];
   activeLineIds: readonly string[];
   selectedTripId: string | null;
+  selectedTrain?: TrackedTrain | null;
   selectedStationId?: string | null;
   followedTripId: string | null;
   syncHighlight?: MapSyncHighlight | null;
@@ -429,6 +431,7 @@ export function MapCanvas({
   elevatorStationIds = [],
   activeLineIds,
   selectedTripId,
+  selectedTrain = null,
   selectedStationId = null,
   followedTripId,
   syncHighlight = null,
@@ -484,6 +487,7 @@ export function MapCanvas({
     resolvedTheme,
     activeLineIds,
     selectedTripId,
+    selectedTrain,
     selectedStationId,
     followedTripId,
     syncHighlight,
@@ -494,6 +498,7 @@ export function MapCanvas({
     resolvedTheme,
     activeLineIds,
     selectedTripId,
+    selectedTrain,
     selectedStationId,
     followedTripId,
     syncHighlight,
@@ -734,6 +739,13 @@ export function MapCanvas({
   const disruptionsKey = JSON.stringify(disruptions);
   const elevatorKey = elevatorStationIds.join(",");
   const syncKey = JSON.stringify(syncHighlight ?? null);
+  const selectedCorridorEndId =
+    selectedTrain?.upcomingStops.filter((s) => !s.skipped).at(-1)?.stationId ??
+    selectedTrain?.nextStationId ??
+    "";
+  const selectedCorridorKey = selectedTrain
+    ? `${selectedTrain.tripId}:${selectedTrain.lineId}:${selectedCorridorEndId}`
+    : "";
 
   // MapLibre diffs the new style against the old one; train coordinates stream via GeoJSON setData.
   useEffect(() => {
@@ -752,6 +764,7 @@ export function MapCanvas({
         trains: renderedTrainsRef.current,
         activeLineIds: lines,
         selectedTripId,
+        selectedTrain: overlayRef.current.selectedTrain,
         selectedStationId,
         followedTripId,
         syncHighlight: overlayRef.current.syncHighlight,
@@ -765,6 +778,7 @@ export function MapCanvas({
     resolvedTheme,
     activeLinesKey,
     selectedTripId,
+    selectedCorridorKey,
     selectedStationId,
     followedTripId,
     syncKey,
@@ -791,6 +805,20 @@ export function MapCanvas({
         syncHighlight: overlay.syncHighlight,
       }),
     );
+    const corridorSource = mapRef.current?.getSource("bart-selected-corridor") as
+      | GeoJSONSource
+      | undefined;
+    if (corridorSource && overlay.selectedTrain) {
+      const liveSelected = list.find((tr) => tr.tripId === overlay.selectedTrain?.tripId);
+      corridorSource.setData(
+        buildSelectedCorridorGeoJson(
+          liveSelected
+            ? { ...overlay.selectedTrain, lat: liveSelected.lat, lng: liveSelected.lng }
+            : overlay.selectedTrain,
+          overlay.disruptions,
+        ),
+      );
+    }
   }, []);
 
   const stopWakeFade = useCallback((restoreOpacity: boolean) => {

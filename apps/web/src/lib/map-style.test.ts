@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { getOrderedStationsForLine } from "./bart-timetable";
 import {
   buildMapStyle,
+  buildSelectedCorridorGeoJson,
   buildTrainsGeoJson,
   calloutImageId,
   DELAY_BADGE_MIN_ZOOM,
@@ -1053,5 +1054,145 @@ describe("buildTrainsGeoJson overlapping train fan-out", () => {
     expect(fAOth?.properties.top).toBe(true);
     expect(parseTrainIconId(fAOth!.properties.icon)?.selectRing).not.toBeNull();
     expect(parseTrainIconId(fBOth!.properties.icon)?.selectRing).not.toBeNull();
+  });
+});
+
+describe("T-33 buildSelectedCorridorGeoJson & buildMapStyle corridor isolation", () => {
+  const sampleYellow: TrackedTrain = {
+    tripId: "trip-corridor-1",
+    routeId: "1",
+    lineId: "yellow",
+    headsign: "Antioch",
+    directionId: 0,
+    lat: 37.8045,
+    lng: -122.271,
+    bearingDeg: 18,
+    status: "IN_TRANSIT",
+    previousStationId: "12TH",
+    nextStationId: "19TH",
+    nextPlatformStopId: "19TH_1",
+    nextPlatformCode: "1",
+    progress: 0.4,
+    delaySec: 0,
+    etaNextSec: 60,
+    realtime: true,
+    approximate: true,
+    upcomingStops: [
+      {
+        stationId: "19TH",
+        arrivalSec: 36_060,
+        scheduledArrivalSec: 36_060,
+        delaySec: 0,
+        platformCode: "1",
+        skipped: false,
+      },
+      {
+        stationId: "MCAR",
+        arrivalSec: 36_180,
+        scheduledArrivalSec: 36_180,
+        delaySec: 0,
+        platformCode: "1",
+        skipped: false,
+      },
+      {
+        stationId: "ROCK",
+        arrivalSec: 36_360,
+        scheduledArrivalSec: 36_360,
+        delaySec: 0,
+        platformCode: "1",
+        skipped: false,
+      },
+      {
+        stationId: "ORIN",
+        arrivalSec: 36_600,
+        scheduledArrivalSec: 36_600,
+        delaySec: 0,
+        platformCode: "1",
+        skipped: true,
+      },
+    ],
+  };
+
+  it("clips the selected train's remaining corridor from current position through final non-skipped stop", () => {
+    expect(buildSelectedCorridorGeoJson(null).features).toHaveLength(0);
+
+    const fc = buildSelectedCorridorGeoJson(sampleYellow);
+    expect(fc.features.length).toBeGreaterThan(0);
+    for (const f of fc.features) {
+      expect(f.geometry.type).toBe("LineString");
+      expect(f.properties.id).toBe("yellow");
+      expect(typeof f.properties.offset).toBe("number");
+    }
+    const allCoords = fc.features.flatMap((f) => f.geometry.coordinates);
+    // Should span roughly 12TH..ROCK (~37.80..37.85), NOT all the way to SFO (~37.61) or Antioch (~-121.78)
+    expect(Math.min(...allCoords.map((c) => c[1]))).toBeGreaterThan(37.79);
+    expect(Math.max(...allCoords.map((c) => c[1]))).toBeLessThan(37.88);
+  });
+
+  it("adds bart-selected-corridor, dims unrelated lines subtly, and preserves Sync highlight visibility", () => {
+    const redSyncTrain: TrackedTrain = {
+      ...sampleYellow,
+      tripId: "trip-sync-red",
+      lineId: "red",
+      headsign: "Richmond",
+      lat: 37.83,
+      lng: -122.29,
+      upcomingStops: [],
+    };
+    const style = buildMapStyle("dark", "http://localhost:3000", {
+      trains: [sampleYellow, redSyncTrain],
+      activeLineIds: [],
+      selectedTripId: sampleYellow.tripId,
+      selectedTrain: sampleYellow,
+      followedTripId: null,
+      syncHighlight: {
+        trains: [
+          {
+            tripId: redSyncTrain.tripId,
+            role: "friend",
+            label: "Alex",
+            occupiedRiderIds: ["r-2"],
+            waitingRiderIds: [],
+          },
+        ],
+        stations: [
+          {
+            stationId: "EMBR",
+            role: "self",
+            label: "You",
+            riderIds: ["r-1"],
+          },
+        ],
+      },
+    });
+
+    const ids = style.layers.map((l) => l.id);
+    const linesIdx = ids.indexOf("bart-lines");
+    const corridorIdx = ids.indexOf("bart-selected-corridor");
+    const stationsIdx = ids.indexOf("bart-stations");
+    expect(linesIdx).toBeGreaterThan(-1);
+    expect(corridorIdx).toBeGreaterThan(linesIdx);
+    expect(stationsIdx).toBeGreaterThan(corridorIdx);
+    expect(ids.slice(-2)).toEqual(TRAIN_LAYERS);
+
+    // Sync highlight layers remain present
+    expect(ids).toContain("bart-sync-stations-ring");
+    expect(ids).toContain("bart-sync-station-labels");
+    expect(ids).toContain("bart-sync-train-labels");
+
+    const linesLayer = style.layers.find((l) => l.id === "bart-lines");
+    expect(linesLayer?.type).toBe("line");
+    const opacityExpr = linesLayer?.type === "line" ? linesLayer.paint?.["line-opacity"] : undefined;
+    expect(Array.isArray(opacityExpr)).toBe(true);
+    expect(JSON.stringify(opacityExpr)).toContain('["==",["get","id"],"yellow"],0.42');
+    expect(JSON.stringify(opacityExpr)).toContain('"red"');
+    expect(JSON.stringify(opacityExpr)).toContain("0.85");
+    expect(JSON.stringify(opacityExpr)).toContain("0.24");
+
+    // Unselected state omits bart-selected-corridor and keeps bart-lines opacity = 1
+    const baseStyle = buildMapStyle("dark", "http://localhost:3000", state);
+    expect(baseStyle.layers.map((l) => l.id)).not.toContain("bart-selected-corridor");
+    const baseLines = baseStyle.layers.find((l) => l.id === "bart-lines");
+    expect(baseLines?.type === "line" ? baseLines.paint?.["line-opacity"] : undefined).toBe(1);
   });
 });

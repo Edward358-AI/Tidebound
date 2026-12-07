@@ -27,6 +27,7 @@ import {
   type CalloutCorner,
   type DelayRingTier,
 } from "./map-disruptions";
+import { getStitchedTracks, projectOntoTrack } from "./track-snap";
 import type { SyncSession, TrackedTrain } from "./types";
 
 // The tile file lives on Cloudflare R2 in production (NEXT_PUBLIC_MAP_TILES_URL, see
@@ -278,6 +279,7 @@ export interface MapOverlayState {
   trains: readonly TrackedTrain[];
   activeLineIds: readonly string[];
   selectedTripId: string | null;
+  selectedTrain?: TrackedTrain | null;
   selectedStationId?: string | null;
   followedTripId: string | null;
   syncHighlight?: MapSyncHighlight | null;
@@ -543,6 +545,139 @@ export function buildTrainsGeoJson(
   return { type: "FeatureCollection" as const, features: trainFeatures };
 }
 
+function clipCoordsToAlongRange(
+  coords: readonly (readonly number[])[],
+  alongs: readonly number[],
+  minM: number,
+  maxM: number,
+): [number, number][][] {
+  const runs: [number, number][][] = [];
+  let current: [number, number][] = [];
+
+  const pushPt = (pt: [number, number]) => {
+    const prev = current[current.length - 1];
+    if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) {
+      current.push(pt);
+    }
+  };
+  const lerpPt = (a: readonly number[], b: readonly number[], t: number): [number, number] => [
+    a[0]! + (b[0]! - a[0]!) * t,
+    a[1]! + (b[1]! - a[1]!) * t,
+  ];
+
+  for (let i = 1; i < coords.length; i++) {
+    const a0 = alongs[i - 1]!;
+    const a1 = alongs[i]!;
+    const p0 = coords[i - 1]!;
+    const p1 = coords[i]!;
+    const c0 = Math.min(Math.max(a0, minM), maxM);
+    const c1 = Math.min(Math.max(a1, minM), maxM);
+
+    if (a0 === a1) {
+      if (a0 >= minM && a0 <= maxM) {
+        pushPt([p0[0]!, p0[1]!]);
+        pushPt([p1[0]!, p1[1]!]);
+      }
+      continue;
+    }
+
+    const span = a1 - a0;
+    const t0 = (c0 - a0) / span;
+    const t1 = (c1 - a0) / span;
+    if (Math.abs(t1 - t0) < 1e-6) {
+      if (current.length >= 2) runs.push(current);
+      current = [];
+      continue;
+    }
+
+    const startPt = lerpPt(p0, p1, t0);
+    const endPt = lerpPt(p0, p1, t1);
+    const tail = current[current.length - 1];
+    if (
+      tail &&
+      (Math.abs(tail[0] - startPt[0]) > 1e-5 || Math.abs(tail[1] - startPt[1]) > 1e-5)
+    ) {
+      if (current.length >= 2) runs.push(current);
+      current = [];
+    }
+    pushPt(startPt);
+    pushPt(endPt);
+  }
+  if (current.length >= 2) runs.push(current);
+  return runs;
+}
+
+/**
+ * Slices `selectedTrain`'s remaining route corridor from its live coordinates through the final
+ * non-skipped stop, preserving each underlying feature's shared-track `offset` and closure cuts.
+ */
+export function buildSelectedCorridorGeoJson(
+  selectedTrain: TrackedTrain | null | undefined,
+  disruptions: readonly Disruption[] = [],
+) {
+  const features: Array<{
+    type: "Feature";
+    properties: { id: string; color: string; offset: number };
+    geometry: { type: "LineString"; coordinates: [number, number][] };
+  }> = [];
+
+  if (!selectedTrain) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  const track = getStitchedTracks().get(selectedTrain.lineId);
+  if (!track) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  let endStationId: string | undefined;
+  for (let i = selectedTrain.upcomingStops.length - 1; i >= 0; i--) {
+    const st = selectedTrain.upcomingStops[i]!;
+    if (!st.skipped && syncStationCoords.has(st.stationId)) {
+      endStationId = st.stationId;
+      break;
+    }
+  }
+  endStationId ??= selectedTrain.nextStationId;
+
+  const endCoords = syncStationCoords.get(endStationId);
+  if (!endCoords) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  const startProj = projectOntoTrack(track, selectedTrain.lat, selectedTrain.lng);
+  const endProj = projectOntoTrack(track, endCoords[1], endCoords[0]);
+  if (!startProj || !endProj) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  const minM = Math.min(startProj.alongM, endProj.alongM);
+  const maxM = Math.max(startProj.alongM, endProj.alongM);
+  if (maxM - minM < 5) {
+    return { type: "FeatureCollection" as const, features };
+  }
+
+  for (const f of splitLinesForClosures(disruptions).features) {
+    if (f.properties.id !== selectedTrain.lineId || f.properties.closedBy) continue;
+    const coords = f.geometry.coordinates;
+    const alongs = coords.map((pt) => projectOntoTrack(track, pt[1]!, pt[0]!)?.alongM ?? -1);
+    if (alongs.some((a) => a < 0)) continue;
+    for (const run of clipCoordsToAlongRange(coords, alongs, minM, maxM)) {
+      features.push({
+        type: "Feature",
+        properties: {
+          id: f.properties.id,
+          color: f.properties.color,
+          offset: f.properties.offset,
+        },
+        geometry: { type: "LineString", coordinates: run },
+      });
+    }
+  }
+
+  return { type: "FeatureCollection" as const, features };
+}
+
 /**
  * The whole map style for one theme and overlay state. MapLibre diffs successive styles, so the
  * canvas rebuilds this on every change instead of patching layers by hand.
@@ -555,9 +690,45 @@ export function buildMapStyle(
   const { activeLineIds, disruptions = [], elevatorStationIds = [] } = overlayState;
   const t = getThemeTokens(theme);
   const filtering = activeLineIds.length > 0;
+  const activeCorridorTrain =
+    overlayState.selectedTrain ??
+    (overlayState.selectedTripId
+      ? (overlayState.trains.find((tr) => tr.tripId === overlayState.selectedTripId) ?? null)
+      : null);
+  const showCorridor = Boolean(
+    activeCorridorTrain && (!filtering || activeLineIds.includes(activeCorridorTrain.lineId)),
+  );
+  const syncLineIds = [
+    ...new Set(
+      (overlayState.syncHighlight?.trains ?? [])
+        .map((st) => overlayState.trains.find((tr) => tr.tripId === st.tripId)?.lineId)
+        .filter((id): id is string => Boolean(id && id !== activeCorridorTrain?.lineId)),
+    ),
+  ];
+
   const lineOpacity: ExpressionSpecification | number = filtering
-    ? ["case", ["in", ["get", "id"], ["literal", [...activeLineIds]]], 1, 0.18]
-    : 1;
+    ? showCorridor && activeCorridorTrain
+      ? [
+          "case",
+          ["==", ["get", "id"], activeCorridorTrain.lineId],
+          0.42,
+          ["in", ["get", "id"], ["literal", [...activeLineIds]]],
+          1,
+          0.18,
+        ]
+      : ["case", ["in", ["get", "id"], ["literal", [...activeLineIds]]], 1, 0.18]
+    : showCorridor && activeCorridorTrain
+      ? syncLineIds.length > 0
+        ? [
+            "case",
+            ["==", ["get", "id"], activeCorridorTrain.lineId],
+            0.42,
+            ["in", ["get", "id"], ["literal", syncLineIds]],
+            0.85,
+            0.24,
+          ]
+        : ["case", ["==", ["get", "id"], activeCorridorTrain.lineId], 0.42, 0.24]
+      : 1;
   const hiGlow = theme === "light" ? 0.55 : 0.65;
   const loGlow = theme === "light" ? 0.5 : 0.6;
   const glowOpacity: ExpressionSpecification = filtering
@@ -585,6 +756,9 @@ export function buildMapStyle(
 
   const trainsData = buildTrainsGeoJson(theme, overlayState);
   const linesData = splitLinesForClosures(disruptions);
+  const corridorData = showCorridor
+    ? buildSelectedCorridorGeoJson(activeCorridorTrain, disruptions)
+    : { type: "FeatureCollection" as const, features: [] };
   const disruptionsData = buildDisruptionsGeoJson(disruptions);
   const syncPalette = SYNC_HIGHLIGHT_COLORS[theme];
   const syncStationFeatures = (overlayState.syncHighlight?.stations ?? [])
@@ -706,6 +880,22 @@ export function buildMapStyle(
         "line-opacity": lineOpacity,
       },
     },
+    ...(showCorridor
+      ? [
+          {
+            id: "bart-selected-corridor",
+            type: "line",
+            source: "bart-selected-corridor",
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": lineColorExpression,
+              "line-width": ["step", ["zoom"], 3, 11, 4.5],
+              "line-offset": lineOffset,
+              "line-opacity": 1,
+            },
+          } satisfies LayerSpecification,
+        ]
+      : []),
     {
       id: "bart-disruption-ghost",
       type: "line",
@@ -989,6 +1179,7 @@ export function buildMapStyle(
         attribution: OSM_ATTRIBUTION,
       },
       "bart-lines": { type: "geojson", data: linesData },
+      "bart-selected-corridor": { type: "geojson", data: corridorData },
       "bart-stations": { type: "geojson", data: MAP_STATIONS },
       "bart-sync-stations": { type: "geojson", data: syncStationsData },
       "bart-disruptions": { type: "geojson", data: disruptionsData },

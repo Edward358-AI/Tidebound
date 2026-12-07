@@ -3,15 +3,25 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MapView } from "@/components/pages/MapView";
-import type { EnrichedDeparture, TrackedTrain } from "@/lib/types";
+import type { EnrichedDeparture, StopAlarm, TrackedTrain } from "@/lib/types";
 
 let mockTrain: TrackedTrain | null = null;
 let mockAllTrain: TrackedTrain | null = null;
 let mockDetailTrain: TrackedTrain | null = null;
+let mockDetailEstimated = false;
 let mockExtraTrains: TrackedTrain[] = [];
 let mockNextDepartures: EnrichedDeparture[] = [];
+let lastDetailOptions: { enabled?: boolean; liveSocket?: boolean } | undefined;
+let mockStopAlarms: StopAlarm[] = [];
+let mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+const armStopAlarmMock = vi.fn();
+const updateStopAlarmMock = vi.fn();
+const cancelStopAlarmMock = vi.fn();
+const registerAlarmPushMock = vi.fn(async () => ({ id: "push-reg-1" }));
+const unregisterAlarmPushMock = vi.fn(async () => undefined);
 let lastMapCanvasProps: {
   selectedTripId: string | null;
+  selectedTrain?: TrackedTrain | null;
   followedTripId: string | null;
   resetZoomNonce?: number;
   onMapClick: (tripId: string | null) => void;
@@ -33,6 +43,7 @@ vi.mock("next/link", () => ({
 vi.mock("@/components/transit/MapCanvas", () => ({
   MapCanvas: (props: {
     selectedTripId: string | null;
+    selectedTrain?: TrackedTrain | null;
     followedTripId: string | null;
     resetZoomNonce?: number;
     onMapClick: (tripId: string | null) => void;
@@ -77,11 +88,14 @@ vi.mock("@/lib/live-data", () => ({
     loading: false,
     estimated: false,
   }),
-  useLiveTrainDetail: () => ({
-    train: mockDetailTrain ?? mockTrain,
-    loading: false,
-    estimated: false,
-  }),
+  useLiveTrainDetail: (_tripId: string | null, opts?: { enabled?: boolean; liveSocket?: boolean }) => {
+    lastDetailOptions = opts;
+    return {
+      train: mockDetailTrain ?? mockTrain,
+      loading: false,
+      estimated: mockDetailEstimated,
+    };
+  },
   useLiveDepartures: () => ({
     departures: mockNextDepartures,
     alerts: [],
@@ -100,8 +114,25 @@ vi.mock("@/lib/preferences", () => ({
     resolvedTheme: "dark",
     isStationSaved: () => false,
     toggleSavedStation: vi.fn(),
+    stopAlarms: mockStopAlarms,
+    armStopAlarm: armStopAlarmMock,
+    updateStopAlarm: updateStopAlarmMock,
+    cancelStopAlarm: cancelStopAlarmMock,
+    defaultAlarmLeadMin: 2 as const,
+    notificationPrefs: {
+      enabled: false,
+      stopAlarms: false,
+      syncUpdates: false,
+      disruptions: false,
+    },
   }),
   useActiveSync: () => null,
+  useClockNowMs: () => mockNowMs,
+}));
+
+vi.mock("@/lib/push", () => ({
+  registerAlarmPush: (...args: unknown[]) => registerAlarmPushMock(...(args as [])),
+  unregisterAlarmPush: (...args: unknown[]) => unregisterAlarmPushMock(...(args as [])),
 }));
 
 vi.mock("@/lib/offline-map", () => ({
@@ -165,8 +196,17 @@ describe("MapView micro-location card copy", () => {
     mockTrain = null;
     mockAllTrain = null;
     mockDetailTrain = null;
+    mockDetailEstimated = false;
     mockExtraTrains = [];
     mockNextDepartures = [];
+    lastDetailOptions = undefined;
+    mockStopAlarms = [];
+    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    armStopAlarmMock.mockReset();
+    updateStopAlarmMock.mockReset();
+    cancelStopAlarmMock.mockReset();
+    registerAlarmPushMock.mockClear();
+    unregisterAlarmPushMock.mockClear();
     lastMapCanvasProps = null;
   });
 
@@ -389,5 +429,151 @@ describe("MapView micro-location card copy", () => {
     const badges = screen.getAllByText("Platform 1 (changed)");
     expect(badges.length).toBeGreaterThan(0);
     expect(badges[0]?.getAttribute("title")).toBe("Normally Platform 2");
+  });
+
+  it("subscribes to live train:position updates and passes selectedTrain to MapCanvas for any selected train (T-33)", () => {
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      upcomingStops: [
+        {
+          stationId: "WOAK",
+          arrivalSec: 36_180,
+          scheduledArrivalSec: 36_180,
+          delaySec: 0,
+          platformCode: "2",
+          skipped: false,
+        },
+      ],
+    });
+    render(<MapView />);
+    expect(lastDetailOptions).toEqual({ enabled: true, liveSocket: true });
+    expect(lastMapCanvasProps?.selectedTrain?.tripId).toBe("T-MICRO");
+  });
+
+  it("renders compact scrollable upcoming-stops timeline with delay badge, skipped stop, and offline ~ prefix (T-33)", () => {
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      upcomingStops: [
+        {
+          stationId: "19TH",
+          arrivalSec: 36_180,
+          scheduledArrivalSec: 36_180,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "MCAR",
+          arrivalSec: 36_360,
+          scheduledArrivalSec: 36_240,
+          delaySec: 120,
+          platformCode: "3",
+          skipped: false,
+        },
+        {
+          stationId: "ORIN",
+          arrivalSec: 36_600,
+          scheduledArrivalSec: 36_600,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: true,
+        },
+      ],
+    });
+    mockDetailEstimated = true;
+
+    render(<MapView />);
+
+    expect(screen.getAllByText("Upcoming stops").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("19th Street Oakland").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("MacArthur").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Orinda").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("+2m").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Skipped/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/~10:03/).length).toBeGreaterThan(0);
+  });
+
+  it("arms and cancels 1-tap stop alarm on upcoming stop bells and disables too-close stops (T-33)", () => {
+    // Clock 10:00:00 => 36,000s. 19TH is 30s away (< 1m min lead => disabled), MCAR is 300s away (eligible).
+    mockNowMs = new Date("2026-12-06T10:00:00").getTime();
+    mockTrain = makeTrain({
+      tripId: "T-MICRO",
+      upcomingStops: [
+        {
+          stationId: "19TH",
+          arrivalSec: 36_030,
+          scheduledArrivalSec: 36_030,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: false,
+        },
+        {
+          stationId: "MCAR",
+          arrivalSec: 36_300,
+          scheduledArrivalSec: 36_240,
+          delaySec: 60,
+          platformCode: "3",
+          skipped: false,
+        },
+        {
+          stationId: "ORIN",
+          arrivalSec: 36_600,
+          scheduledArrivalSec: 36_600,
+          delaySec: 0,
+          platformCode: "1",
+          skipped: true,
+        },
+      ],
+    });
+
+    const { rerender } = render(<MapView />);
+
+    const tooCloseBell = screen.getAllByRole("button", {
+      name: /19th Street Oakland/i,
+    })[0] as HTMLButtonElement;
+    expect(tooCloseBell.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Orinda/i })).toBeNull();
+
+    const mcarBell = screen.getAllByRole("button", {
+      name: /Set stop alarm for MacArthur/i,
+    })[0] as HTMLButtonElement;
+    expect(mcarBell.disabled).toBe(false);
+    fireEvent.click(mcarBell);
+    expect(armStopAlarmMock).toHaveBeenCalledWith({
+      tripId: "T-MICRO",
+      lineId: "yellow",
+      headsign: "Antioch",
+      stationId: "MCAR",
+      leadMinutes: 2,
+      arrivalSec: 36_300,
+      delaySec: 60,
+      alarmSec: 36_180,
+    });
+
+    // Armed state cancels both local alarm and server push registration
+    mockStopAlarms = [
+      {
+        id: "alarm-1",
+        tripId: "T-MICRO",
+        lineId: "yellow",
+        headsign: "Antioch",
+        stationId: "MCAR",
+        leadMinutes: 2,
+        arrivalSec: 36_300,
+        delaySec: 60,
+        alarmSec: 36_180,
+        createdAtMs: mockNowMs,
+        pushRegistrationId: "push-1",
+        state: "ARMED",
+      },
+    ];
+    rerender(<MapView />);
+    const armedBell = screen.getAllByRole("button", {
+      name: /Cancel stop alarm for MacArthur/i,
+    })[0] as HTMLButtonElement;
+    expect(armedBell.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(armedBell);
+    expect(cancelStopAlarmMock).toHaveBeenCalledWith("T-MICRO");
+    expect(unregisterAlarmPushMock).toHaveBeenCalledWith({ id: "push-1", tripId: "T-MICRO" });
   });
 });

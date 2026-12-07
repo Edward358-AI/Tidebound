@@ -47,6 +47,7 @@ const { transit_realtime } = require("gtfs-realtime-bindings") as {
 };
 
 const DEPARTURE_CLEAR_OFFSET_SEC = 11;
+const MIN_PHYSICAL_DWELL_SEC = 15;
 const MAX_TICK_GAP_SEC = 45;
 const MAX_DELAY_SEC = 120;
 const OUTLIER_MAX_MULT = 1.35;
@@ -158,6 +159,7 @@ interface ActiveTripState {
   lastHdr: number;
   lastRec: number;
   maxDelay: number;
+  lastRemainingCount?: number;
 }
 
 interface RecordedStop {
@@ -758,6 +760,78 @@ export async function calibrateProfilesFromLogs(options: {
     });
     const active = new Map<string, ActiveTripState>();
     const stopHistory = new Map<string, Map<number, RecordedStop>>();
+    const nextDistinctStopIdx = (
+      trip: (typeof fullStatic.timetable.trips)[number],
+      fromIdx: number,
+      fromStn: StationId,
+    ) => {
+      let k = fromIdx + 1;
+      while (k < trip.stopTimes.length) {
+        if (index.platformByIndex[trip.stopTimes[k]![0]]?.stationId !== fromStn) return k;
+        k++;
+      }
+      return trip.stopTimes.length;
+    };
+    const recordDepartureStop = (
+      tripId: string,
+      prev: ActiveTripState,
+      lineId: string,
+      hdrSec: number,
+      recSec: number,
+      fetchLag: number,
+    ) => {
+      const tuDropSec = (prev.lastHdr + hdrSec) / 2;
+      const tuDropRecSec = (prev.lastRec + recSec) / 2;
+      let clearSec = tuDropSec;
+      let held = false;
+
+      const pCode = index.platformByStopId.get(prev.stopId)?.code ?? "";
+      const ev = findMatchingEtdClear(
+        etdClearsByStn.get(prev.stn),
+        tuDropRecSec,
+        pCode,
+        lineId,
+      );
+      if (ev) {
+        if (ev.durSec >= STALLED_LEAVING_SEC || ev.maxDelay >= MAX_DELAY_SEC) {
+          held = true;
+        }
+        const etdFeedSec = ev.clearSec - fetchLag;
+        if (etdFeedSec < clearSec && clearSec - etdFeedSec <= 20) {
+          clearSec = etdFeedSec;
+        }
+      }
+
+      let tripStops = stopHistory.get(tripId);
+      if (!tripStops) {
+        tripStops = new Map();
+        stopHistory.set(tripId, tripStops);
+      }
+      tripStops.set(prev.stopIdx, {
+        stn: prev.stn,
+        arrSec: prev.firstArrSec,
+        depSec: clearSec - DEPARTURE_CLEAR_OFFSET_SEC,
+        maxDelay: prev.maxDelay,
+        held,
+      });
+    };
+    const finalizeTerminalStop = (tripId: string, prev: ActiveTripState) => {
+      const trip = index.tripById.get(tripId);
+      if (!trip || prev.stopIdx !== trip.stopTimes.length - 1 || prev.firstArrSec <= 0) return;
+      let tripStops = stopHistory.get(tripId);
+      if (!tripStops) {
+        tripStops = new Map();
+        stopHistory.set(tripId, tripStops);
+      }
+      if (tripStops.has(prev.stopIdx)) return;
+      tripStops.set(prev.stopIdx, {
+        stn: prev.stn,
+        arrSec: prev.firstArrSec,
+        depSec: prev.firstArrSec,
+        maxDelay: prev.maxDelay,
+        held: prev.lastHdr - prev.firstArrSec >= STALLED_LEAVING_SEC,
+      });
+    };
 
     try {
       for await (const line of rl) {
@@ -781,6 +855,7 @@ export async function calibrateProfilesFromLogs(options: {
           toFiniteNumber(feed.header?.timestamp) ?? Math.round(rec.receivedAtMs / 1000);
         const recSec = rec.receivedAtMs / 1000;
         const fetchLag = recSec - hdrSec;
+        const seenInTick = new Set<string>();
 
         for (const entity of feed.entity) {
           const tu = entity.tripUpdate;
@@ -792,10 +867,14 @@ export async function calibrateProfilesFromLogs(options: {
           const route = index.routeById.get(trip.routeId);
           if (!route || route.kind !== "rail") continue;
 
-          const firstStu = tu.stopTimeUpdate?.find(
+          seenInTick.add(tripId);
+
+          const remainingStus = (tu.stopTimeUpdate ?? []).filter(
             (s) => s.scheduleRelationship !== skippedEnum && s.stopId,
           );
+          const firstStu = remainingStus[0];
           if (!firstStu?.stopId) continue;
+          const remainingCount = remainingStus.length;
           const plat = index.platformByStopId.get(firstStu.stopId);
           if (!plat) continue;
 
@@ -822,42 +901,9 @@ export async function calibrateProfilesFromLogs(options: {
             if (
               prev &&
               hdrSec - prev.lastHdr <= MAX_TICK_GAP_SEC &&
-              foundIdx === prev.stopIdx + 1
+              foundIdx === nextDistinctStopIdx(trip, prev.stopIdx, prev.stn)
             ) {
-              const tuDropSec = (prev.lastHdr + hdrSec) / 2;
-              const tuDropRecSec = (prev.lastRec + recSec) / 2;
-              let clearSec = tuDropSec;
-              let held = false;
-
-              const pCode = index.platformByStopId.get(prev.stopId)?.code ?? "";
-              const ev = findMatchingEtdClear(
-                etdClearsByStn.get(prev.stn),
-                tuDropRecSec,
-                pCode,
-                route.lineId,
-              );
-              if (ev) {
-                if (ev.durSec >= STALLED_LEAVING_SEC || ev.maxDelay >= MAX_DELAY_SEC) {
-                  held = true;
-                }
-                const etdFeedSec = ev.clearSec - fetchLag;
-                if (etdFeedSec < clearSec && clearSec - etdFeedSec <= 20) {
-                  clearSec = etdFeedSec;
-                }
-              }
-
-              let tripStops = stopHistory.get(tripId);
-              if (!tripStops) {
-                tripStops = new Map();
-                stopHistory.set(tripId, tripStops);
-              }
-              tripStops.set(prev.stopIdx, {
-                stn: prev.stn,
-                arrSec: prev.firstArrSec,
-                depSec: clearSec - DEPARTURE_CLEAR_OFFSET_SEC,
-                maxDelay: prev.maxDelay,
-                held,
-              });
+              recordDepartureStop(tripId, prev, route.lineId, hdrSec, recSec, fetchLag);
             }
 
             active.set(tripId, {
@@ -868,6 +914,7 @@ export async function calibrateProfilesFromLogs(options: {
               lastHdr: hdrSec,
               lastRec: recSec,
               maxDelay: delay,
+              lastRemainingCount: remainingCount,
             });
           } else if (hdrSec - prev.lastHdr > MAX_TICK_GAP_SEC) {
             active.set(tripId, {
@@ -878,19 +925,51 @@ export async function calibrateProfilesFromLogs(options: {
               lastHdr: hdrSec,
               lastRec: recSec,
               maxDelay: delay,
+              lastRemainingCount: remainingCount,
             });
           } else {
             prev.lastHdr = hdrSec;
             prev.lastRec = recSec;
+            prev.lastRemainingCount = remainingCount;
             if (delay > prev.maxDelay) prev.maxDelay = delay;
             if (arrT > 0 && hdrSec < arrT - 15) {
               prev.firstArrSec = arrT;
             }
           }
         }
+
+        for (const [tripId, prev] of active) {
+          if (seenInTick.has(tripId)) continue;
+          const trip = index.tripById.get(tripId);
+          const route = trip ? index.routeById.get(trip.routeId) : undefined;
+          const nextIdx = trip ? nextDistinctStopIdx(trip, prev.stopIdx, prev.stn) : -1;
+          if (
+            trip &&
+            route &&
+            (nextIdx === trip.stopTimes.length - 1 ||
+              (prev.lastRemainingCount === 1 && nextIdx < trip.stopTimes.length)) &&
+            hdrSec - prev.lastHdr <= MAX_TICK_GAP_SEC
+          ) {
+            // BART GTFS-RT stops emitting a trip right after its last tracked stop (terminal or pre-eBART PITT).
+            recordDepartureStop(tripId, prev, route.lineId, hdrSec, recSec, fetchLag);
+          } else if (
+            trip &&
+            nextIdx === trip.stopTimes.length &&
+            (hdrSec - prev.lastHdr <= MAX_TICK_GAP_SEC || prev.lastHdr >= prev.firstArrSec)
+          ) {
+            finalizeTerminalStop(tripId, prev);
+          }
+          active.delete(tripId);
+        }
       }
     } finally {
       rl.close();
+    }
+
+    for (const [tripId, prev] of active) {
+      if (prev.lastHdr >= prev.firstArrSec) {
+        finalizeTerminalStop(tripId, prev);
+      }
     }
 
     for (const [tripId, stops] of stopHistory) {
@@ -898,17 +977,19 @@ export async function calibrateProfilesFromLogs(options: {
       if (!trip) continue;
 
       for (const [idx, sA] of stops) {
+        const nextIdx = nextDistinctStopIdx(trip, idx, sA.stn);
         const schedDwellA = trip.stopTimes[idx]![2] - trip.stopTimes[idx]![1];
         let dwellA: number | undefined;
         if (
           idx > 0 &&
+          nextIdx < trip.stopTimes.length &&
           !sA.held &&
           sA.maxDelay <= MAX_DELAY_SEC &&
           sA.arrSec > 0 &&
           schedDwellA < 120
         ) {
           const d = sA.depSec - sA.arrSec;
-          if (d >= 5 && d <= 120) {
+          if (d >= MIN_PHYSICAL_DWELL_SEC && d <= 120) {
             dwellA = d;
             const list = stnDwells.get(sA.stn);
             if (list) list.push(d);
@@ -916,7 +997,7 @@ export async function calibrateProfilesFromLogs(options: {
           }
         }
 
-        const sB = stops.get(idx + 1);
+        const sB = stops.get(nextIdx);
         if (!sB || sA.stn === sB.stn) continue;
         if (sA.held || sB.held || sA.maxDelay > MAX_DELAY_SEC || sB.maxDelay > MAX_DELAY_SEC) {
           continue;

@@ -362,6 +362,231 @@ describe("Pass A calibrateProfilesFromLogs", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("calibrates penultimate-to-final terminal segments and enforces >= 15s minimum dwell floor", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "tidebound-cal-term-"));
+    try {
+      const railRouteIds = new Set(
+        lines.filter((l) => l.kind === "rail").flatMap((l) => l.routes.map((r) => r.routeId)),
+      );
+      const platToStn = new Map<string, string>();
+      for (const s of stations) {
+        for (const p of s.platforms) platToStn.set(p.stopId, s.id);
+      }
+
+      const candidates = timetable.trips.filter(
+        (t) => railRouteIds.has(t.routeId) && t.stopTimes.length >= 4,
+      );
+      const baseTrip = candidates[0]!;
+      const stopSeq = (t: typeof baseTrip) =>
+        t.stopTimes.map((st) => platToStn.get(timetable.platforms[st[0]]!)!).join(",");
+      const targetSeq = stopSeq(baseTrip);
+      const fourTrips = candidates
+        .filter((t) => t.routeId === baseTrip.routeId && stopSeq(t) === targetSeq)
+        .slice(0, 4);
+      expect(fourTrips).toHaveLength(4);
+
+      const n = baseTrip.stopTimes.length;
+      const metaAt = (idx: number) => {
+        const stopId = timetable.platforms[baseTrip.stopTimes[idx]![0]]!;
+        return { stopId, stn: platToStn.get(stopId)! };
+      };
+      const sPrev2 = metaAt(n - 3);
+      const sPen = metaAt(n - 2);
+      const sLast = metaAt(n - 1);
+      const penSegKey = `${sPrev2.stn}->${sPen.stn}`;
+      const termSegKey = `${sPen.stn}->${sLast.stn}`;
+      const schedTermRun =
+        baseTrip.stopTimes[n - 1]![1] - baseTrip.stopTimes[n - 2]![2];
+      const cleanTermRun = Math.max(40, schedTermRun - 10);
+
+      const baseEpoch = 1_796_510_000;
+      const tuLines: string[] = [];
+
+      // Trips 0..2: noisy 7s dwell at sPrev2 (rejected by >=15s floor), clean terminal arrival then drop.
+      // Trip 3: delayed (200s) approaching terminal -> rejected from terminal sample count.
+      for (let t = 0; t <= 700; t += 10) {
+        const epochSec = baseEpoch + t;
+        const entities: Parameters<typeof encodeTripUpdatesTick>[1] = [];
+
+        for (let idx = 0; idx < fourTrips.length; idx++) {
+          const trip = fourTrips[idx]!;
+          const start = 40 + idx * 10;
+          const arrPrev2 = start;
+          const depPrev2 = arrPrev2 + 7; // noisy 7s dwell (physically impossible, < 15s)
+          const dropPrev2 = depPrev2 + 11;
+          const arrPen = depPrev2 + 100;
+          const depPen = arrPen + 25; // valid 25s dwell
+          const dropPen = depPen + 11;
+          const arrLast = depPen + cleanTermRun;
+          const dropLast = arrLast + 10;
+          const delayLast = idx === 3 ? 200 : 0;
+
+          if (t >= dropLast) continue; // trip completes and vanishes from feed at terminal
+
+          const stops = [
+            {
+              stopId: sPrev2.stopId,
+              arrivalTimeSec: baseEpoch + arrPrev2,
+              departureTimeSec: baseEpoch + depPrev2,
+            },
+            {
+              stopId: sPen.stopId,
+              arrivalTimeSec: baseEpoch + arrPen,
+              departureTimeSec: baseEpoch + depPen,
+            },
+            {
+              stopId: sLast.stopId,
+              arrivalTimeSec: baseEpoch + arrLast,
+              departureTimeSec: baseEpoch + arrLast,
+              delaySec: t >= dropPen ? delayLast : 0,
+            },
+          ];
+          const remaining = t < dropPrev2 ? stops : t < dropPen ? stops.slice(1) : stops.slice(2);
+          entities.push({ tripId: trip.id, stops: remaining });
+        }
+
+        tuLines.push(
+          JSON.stringify({
+            receivedAtMs: epochSec * 1000 + 400,
+            feed: "tripUpdates",
+            encoding: "base64",
+            payload: encodeTripUpdatesTick(epochSec, entities),
+          }),
+        );
+      }
+
+      writeFileSync(
+        join(tmpDir, "2026-12-06-tripUpdates.ndjson"),
+        tuLines.join("\n") + "\n",
+        "utf8",
+      );
+
+      const result = await calibrateProfilesFromLogs({
+        logsDir: tmpDir,
+        staticData: { stations, lines, timetable, shapes },
+      });
+      segmentProfilesSchema.parse(result);
+
+      const termSeg = result.segments[termSegKey]!;
+      expect(termSeg).toBeDefined();
+      expect(termSeg.source).toBe("log-calibrated");
+      expect(termSeg.samples).toBe(3); // delayed trip 3 excluded
+      expect(Math.abs(termSeg.medianRunSec - cleanTermRun)).toBeLessThanOrEqual(4);
+      expect(termSeg.originDwellSec).toBeGreaterThanOrEqual(20);
+      expect(termSeg.originDwellSec).toBeLessThanOrEqual(30);
+
+      // Single-digit noisy dwell (7s) at sPrev2 must not be emitted
+      const penSeg = result.segments[penSegKey]!;
+      if (penSeg?.originDwellSec !== undefined) {
+        expect(penSeg.originDwellSec).toBeGreaterThanOrEqual(15);
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("calibrates penultimate-inbound segments when GTFS-RT omits the final terminal stop", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "tidebound-cal-pen-"));
+    try {
+      const railRouteIds = new Set(
+        lines.filter((l) => l.kind === "rail").flatMap((l) => l.routes.map((r) => r.routeId)),
+      );
+      const platToStn = new Map<string, string>();
+      for (const s of stations) {
+        for (const p of s.platforms) platToStn.set(p.stopId, s.id);
+      }
+
+      const candidates = timetable.trips.filter(
+        (t) => railRouteIds.has(t.routeId) && t.stopTimes.length >= 4,
+      );
+      const baseTrip = candidates[0]!;
+      const stopSeq = (t: typeof baseTrip) =>
+        t.stopTimes.map((st) => platToStn.get(timetable.platforms[st[0]]!)!).join(",");
+      const targetSeq = stopSeq(baseTrip);
+      const trips = candidates
+        .filter((t) => t.routeId === baseTrip.routeId && stopSeq(t) === targetSeq)
+        .slice(0, 3);
+      expect(trips).toHaveLength(3);
+
+      const n = baseTrip.stopTimes.length;
+      const metaAt = (idx: number) => {
+        const stopId = timetable.platforms[baseTrip.stopTimes[idx]![0]]!;
+        return { stopId, stn: platToStn.get(stopId)! };
+      };
+      const sPrev2 = metaAt(n - 3);
+      const sPen = metaAt(n - 2);
+      const penSegKey = `${sPrev2.stn}->${sPen.stn}`;
+      const schedPenRun =
+        baseTrip.stopTimes[n - 2]![1] - baseTrip.stopTimes[n - 3]![2];
+      const cleanPenRun = Math.max(40, schedPenRun - 8);
+
+      const baseEpoch = 1_796_520_000;
+      const tuLines: string[] = [];
+
+      // Mimic real BART GTFS-RT: stopTimeUpdate list ends at penultimate sPen (n - 2)
+      // and the trip drops out of feed.entity when departing sPen toward sLast.
+      for (let t = 0; t <= 400; t += 10) {
+        const epochSec = baseEpoch + t;
+        const entities: Parameters<typeof encodeTripUpdatesTick>[1] = [];
+
+        for (let idx = 0; idx < trips.length; idx++) {
+          const trip = trips[idx]!;
+          const start = 30 + idx * 10;
+          const depPrev2 = start + 25;
+          const dropPrev2 = depPrev2 + 11;
+          const arrPen = depPrev2 + cleanPenRun;
+          const depPen = arrPen + 25;
+          const dropPen = depPen + 11;
+
+          if (t >= dropPen) continue; // dropped right after departing penultimate station
+
+          const stops = [
+            {
+              stopId: sPrev2.stopId,
+              arrivalTimeSec: baseEpoch + start,
+              departureTimeSec: baseEpoch + depPrev2,
+            },
+            {
+              stopId: sPen.stopId,
+              arrivalTimeSec: baseEpoch + arrPen,
+              departureTimeSec: baseEpoch + depPen,
+            },
+          ];
+          entities.push({ tripId: trip.id, stops: t < dropPrev2 ? stops : stops.slice(1) });
+        }
+
+        tuLines.push(
+          JSON.stringify({
+            receivedAtMs: epochSec * 1000 + 400,
+            feed: "tripUpdates",
+            encoding: "base64",
+            payload: encodeTripUpdatesTick(epochSec, entities),
+          }),
+        );
+      }
+
+      writeFileSync(
+        join(tmpDir, "2026-12-06-tripUpdates.ndjson"),
+        tuLines.join("\n") + "\n",
+        "utf8",
+      );
+
+      const result = await calibrateProfilesFromLogs({
+        logsDir: tmpDir,
+        staticData: { stations, lines, timetable, shapes },
+      });
+      segmentProfilesSchema.parse(result);
+
+      const penSeg = result.segments[penSegKey]!;
+      expect(penSeg).toBeDefined();
+      expect(penSeg.source).toBe("log-calibrated");
+      expect(penSeg.samples).toBe(3);
+      expect(Math.abs(penSeg.medianRunSec - cleanPenRun)).toBeLessThanOrEqual(4);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 function buildSegmentPolyline(fromStn: string, toStn: string): Array<[number, number]> {

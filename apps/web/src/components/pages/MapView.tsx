@@ -1,9 +1,15 @@
 "use client";
 
 import type { StationId } from "@tidebound/bart-data";
-import { APPROXIMATE_POSITION_EXPLANATION, APPROXIMATE_POSITION_TITLE } from "@tidebound/bart-ui";
-import { formatCarPosition, formatTrainMicroLocation } from "@tidebound/bart-math";
 import {
+  APPROXIMATE_POSITION_EXPLANATION,
+  APPROXIMATE_POSITION_TITLE,
+  getLineColor,
+} from "@tidebound/bart-ui";
+import { formatCarPosition, formatTrainMicroLocation, toServiceClock } from "@tidebound/bart-math";
+import {
+  Bell,
+  BellRing,
   Bookmark,
   Check,
   ChevronDown,
@@ -70,12 +76,14 @@ import {
   writeSpaSlice,
   type MapViewportState,
 } from "@/lib/page-state";
-import { useActiveSync, usePreferences } from "@/lib/preferences";
+import { useActiveSync, useClockNowMs, usePreferences } from "@/lib/preferences";
+import { registerAlarmPush, unregisterAlarmPush } from "@/lib/push";
 import { subscribeSyncSession } from "@/lib/realtime";
 import { resolveMapSheetSnap, type MapSheetSnap } from "@/lib/sheet-drag";
+import { resolveAvailableLeadMinutes } from "@/lib/stop-alarm-logic";
 import { readStoredRiderId } from "@/lib/sync-storage";
 import { TRAIN_ARROW_PATH } from "@/lib/train-arrow";
-import type { SyncSession } from "@/lib/types";
+import type { SyncSession, TrackedTrain, UpcomingStop } from "@/lib/types";
 
 import styles from "./MapView.module.css";
 
@@ -109,7 +117,19 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
   const searchKey = active ? searchParams.toString() : "";
   const hasInitializedRef = useRef(false);
 
-  const { hydrated, resolvedTheme, isStationSaved, toggleSavedStation } = usePreferences();
+  const {
+    hydrated,
+    resolvedTheme,
+    isStationSaved,
+    toggleSavedStation,
+    stopAlarms = [],
+    armStopAlarm,
+    updateStopAlarm,
+    cancelStopAlarm,
+    defaultAlarmLeadMin = 2,
+    notificationPrefs,
+  } = usePreferences();
+  const nowMs = useClockNowMs();
   const activeSync = useActiveSync();
   const activeSyncCode = initialSyncCode ?? activeSync?.code ?? null;
 
@@ -135,10 +155,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
   const [syncMyRiderId, setSyncMyRiderId] = useState<string | null>(null);
 
   const detailTripId = selectedTripId ?? followedTripId;
-  const liveTrainSocket =
-    active &&
-    detailTripId !== null &&
-    (followedTripId === detailTripId || (selectedTripId === detailTripId && showAlarm));
+  const liveTrainSocket = active && detailTripId !== null;
   const { train: detailedTrain, estimated: detailEstimated } = useLiveTrainDetail(detailTripId, {
     enabled: active,
     liveSocket: liveTrainSocket,
@@ -889,6 +906,54 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     );
   };
 
+  const handleToggleQuickStopAlarm = (
+    train: TrackedTrain,
+    stop: UpcomingStop,
+    nowSec: number | null,
+  ) => {
+    const existing = stopAlarms.find((a) => a.tripId === train.tripId);
+    if (existing?.stationId === stop.stationId && existing.state !== "CANCELED") {
+      cancelStopAlarm?.(train.tripId);
+      if (!SAMPLE_DATA_ONLY) {
+        void unregisterAlarmPush({ id: existing.pushRegistrationId, tripId: train.tripId });
+      }
+      return;
+    }
+    const leadMinutes = resolveAvailableLeadMinutes(stop.arrivalSec, defaultAlarmLeadMin, nowSec);
+    if (leadMinutes === null) return;
+    if (existing?.pushRegistrationId && !SAMPLE_DATA_ONLY) {
+      void unregisterAlarmPush({ id: existing.pushRegistrationId, tripId: train.tripId });
+    }
+    const delaySec = stop.delaySec ?? train.delaySec;
+    armStopAlarm?.({
+      tripId: train.tripId,
+      lineId: train.lineId,
+      headsign: train.headsign,
+      stationId: stop.stationId,
+      leadMinutes,
+      arrivalSec: stop.arrivalSec,
+      delaySec,
+      alarmSec: stop.arrivalSec - leadMinutes * 60,
+    });
+    if (!SAMPLE_DATA_ONLY && notificationPrefs?.enabled && notificationPrefs?.stopAlarms) {
+      void registerAlarmPush(
+        {
+          tripId: train.tripId,
+          stationId: stop.stationId,
+          leadMinutes,
+          lineId: train.lineId,
+          headsign: train.headsign,
+          arrivalSec: stop.arrivalSec,
+        },
+        { requestPermission: false },
+      ).then((reg) => {
+        if (reg) {
+          updateStopAlarm?.(train.tripId, (cur) => ({ ...cur, pushRegistrationId: reg.id }));
+        }
+      });
+    }
+  };
+
   const renderSelectedTrainCard = (alarmRef?: RefObject<HTMLDivElement | null>) => {
     if (!selectedTrain) {
       return (
@@ -898,6 +963,14 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       );
     }
     const isFollowing = followedTripId === selectedTrain.tripId;
+    const nowSec = !SAMPLE_DATA_ONLY && nowMs > 0 ? toServiceClock(new Date(nowMs)).timeSec : null;
+    const existingAlarm = stopAlarms.find((a) => a.tripId === selectedTrain.tripId) ?? null;
+    const lineColor = getLineColor(
+      selectedTrain.lineId,
+      lineById.get(selectedTrain.lineId)?.color ?? "var(--text-1)",
+      resolvedTheme,
+    );
+    const activeUpcomingCount = selectedTrain.upcomingStops.filter((s) => !s.skipped).length;
     const heldLabel = trainHeldText(selectedTrain);
     const delayLabel = formatDelay(selectedTrain.delaySec);
     const etaMin = Math.max(1, Math.round(selectedTrain.etaNextSec / 60));
@@ -990,22 +1063,97 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               {selectedTrainEstimated ? `~${delayLabel}` : delayLabel}
             </p>
           )}
-          {selectedTrainEstimated && selectedTrain.upcomingStops.length > 0 && (
-            <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
-              Upcoming:{" "}
-              {selectedTrain.upcomingStops
-                .filter((s) => !s.skipped)
-                .slice(0, 4)
-                .map((s) => `${getStationName(s.stationId)} ~${formatClockTime(s.arrivalSec)}`)
-                .join(" · ")}
-            </p>
-          )}
           {!selectedTrain.realtime && !selectedTrainEstimated && (
             <p className="type-small" style={{ color: "var(--text-2)" }}>
               Scheduled time. BART has no live data for this train.
             </p>
           )}
         </div>
+
+        {selectedTrain.upcomingStops.length > 0 && (
+          <section className={styles.upcomingSection} aria-label="Upcoming stops">
+            <div className={styles.upcomingHeader}>
+              <span className="type-small-strong">Upcoming stops</span>
+              <span className="type-micro tnum" style={{ color: "var(--text-2)" }}>
+                {activeUpcomingCount} {activeUpcomingCount === 1 ? "stop" : "stops"}
+                {selectedTrainEstimated ? " · Offline est." : ""}
+              </span>
+            </div>
+            <ol className={styles.upcomingList}>
+              {selectedTrain.upcomingStops.map((stop, idx) => {
+                const stationName = getStationName(stop.stationId);
+                const delayMin = !stop.skipped ? Math.floor((stop.delaySec ?? 0) / 60) : 0;
+                const isArmed =
+                  !stop.skipped &&
+                  existingAlarm?.stationId === stop.stationId &&
+                  existingAlarm.state !== "CANCELED";
+                const lead = stop.skipped
+                  ? null
+                  : resolveAvailableLeadMinutes(stop.arrivalSec, defaultAlarmLeadMin, nowSec);
+                return (
+                  <li
+                    key={`${stop.stationId}-${idx}`}
+                    className={`${styles.upcomingRow} ${
+                      stop.skipped ? styles.upcomingRowSkipped : ""
+                    }`}
+                  >
+                    <span
+                      className={styles.upcomingDot}
+                      aria-hidden="true"
+                      style={
+                        stop.skipped
+                          ? { borderColor: "var(--text-3)", backgroundColor: "transparent" }
+                          : { borderColor: lineColor, backgroundColor: lineColor }
+                      }
+                    />
+                    <div className={styles.upcomingStopInfo}>
+                      <span className="type-small-strong">{stationName}</span>
+                      <span className={`${styles.upcomingMeta} type-micro tnum`}>
+                        {stop.platformCode ? `Platform ${stop.platformCode}` : ""}
+                        {stop.skipped ? `${stop.platformCode ? " · " : ""}Skipped` : ""}
+                        {delayMin >= 1 ? (
+                          <span style={{ color: "var(--signal-attention)" }}> +{delayMin}m</span>
+                        ) : null}
+                      </span>
+                    </div>
+                    <span className={`${styles.upcomingTime} type-small tnum`}>
+                      {`${selectedTrainEstimated ? "~" : ""}${formatClockTime(stop.arrivalSec)}`}
+                    </span>
+                    {!stop.skipped && (
+                      <button
+                        type="button"
+                        className={`${styles.upcomingBellBtn} ${
+                          isArmed ? styles.upcomingBellArmed : ""
+                        }`}
+                        aria-pressed={isArmed}
+                        aria-label={
+                          isArmed
+                            ? `Cancel stop alarm for ${stationName}`
+                            : `Set stop alarm for ${stationName}`
+                        }
+                        title={
+                          isArmed
+                            ? "Cancel stop alarm"
+                            : lead === null
+                              ? "Too close for stop alarm"
+                              : `Alert ${lead} min before arrival`
+                        }
+                        disabled={!isArmed && lead === null}
+                        onClick={() => handleToggleQuickStopAlarm(selectedTrain, stop, nowSec)}
+                      >
+                        {isArmed ? (
+                          <BellRing size={15} strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <Bell size={15} strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
 
         <div className={styles.approxBox}>
           <p className="type-small-strong">{APPROXIMATE_POSITION_TITLE}</p>
@@ -1376,6 +1524,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
         elevatorStationIds={elevatorStationIds}
         activeLineIds={activeLines}
         selectedTripId={selectedTripId}
+        selectedTrain={selectedTrain}
         selectedStationId={selectedStationId}
         followedTripId={followedTripId}
         syncHighlight={syncHighlight}
