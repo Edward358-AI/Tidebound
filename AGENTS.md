@@ -79,7 +79,7 @@ edits files the other has open:
   `pnpm --filter @tidebound/web dev --port <web port>`.
 - **Landing work,** all from your own worktree:
   1. Commit your changes on your own worktree branch (`neon` / `claude`).
-  2. Run `pnpm check` (covering `apps/web` jsdom provider/hook tests and `apps/backend` real-feed replay tests). Whenever your change touches routing/math, polling/offline, the Service Worker, Train Sync, or core UI flows, also run `pnpm test:e2e` for browser/SW/socket E2E. Both must be green.
+  2. Run `pnpm check` (covering `apps/web` jsdom provider/hook tests and `apps/backend` real-feed replay tests). Whenever your change touches routing/math, polling/offline, the Service Worker, Train Sync, or core UI flows, also run `pnpm test:e2e` for Playwright Chromium & WebKit browser/SW/socket/mobile-layout E2E. Both must be green.
   3. **Wait for the maintainer to review before pushing to `origin/main`** (unless the maintainer
      explicitly asks you to push, or for a standalone `TASKS.md`-only claim commit). If your
      change affects the web app, leave the worktree dev server running on your port (`3100` /
@@ -96,7 +96,7 @@ pnpm install
 node scripts/worktree.mjs <name> <web port> <api port>   # set up an agent's worktree
 pnpm check          # lint + typecheck + test + build across the workspace (what CI runs)
 pnpm test           # tests only
-pnpm test:e2e       # builds @tidebound/web with NEXT_PUBLIC_API_URL=http://127.0.0.1:4399 and runs Playwright Chromium across Desktop & Mobile (offline, no live BART)
+pnpm test:e2e       # builds @tidebound/web with NEXT_PUBLIC_API_URL=http://127.0.0.1:4399 and runs Playwright Chromium & WebKit across Desktop, Mobile Chrome, Mobile Safari, and Mobile Narrow (360x740) (offline, no live BART; one-time `pnpm exec playwright install chromium webkit`)
 pnpm refresh-data   # re-download BART GTFS and regenerate packages/bart-data/generated (network!)
 pnpm --filter @tidebound/bart-data refresh -- --from-file path/to/google_transit.zip   # offline
 pnpm --filter @tidebound/bart-data check-schedule   # which file BART's link points to (network!)
@@ -121,7 +121,7 @@ pnpm --filter @tidebound/bart-data calibrate-profiles [-- --traces path/to/trace
 5. **Never hand-edit `packages/bart-data/generated/*.json`.** Change the pipeline and
    regenerate. Validation runs before any file is written, so a bad feed can't land.
 6. **`pnpm check` (plus `pnpm test:e2e` on major changes) must be green and the maintainer must review before pushing to `main`.**
-   Run the full test-hardening suite (`pnpm check` covering `apps/web` jsdom provider/hook tests and `apps/backend` real-feed replay tests, plus `pnpm test:e2e` for browser/SW/socket E2E) after major codebase changes (routing/math, polling/offline, Service Worker, Train Sync, or core UI flows).
+   Run the full test-hardening suite (`pnpm check` covering `apps/web` jsdom provider/hook tests and `apps/backend` real-feed replay tests, plus `pnpm test:e2e` for Playwright Chromium & WebKit browser/SW/socket/mobile-layout E2E) after major codebase changes (routing/math, polling/offline, Service Worker, Train Sync, or core UI flows).
    Commit freely on your own branch in your worktree, but **do not run `git push origin HEAD:main`
    until the maintainer reviews and approves** (the only exception is a standalone
    `TASKS.md`-only claim commit when your branch has nothing else waiting to land). Once

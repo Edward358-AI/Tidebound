@@ -1,6 +1,6 @@
 import { expect, test, type ConsoleMessage } from "@playwright/test";
 
-import { dismissDisclaimerIfVisible } from "./helpers";
+import { dismissDisclaimerIfVisible, isBenignWebKitPrefetchError } from "./helpers";
 
 const ROUTES: ReadonlyArray<{
   path: string;
@@ -30,6 +30,7 @@ test.describe("Smoke suite", () => {
     const consoleErrors: string[] = [];
 
     page.on("pageerror", (err) => {
+      if (isBenignWebKitPrefetchError(err)) return;
       pageErrors.push(err.message);
     });
     page.on("console", (msg) => {
@@ -39,12 +40,23 @@ test.describe("Smoke suite", () => {
     });
 
     for (const route of ROUTES) {
-      await page.goto(route.path, { waitUntil: "domcontentloaded" });
+      const mapWorkerResponse =
+        route.path === "/map"
+          ? page
+              .waitForResponse((res) => res.url().includes("maplibre-gl-worker.mjs"), {
+                timeout: 5_000,
+              })
+              .catch(() => null)
+          : null;
+      await page.goto(route.path, {
+        waitUntil: route.path === "/map" ? "load" : "domcontentloaded",
+      });
       await dismissDisclaimerIfVisible(page);
 
       const main = page.locator("main");
       await expect(main).toBeVisible();
       await expect(main).toContainText(route.landmarkText);
+      if (mapWorkerResponse) await mapWorkerResponse;
     }
 
     expect(pageErrors, `Uncaught pageerrors: ${pageErrors.join(" | ")}`).toEqual([]);

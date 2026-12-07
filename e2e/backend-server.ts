@@ -31,6 +31,8 @@ const SEEDED_STATIONS = [
   "12TH",
   "DALY",
   "BALB",
+  "BAYF",
+  "LAKE",
 ] as const;
 
 function findActiveWeekday(data: BartStaticData): string {
@@ -54,11 +56,26 @@ function buildSeededSnapshot(staticData: BartStaticData, pinnedNowMs: number): R
 
   const overlay: RealtimeOverlay = { trips: {} };
 
+  const embrDirCounts = new Map<string, number>();
+  for (const dep of deriveScheduledDepartures(
+    staticData,
+    { trips: {} },
+    { stationId: "EMBR", now: pinnedDate, limit: 12 },
+  )) {
+    const count = (embrDirCounts.get(dep.direction) ?? 0) + 1;
+    embrDirCounts.set(dep.direction, count);
+    if (count === 2) {
+      overlay.trips[dep.tripId] = { tripId: dep.tripId, delaySec: 240 };
+    }
+  }
+
   const activeTrains = deriveTrainPositions(staticData, { trips: {} }, pinnedDate, {
     includeBus: false,
   });
   for (const train of activeTrains) {
-    overlay.trips[train.tripId] = { tripId: train.tripId, delaySec: 0 };
+    if (!overlay.trips[train.tripId]) {
+      overlay.trips[train.tripId] = { tripId: train.tripId, delaySec: 0 };
+    }
   }
 
   for (const stationId of SEEDED_STATIONS) {
@@ -105,6 +122,16 @@ function buildSeededSnapshot(staticData: BartStaticData, pinnedNowMs: number): R
       affectedLineIds: ["yellow"],
       affectedStationIds: ["ROCK", "EMBR"],
     },
+    {
+      id: "e2e-elevator-alert-1",
+      source: "elevator",
+      header: "Embarcadero and Lake Merritt elevator out of service",
+      description: "Street-to-concourse elevator temporarily out of service for maintenance.",
+      effect: "ACCESSIBILITY_ISSUE",
+      activePeriods: [{ startEpochSec: Math.floor(pinnedNowMs / 1000) - 900 }],
+      affectedLineIds: [],
+      affectedStationIds: ["EMBR", "LAKE"],
+    },
   ];
 
   return {
@@ -116,7 +143,15 @@ function buildSeededSnapshot(staticData: BartStaticData, pinnedNowMs: number): R
     overlay,
     etdByStation,
     alerts,
-    plannedAdvisories: [],
+    plannedAdvisories: [
+      {
+        id: "e2e-planned-1",
+        kind: "service",
+        title: "Single-tracking near Bay Fair and Hayward on upcoming weekend",
+        url: "https://www.bart.gov/news/articles/2026/news20260101",
+        publishedDate: "2026-12-01",
+      },
+    ],
     lastErrors: {},
   };
 }
@@ -129,6 +164,9 @@ async function main() {
       serviceDate: activeWeekday,
       timeSec: 8 * 3600 + 30 * 60,
     }) * 1000;
+
+  const bootNowMs = Date.now();
+  const currentPinnedNowMs = () => pinnedNowMs + (Date.now() - bootNowMs);
 
   // Ensure session expiresAtMs > Date.now() in browser even when pinnedNowMs is in the past.
   const sessionTtlMs = Math.max(4 * 3600_000, Date.now() - pinnedNowMs + 4 * 3600_000);
@@ -152,7 +190,7 @@ async function main() {
     config,
     staticData,
     snapshotStore,
-    nowMs: () => pinnedNowMs,
+    nowMs: currentPinnedNowMs,
     enablePoller: false,
   });
 

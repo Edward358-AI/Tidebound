@@ -1,7 +1,30 @@
-import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 
 export const DISCLAIMER_STORAGE_KEY = "tidebound.disclaimer";
 export const DISCLAIMER_VERSION = "2026-12-02";
+
+export function isBenignWebKitPrefetchError(err: Error): boolean {
+  // WebKit emits a benign "due to access control checks" pageerror when navigation aborts an in-flight Next.js RSC prefetch.
+  return err.message.includes("?_rsc=") && err.message.includes("due to access control checks");
+}
+
+export function buildContextOptions(testInfo: TestInfo): BrowserContextOptions {
+  return {
+    viewport: testInfo.project.use.viewport,
+    hasTouch: testInfo.project.use.hasTouch,
+    isMobile: testInfo.project.use.isMobile,
+    userAgent: testInfo.project.use.userAgent,
+    deviceScaleFactor: testInfo.project.use.deviceScaleFactor,
+    baseURL: testInfo.project.use.baseURL,
+  };
+}
 
 export async function preAcceptDisclaimer(context: BrowserContext): Promise<void> {
   await context.addInitScript(

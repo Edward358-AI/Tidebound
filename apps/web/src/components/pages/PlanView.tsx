@@ -423,7 +423,7 @@ export function PlanView() {
     : null;
   const alarmTrain = liveAlarmTrain ?? fallbackAlarmTrain;
 
-  const renderFormControls = () => (
+  const renderFormControls = (idPrefix: "mobile" | "desktop") => (
     <div className={styles.formFields}>
       <div className={styles.stationsStack}>
         <StationPicker
@@ -472,11 +472,15 @@ export function PlanView() {
       {mode !== "now" && (
         <div className={styles.dateTimeRow}>
           <div className={styles.fieldGroup}>
-            <label htmlFor="plan-date" className="type-small" style={{ color: "var(--text-2)" }}>
+            <label
+              htmlFor={`${idPrefix}-plan-date`}
+              className="type-small"
+              style={{ color: "var(--text-2)" }}
+            >
               Date
             </label>
             <input
-              id="plan-date"
+              id={`${idPrefix}-plan-date`}
               type="date"
               value={dateInput}
               onChange={(e) => {
@@ -487,11 +491,15 @@ export function PlanView() {
             />
           </div>
           <div className={styles.fieldGroup}>
-            <label htmlFor="plan-time" className="type-small" style={{ color: "var(--text-2)" }}>
+            <label
+              htmlFor={`${idPrefix}-plan-time`}
+              className="type-small"
+              style={{ color: "var(--text-2)" }}
+            >
               Time
             </label>
             <input
-              id="plan-time"
+              id={`${idPrefix}-plan-time`}
               type="time"
               value={timeInput}
               onChange={(e) => {
@@ -505,11 +513,15 @@ export function PlanView() {
       )}
 
       <div className={styles.fieldGroup}>
-        <label htmlFor="plan-fare-cat" className="type-small" style={{ color: "var(--text-2)" }}>
+        <label
+          htmlFor={`${idPrefix}-plan-fare-cat`}
+          className="type-small"
+          style={{ color: "var(--text-2)" }}
+        >
           Fare type
         </label>
         <select
-          id="plan-fare-cat"
+          id={`${idPrefix}-plan-fare-cat`}
           value={fareCategory}
           onChange={(e) => setFareCategory(e.target.value as FareCategoryKey)}
           className={styles.nativeInput}
@@ -600,14 +612,14 @@ export function PlanView() {
             </Button>
           }
         >
-          {renderFormControls()}
+          {renderFormControls("mobile")}
         </BottomSheet>
       </div>
 
       <div className={styles.layoutGrid}>
         {/* Desktop left 4 columns sticky form */}
         <aside className={styles.desktopFormCol} aria-label="Trip search">
-          <div className={styles.stickyCard}>{renderFormControls()}</div>
+          <div className={styles.stickyCard}>{renderFormControls("desktop")}</div>
         </aside>
 
         {/* Results right 8 columns */}

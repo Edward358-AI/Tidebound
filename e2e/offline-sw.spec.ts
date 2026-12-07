@@ -4,14 +4,10 @@ import { pickStation, preAcceptDisclaimer } from "./helpers";
 
 test.describe("Offline Service Worker", () => {
   test("serves cached /departures and estimated departures when offline", async ({
-    browser,
+    context,
+    browserName,
   }, testInfo) => {
-    const context = await browser.newContext({
-      viewport: testInfo.project.use.viewport,
-      hasTouch: testInfo.project.use.hasTouch,
-      isMobile: testInfo.project.use.isMobile,
-      baseURL: testInfo.project.use.baseURL,
-    });
+    test.skip(browserName === "webkit", "Service Worker offline suite runs on Chromium");
     await preAcceptDisclaimer(context);
     const page = await context.newPage();
 
@@ -75,7 +71,6 @@ test.describe("Offline Service Worker", () => {
       await expect(page.getByText(/Platform \d+/).first()).toBeVisible();
     } finally {
       await context.setOffline(false).catch(() => {});
-      await context.close();
     }
   });
 });

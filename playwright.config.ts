@@ -18,10 +18,12 @@ export default defineConfig({
   use: {
     baseURL,
     trace: "on-first-retry",
+    screenshot: "only-on-failure",
   },
   projects: [
     {
       name: "Desktop Chrome",
+      testIgnore: /mobile-layout\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 800 },
@@ -34,12 +36,27 @@ export default defineConfig({
         viewport: { width: 390, height: 844 },
       },
     },
+    {
+      name: "Mobile Safari",
+      use: {
+        ...devices["iPhone 14"],
+        viewport: { width: 390, height: 844 },
+      },
+    },
+    {
+      name: "Mobile Narrow",
+      testMatch: /mobile-layout\.spec\.ts/,
+      use: {
+        ...devices["Pixel 7"],
+        viewport: { width: 360, height: 740 },
+      },
+    },
   ],
   webServer: [
     {
       command: "pnpm --filter @tidebound/backend exec tsx ../../e2e/backend-server.ts",
       url: `http://127.0.0.1:${apiPort}/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 30_000,
       env: {
         ...process.env,

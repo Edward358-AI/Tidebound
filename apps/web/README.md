@@ -19,13 +19,13 @@ pnpm --filter @tidebound/web start             # serve production Next.js build
 pnpm --filter @tidebound/web lint              # eslint .
 pnpm --filter @tidebound/web typecheck         # tsc --noEmit
 pnpm --filter @tidebound/web test              # run Vitest unit & jsdom hook/provider tests
-pnpm test:e2e                                  # from repo root: build @tidebound/web with NEXT_PUBLIC_API_URL and run Playwright Chromium E2E
+pnpm test:e2e                                  # from repo root: build @tidebound/web with NEXT_PUBLIC_API_URL and run Playwright Chromium + WebKit E2E
 ```
 
 ## Testing (`Vitest` & `Playwright`)
 
 - **Provider & hook tests (`jsdom` per file):** `src/lib/live-data.test.tsx`, `src/components/shell/StopAlarmMonitor.test.tsx`, and `src/lib/use-sync-room.test.tsx` opt into `// @vitest-environment jsdom` via per-file docblocks. `vitest.config.ts` intentionally stays on the Node environment by default so pure math/logic tests run without DOM overhead and without picking up root `e2e/` Playwright specs.
-- **Browser E2E (`pnpm test:e2e`):** [`scripts/run-e2e.mjs`](../../scripts/run-e2e.mjs) builds `@tidebound/web` with `NEXT_PUBLIC_API_URL=http://127.0.0.1:4399` (respecting `E2E_API_PORT` / `E2E_WEB_PORT`, or `E2E_SKIP_BUILD=1` to reuse an existing build) and runs [`e2e/`](../../e2e/) on Playwright Chromium across Desktop (`1280x800`) and Mobile (`390x844`) against `e2e/backend-server.ts` + `next start`. Remember that Next.js inlines `NEXT_PUBLIC_API_URL` at build time (falling back to `SAMPLE_DATA_ONLY = true` when unset), so `pnpm check`'s default build cannot be reused for live E2E without building with `NEXT_PUBLIC_API_URL` set.
+- **Browser E2E (`pnpm test:e2e`):** [`scripts/run-e2e.mjs`](../../scripts/run-e2e.mjs) builds `@tidebound/web` with `NEXT_PUBLIC_API_URL=http://127.0.0.1:4399` (respecting `E2E_API_PORT` / `E2E_WEB_PORT`, or `E2E_SKIP_BUILD=1` to reuse an existing build) and runs [`e2e/`](../../e2e/) across `Desktop Chrome` (`1280x800`), `Mobile Chrome` (`390x844`), `Mobile Safari` (WebKit `390x844`), and `Mobile Narrow` (`360x740`, running [`e2e/mobile-layout.spec.ts`](../../e2e/mobile-layout.spec.ts) + [`e2e/layout-audit.ts`](../../e2e/layout-audit.ts)) against `e2e/backend-server.ts` + `next start` (requires one-time `pnpm exec playwright install chromium webkit`). Remember that Next.js inlines `NEXT_PUBLIC_API_URL` at build time (falling back to `SAMPLE_DATA_ONLY = true` when unset), so `pnpm check`'s default build cannot be reused for live E2E without building with `NEXT_PUBLIC_API_URL` set.
 
 ## Architecture & production transfer path
 

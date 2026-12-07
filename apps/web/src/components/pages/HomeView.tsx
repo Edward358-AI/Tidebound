@@ -701,6 +701,7 @@ export function HomeView() {
                             role="tab"
                             aria-selected={isActive}
                             aria-label={`Show ${getStationName(stationId)}`}
+                            data-compact-control
                             onClick={() => setCarouselIndex(idx)}
                             className={styles.carouselDotBtn}
                           >

@@ -53,6 +53,7 @@ export function SegmentedControl<T extends string>({
             {active && (
               <motion.span
                 layoutId={reduced ? undefined : `segment-pill-${layoutGroupId}`}
+                layoutDependency={value}
                 className={styles.segmentPill}
                 transition={reduced ? { duration: 0 } : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
               />

@@ -752,13 +752,9 @@ export function SettingsView() {
               {savedStations.length} pinned on this device
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setSavedStationsSheetOpen(true)}
-            className="type-small-strong hairline-link"
-          >
+          <Button variant="quiet" onClick={() => setSavedStationsSheetOpen(true)}>
             Manage
-          </button>
+          </Button>
         </div>
 
         <div className={styles.actionsRow}>

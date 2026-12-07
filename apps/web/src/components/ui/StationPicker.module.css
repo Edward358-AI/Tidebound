@@ -44,7 +44,7 @@
 
 .triggerWithClear,
 .inputWithClear {
-  padding-right: 36px;
+  padding-right: 42px;
 }
 
 .triggerValue {
@@ -80,12 +80,12 @@
 
 .clearBtn {
   position: absolute;
-  right: 8px;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-control);
   color: var(--text-2);
 }

@@ -452,13 +452,16 @@
   gap: 8px;
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-y: scroll;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
 }
 
 .overrideTrainRow {
-  width: 100%;
+  align-self: stretch;
+  min-width: 0;
+  max-width: 100%;
   flex: 0 0 auto;
   height: auto;
   min-height: 60px;
@@ -508,6 +511,7 @@
 }
 
 .overrideTrainDest {
+  min-width: 0;
   font-size: 15px;
   line-height: 20px;
   font-weight: 600;
@@ -518,6 +522,7 @@
 }
 
 .overrideTrainSub {
+  min-width: 0;
   font-size: 13px;
   line-height: 18px;
   color: var(--text-2);
@@ -535,6 +540,7 @@
 }
 
 .overrideBadge {
+  flex-shrink: 0;
   font-size: 11px;
   line-height: 16px;
   font-weight: 600;

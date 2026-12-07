@@ -60,6 +60,7 @@ export function SyncHomeView() {
   const activeSyncRef = useRef(activeSync);
   activeSyncRef.current = activeSync;
   const [mobileTab, setMobileTab] = useState<"start" | "join">("start");
+  const userPickedTabRef = useRef(false);
 
   // Start a sync form
   const [startOrigin, setStartOrigin] = useState<StationId | null>(null);
@@ -92,13 +93,15 @@ export function SyncHomeView() {
     if (!hydrated || stateRestored) return;
     const spa = readSpaSlice("syncHome");
     const activeTabSaved = readPersistentSlice("syncActiveTab");
-    setMobileTab(
-      resolveSyncHomeMobileTab({
-        hasActiveSync: Boolean(activeSync),
-        savedMobileTab: activeTabSaved?.mobileTab ?? null,
-        spaMobileTab: spa?.mobileTab ?? null,
-      }),
-    );
+    if (!userPickedTabRef.current) {
+      setMobileTab(
+        resolveSyncHomeMobileTab({
+          hasActiveSync: Boolean(activeSync),
+          savedMobileTab: activeTabSaved?.mobileTab ?? null,
+          spaMobileTab: spa?.mobileTab ?? null,
+        }),
+      );
+    }
     if (spa) {
       if (spa.startOrigin && stationById.has(spa.startOrigin)) {
         setStartOrigin(spa.startOrigin);
@@ -404,7 +407,10 @@ export function SyncHomeView() {
             { value: "join", label: "Join" },
           ]}
           value={mobileTab}
-          onChange={(val) => setMobileTab(val as "start" | "join")}
+          onChange={(val) => {
+            userPickedTabRef.current = true;
+            setMobileTab(val as "start" | "join");
+          }}
           className={styles.mobileSegmented}
         />
       </div>

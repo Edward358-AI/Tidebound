@@ -1,17 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { pickStation, preAcceptDisclaimer } from "./helpers";
+import { buildContextOptions, pickStation, preAcceptDisclaimer } from "./helpers";
 
 test.describe("Train Sync realtime collaboration", () => {
   test("creates room, joins by code, receives itinerary, and syncs live updates across contexts", async ({
     browser,
   }, testInfo) => {
-    const contextOptions = {
-      viewport: testInfo.project.use.viewport,
-      hasTouch: testInfo.project.use.hasTouch,
-      isMobile: testInfo.project.use.isMobile,
-      baseURL: testInfo.project.use.baseURL,
-    };
+    const contextOptions = buildContextOptions(testInfo);
 
     const contextA = await browser.newContext(contextOptions);
     const contextB = await browser.newContext(contextOptions);
@@ -36,12 +31,16 @@ test.describe("Train Sync realtime collaboration", () => {
       await expect(pageA.getByRole("heading", { name: /Waiting for riders/i })).toBeVisible();
 
       // 2. Rider 2 joins by 6-char code from 19TH
-      await pageB.goto("/sync");
+      await pageB.goto("/sync", { waitUntil: "load" });
       const joinTab = pageB.getByRole("tab", { name: "Join" });
-      if (await joinTab.isVisible()) {
-        await joinTab.click();
-      }
       const joinForm = pageB.locator("form").nth(1);
+      if (await joinTab.isVisible()) {
+        await expect(async () => {
+          await joinTab.click();
+          await expect(joinTab).toHaveAttribute("aria-selected", "true", { timeout: 1000 });
+          await expect(joinForm.getByLabel("Sync code or link")).toBeVisible({ timeout: 1000 });
+        }).toPass({ timeout: 10_000 });
+      }
       await joinForm.getByLabel("Sync code or link").fill(code);
       await pickStation(pageB, joinForm, "Your station", "19TH", /19th St/i);
       const joinBtn = joinForm.getByRole("button", { name: "Join sync" });

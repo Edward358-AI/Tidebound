@@ -186,7 +186,7 @@
 
 .sheetHandleBar {
   width: 100%;
-  padding-block: 12px;
+  padding-block: 14px;
   /* The page mustn't scroll or pull-to-refresh while the handle is dragged. */
   touch-action: none;
   cursor: grab;

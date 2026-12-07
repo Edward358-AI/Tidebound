@@ -44,6 +44,7 @@ import { usePreferences } from "@/lib/preferences";
 import { detectPushEnvironment, registerSyncPush, unregisterSyncPush } from "@/lib/push";
 import { getRealtimeSocket, subscribeSyncSession } from "@/lib/realtime";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
+import { serverNowMs } from "@/lib/server-clock";
 import {
   didLocalTrainChange,
   diffItineraryFields,
@@ -129,7 +130,14 @@ export function useSyncRoom(code: string) {
     usePreferences();
   const { reportSnapshot, offline, setOffline } = useLiveData();
   const [coarseNowMs, setCoarseNowMs] = useState(() =>
-    typeof window !== "undefined" ? Date.now() : 0,
+    typeof window !== "undefined" ? serverNowMs() : 0,
+  );
+  const applySnapshot = useCallback(
+    (snapshot: Parameters<typeof reportSnapshot>[0]) => {
+      reportSnapshot(snapshot);
+      setCoarseNowMs(serverNowMs());
+    },
+    [reportSnapshot],
   );
   const [socketDisconnected, setSocketDisconnected] = useState(false);
 
@@ -231,7 +239,7 @@ export function useSyncRoom(code: string) {
     res: { session: SyncSession; snapshot: Parameters<typeof reportSnapshot>[0] },
     opts?: { diffFields?: boolean; trigger?: boolean },
   ) => {
-    reportSnapshot(res.snapshot);
+    applySnapshot(res.snapshot);
     setSession((cur) => {
       const base = mergeByRevision(cur, res.session);
       const next =
@@ -256,8 +264,8 @@ export function useSyncRoom(code: string) {
 
   useEffect(() => {
     if (SAMPLE_DATA_ONLY) return;
-    setCoarseNowMs(Date.now());
-    const timer = window.setInterval(() => setCoarseNowMs(Date.now()), 15_000);
+    setCoarseNowMs(serverNowMs());
+    const timer = window.setInterval(() => setCoarseNowMs(serverNowMs()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -363,7 +371,7 @@ export function useSyncRoom(code: string) {
             action: entry.action,
             tripId: entry.tripId,
           });
-          reportSnapshot(res.snapshot);
+          applySnapshot(res.snapshot);
           setSession((cur) => {
             const next = mergeByRevision(cur, res.session);
             sessionRef.current = next;
@@ -403,7 +411,7 @@ export function useSyncRoom(code: string) {
           setLoading(false);
           return;
         }
-        reportSnapshot(res.snapshot);
+        applySnapshot(res.snapshot);
         setSession((cur) => {
           const next = mergeByRevision(cur, res.session);
           sessionRef.current = next;
@@ -477,7 +485,7 @@ export function useSyncRoom(code: string) {
       onState: (payload) => {
         if (cancelled) return;
         setSocketDisconnected(false);
-        reportSnapshot(payload.snapshot);
+        applySnapshot(payload.snapshot);
         setSession((cur) => {
           const next = mergeByRevision(cur, payload.session);
           sessionRef.current = next;
@@ -499,7 +507,7 @@ export function useSyncRoom(code: string) {
       onUpdate: (payload) => {
         if (cancelled) return;
         setSocketDisconnected(false);
-        reportSnapshot(payload.snapshot);
+        applySnapshot(payload.snapshot);
 
         if (payload.event === "ROOM_ENDED") {
           clearActiveSync(normalized);
@@ -642,7 +650,7 @@ export function useSyncRoom(code: string) {
       }
       unsub();
     };
-  }, [clearActiveSync, normalized, reportSnapshot, setActiveSync, setOffline, showToast]);
+  }, [applySnapshot, clearActiveSync, normalized, setActiveSync, setOffline, showToast]);
 
   const activeItinerary = useMemo(
     () =>
