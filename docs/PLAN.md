@@ -1,6 +1,6 @@
 # Tidebound — Project Plan
 
-**Last updated:** 2026-12-05 · **Canonical:** this file is the source of truth for scope, architecture,
+**Last updated:** 2026-12-06 · **Canonical:** this file is the source of truth for scope, architecture,
 status, and decisions. The maintainer's published plan page renders the same content from
 [`docs/plan.html`](plan.html); keep the two in sync. The original 2026-08-10 plan is preserved
 in git history.
@@ -433,6 +433,13 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
 ## 12. Decision log
 
 Newest first. Record new decisions here when they're made.
+
+**2026-12-06**
+
+- Tuned Layer 1 ATO speed profiles & Layer 2 calibration (`T-40` / `T-56`, [`docs/TRAIN-TRACKING.md`](TRAIN-TRACKING.md)) from SCOA, OSM, and 16,845 logged ETD `"Leaving"` intervals (empirical notes and scripts committed in [`docs/research/`](research/bart-speed-research.md)):
+  - Updated `STATIC_ZONE_CAPS` in `kinematics.ts` with Oakland Wye `7.2 m/s` (18-code) curves, **per-line `WOAK->12TH`** dispatch (`yellow` CX `15.4 m/s` vs `red` C1 `7.2 m/s`, keying `index.segmentCurveCache` by `lineId`), Market/Glen Park/Oakland/Berkeley subway limits, I-580 `CAST↔WDUB` + `CAST->BAYF` (`21.5`/`15.4 m/s`), SFO Wye partial caps + `MLBR` `7.2 m/s` stub approach, active temporary `BALB↔DALY` slow order, 27-code interlocking approaches, OAC (`COLS↔OAKL`, `13.4 m/s`, `skipWaysideStepdown`), and eBART (`PCTR↔ANTC`, `33.5 m/s`), dropping `|med - sim| >= 20 s` ETD outliers from `41` to `27` across 101 pairs.
+  - Restricted `buildCalibratedMotion` in `positions.ts` to override curves only for `gps-calibrated` profiles so `"log-calibrated"` segments retain live/per-line Layer 1 `d(t)` curves alongside `medianRunSec`/`originDwellSec` padding compensation.
+  - Added Oakland/Berkeley subway pairs (`12TH↔19TH`, `19TH↔MCAR`, `ASHB↔DBRK`, `DBRK↔NBRK`) to `UNDERGROUND_SEGMENTS` in `calibrate-profiles.ts` and regenerated `packages/bart-data/generated/segment-profiles.json` (`84/101` log-calibrated).
 
 **2026-12-05**
 

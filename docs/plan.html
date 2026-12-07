@@ -305,7 +305,7 @@
     <div class="eyebrow">Tidebound · Plan of Record</div>
     <h1>Tidebound Implementation Plan</h1>
     <p class="meta">
-      Last updated December 5, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
+      Last updated December 6, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
       this page renders the same content from <code>docs/plan.html</code>. The original August 10
       plan is preserved in git history.
     </p>
@@ -1087,6 +1087,45 @@
   </ul>
 
   <h2>12. Decision log</h2>
+  <div class="log-date">Dec 6, 2026</div>
+  <ul>
+    <li>
+      Tuned Layer 1 ATO speed profiles &amp; Layer 2 calibration (<code>T-40</code> /
+      <code>T-56</code>, <code>docs/TRAIN-TRACKING.md</code>) from SCOA, OSM, and 16,845 logged
+      ETD &ldquo;Leaving&rdquo; intervals (empirical notes and scripts committed in
+      <code>docs/research/</code>):
+      <ul>
+        <li>
+          Updated <code>STATIC_ZONE_CAPS</code> in <code>kinematics.ts</code> with Oakland Wye
+          <code>7.2 m/s</code> (18-code) curves, <strong>per-line <code>WOAK-&gt;12TH</code></strong>
+          dispatch (<code>yellow</code> CX <code>15.4 m/s</code> vs <code>red</code> C1
+          <code>7.2 m/s</code>, keying <code>index.segmentCurveCache</code> by
+          <code>lineId</code>), Market/Glen Park/Oakland/Berkeley subway limits, I-580
+          <code>CAST&harr;WDUB</code> + <code>CAST-&gt;BAYF</code> (<code>21.5</code>/<code>15.4 m/s</code>),
+          SFO Wye partial caps + <code>MLBR</code> <code>7.2 m/s</code> stub approach, active
+          temporary <code>BALB&harr;DALY</code> slow order, 27-code interlocking approaches, OAC
+          (<code>COLS&harr;OAKL</code>, <code>13.4 m/s</code>, <code>skipWaysideStepdown</code>),
+          and eBART (<code>PCTR&harr;ANTC</code>, <code>33.5 m/s</code>), dropping
+          <code>|med - sim| &gt;= 20 s</code> ETD outliers from <code>41</code> to
+          <code>27</code> across 101 pairs.
+        </li>
+        <li>
+          Restricted <code>buildCalibratedMotion</code> in <code>positions.ts</code> to override
+          curves only for <code>gps-calibrated</code> profiles so <code>"log-calibrated"</code>
+          segments retain live/per-line Layer 1 <code>d(t)</code> curves alongside
+          <code>medianRunSec</code>/<code>originDwellSec</code> padding compensation.
+        </li>
+        <li>
+          Added Oakland/Berkeley subway pairs (<code>12TH&harr;19TH</code>,
+          <code>19TH&harr;MCAR</code>, <code>ASHB&harr;DBRK</code>, <code>DBRK&harr;NBRK</code>) to
+          <code>UNDERGROUND_SEGMENTS</code> in <code>calibrate-profiles.ts</code> and regenerated
+          <code>packages/bart-data/generated/segment-profiles.json</code> (<code>84/101</code>
+          log-calibrated).
+        </li>
+      </ul>
+    </li>
+  </ul>
+
   <div class="log-date">Dec 5, 2026</div>
   <ul>
     <li>

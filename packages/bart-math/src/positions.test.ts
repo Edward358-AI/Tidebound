@@ -643,11 +643,11 @@ describe("Layer 1A kinematics, dwells, 3-phase berth pin, and non-overtaking", (
 describe("Layer 2A calibrated segment profiles and timetable-padding compensation", () => {
   const data = createSyntheticData();
 
-  it("uses calibrated originDwellSec and curve when samples >= 3 while honoring explicit GTFS/RT holds", () => {
+  it("keeps live/per-line baseMotion curves for log-calibrated profiles and overrides curve only for gps-calibrated", () => {
     // B-W-04: BAYF arr/dep=30120 (equal -> Layer 1 defaults to 30s), WOAK arr=31080 (960s span).
-    // With calibrated originDwellSec=45 and custom linear-ish curve on BAYF->WOAK:
+    // With calibrated originDwellSec=45 and custom linear curve on BAYF->WOAK:
     const customCurve = Array.from({ length: 21 }, (_, i) => Number((i / 20).toFixed(4)));
-    const calibratedData = {
+    const logCalibratedData = {
       ...data,
       segmentProfiles: {
         generatedAt: "2026-12-06T00:00:00Z",
@@ -674,7 +674,7 @@ describe("Layer 2A calibrated segment profiles and timetable-padding compensatio
     };
 
     // At 30120 + 40s: Layer 1 (30s) would be IN_TRANSIT; calibrated (45s) stays AT_STATION
-    const stillDwelling = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "B-W-04", {
+    const stillDwelling = deriveTrainPosition(logCalibratedData, EMPTY_OVERLAY, "B-W-04", {
       serviceDate: SYNTHETIC_WEEKDAY,
       timeSec: 30120 + 40,
     })!;
@@ -682,17 +682,37 @@ describe("Layer 2A calibrated segment profiles and timetable-padding compensatio
     expect(stillDwelling.nextStationId).toBe("BAYF");
 
     // At halfway through moving segment (30165 + 457.5 = 30622.5 -> timeFrac = 0.5):
-    // custom linear curve yields progress = 0.50 (Layer 1 ATO curve gives > 0.50)
-    const halfway = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "B-W-04", {
+    // log-calibrated keeps Layer 1 asymmetric ATO baseMotion.curve (> 0.53) instead of customCurve (0.50)
+    const halfwayLog = deriveTrainPosition(logCalibratedData, EMPTY_OVERLAY, "B-W-04", {
       serviceDate: SYNTHETIC_WEEKDAY,
       timeSec: 30165 + (31080 - 30165) * 0.5,
     })!;
-    expect(halfway.status).toBe("IN_TRANSIT");
-    expect(halfway.progress).toBeCloseTo(0.5, 2);
+    expect(halfwayLog.status).toBe("IN_TRANSIT");
+    expect(halfwayLog.progress).toBeGreaterThan(0.53);
+
+    // gps-calibrated applies profile.curve (0.50 on custom linear curve)
+    const gpsCalibratedData = {
+      ...logCalibratedData,
+      segmentProfiles: {
+        generatedAt: "2026-12-06T00:00:00Z",
+        segments: {
+          "BAYF->WOAK": {
+            ...logCalibratedData.segmentProfiles.segments["BAYF->WOAK"],
+            source: "gps-calibrated" as const,
+          },
+        },
+      },
+    };
+    const halfwayGps = deriveTrainPosition(gpsCalibratedData, EMPTY_OVERLAY, "B-W-04", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30165 + (31080 - 30165) * 0.5,
+    })!;
+    expect(halfwayGps.status).toBe("IN_TRANSIT");
+    expect(halfwayGps.progress).toBeCloseTo(0.5, 2);
 
     // Explicit GTFS/RT hold (departureDelaySec: 180 > arrival) still holds past calibrated 45s
     const rtHold = deriveTrainPosition(
-      calibratedData,
+      logCalibratedData,
       {
         trips: {
           "B-W-04": {
@@ -707,11 +727,81 @@ describe("Layer 2A calibrated segment profiles and timetable-padding compensatio
     expect(rtHold.status).toBe("AT_STATION");
 
     // samples: 2 (< 3) on MCAR->19TH falls back to Layer 1 hub dwell (36s, so +35s is still AT_STATION)
-    const lowSamplesMcar = deriveTrainPosition(calibratedData, EMPTY_OVERLAY, "Y-S-04", {
+    const lowSamplesMcar = deriveTrainPosition(logCalibratedData, EMPTY_OVERLAY, "Y-S-04", {
       serviceDate: SYNTHETIC_WEEKDAY,
       timeSec: 29040 + 35,
     })!;
     expect(lowSamplesMcar.status).toBe("AT_STATION");
+  });
+
+  it("dispatches WOAK->12TH differently for Yellow vs Red lines on real BART data", () => {
+    const realData = getRealBartStaticData();
+    const serviceDate = findActiveServiceDate(realData);
+    const activeCalIds = new Set(
+      Object.entries(realData.timetable.services)
+        .filter(([, cal]) => isServiceActiveOnDate(cal, serviceDate))
+        .map(([id]) => id),
+    );
+    const woakPlats = new Set(
+      realData.stations
+        .find((s) => s.id === "WOAK")!
+        .platforms.map((p) => realData.timetable.platforms.indexOf(p.stopId)),
+    );
+    const twelfthPlats = new Set(
+      realData.stations
+        .find((s) => s.id === "12TH")!
+        .platforms.map((p) => realData.timetable.platforms.indexOf(p.stopId)),
+    );
+    const findWoakTo12th = (lineId: string) => {
+      const routeIds = new Set(
+        realData.lines.find((l) => l.id === lineId)!.routes.map((r) => r.routeId),
+      );
+      for (const trip of realData.timetable.trips) {
+        if (!routeIds.has(trip.routeId) || !activeCalIds.has(trip.serviceId)) continue;
+        for (let i = 0; i < trip.stopTimes.length - 1; i++) {
+          if (woakPlats.has(trip.stopTimes[i]![0]) && twelfthPlats.has(trip.stopTimes[i + 1]![0])) {
+            return { trip, woakIdx: i };
+          }
+        }
+      }
+      return undefined;
+    };
+
+    const y = findWoakTo12th("yellow")!;
+    const r = findWoakTo12th("red")!;
+    expect(y).toBeDefined();
+    expect(r).toBeDefined();
+
+    // Clone Yellow's trip onto a Red routeId so both share identical stopTimes/effectiveSpan,
+    // isolating the lineId dispatch from GTFS timetable differences (180s Red vs 300s Yellow).
+    const redRouteId = realData.lines.find((l) => l.id === "red")!.routes[0]!.routeId;
+    const clonedRedTrip = { ...y.trip, id: "WOAK-12TH-RED-CLONE", routeId: redRouteId };
+    const cloneData = {
+      ...realData,
+      timetable: {
+        ...realData.timetable,
+        trips: [...realData.timetable.trips, clonedRedTrip],
+      },
+    };
+    const dep = y.trip.stopTimes[y.woakIdx]![2];
+    const arr = y.trip.stopTimes[y.woakIdx + 1]![1];
+    const evalTime = dep + (arr - dep) * 0.65;
+
+    const yPos = deriveTrainPosition(cloneData, EMPTY_OVERLAY, y.trip.id, {
+      serviceDate,
+      timeSec: evalTime,
+    })!;
+    const rPos = deriveTrainPosition(cloneData, EMPTY_OVERLAY, clonedRedTrip.id, {
+      serviceDate,
+      timeSec: evalTime,
+    })!;
+    expect(yPos.previousStationId).toBe("WOAK");
+    expect(yPos.nextStationId).toBe("12TH");
+    expect(rPos.previousStationId).toBe("WOAK");
+    expect(rPos.nextStationId).toBe("12TH");
+    // At 65%, Yellow cruises CX at 15.4 m/s (scaled) while Red is inside the 7.2 m/s C1 curve
+    expect(yPos.speedMps!).toBeGreaterThan(rPos.speedMps! + 3);
+    expect(rPos.progress).toBeGreaterThan(yPos.progress);
   });
 
   it("applies bounded timetable-padding compensation and clamps progress <= 0.98 until arrival", () => {
@@ -729,7 +819,7 @@ describe("Layer 2A calibrated segment profiles and timetable-padding compensatio
             originDwellSec: 30,
             curve: linearCurve,
             samples: 25,
-            source: "log-calibrated" as const,
+            source: "gps-calibrated" as const,
           },
         },
       },

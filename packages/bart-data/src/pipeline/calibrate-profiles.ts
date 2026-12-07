@@ -84,6 +84,14 @@ const UNDERGROUND_SEGMENTS = new Set<string>([
   "SSAN->COLM",
   "SSAN->SBRN",
   "SBRN->SSAN",
+  "12TH->19TH",
+  "19TH->12TH",
+  "19TH->MCAR",
+  "MCAR->19TH",
+  "ASHB->DBRK",
+  "DBRK->ASHB",
+  "DBRK->NBRK",
+  "NBRK->DBRK",
 ]);
 
 export function isUndergroundSegment(segmentKey: string): boolean {

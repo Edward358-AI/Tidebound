@@ -258,6 +258,7 @@ function getMotionCurveForStops(
     fromPlat.lng,
     toPlat.lat,
     toPlat.lng,
+    resolved.route.lineId,
   );
 }
 
@@ -279,7 +280,7 @@ function buildCalibratedMotion(
     baseMotion.totalTimeSec <= 0 ||
     baseMotion.lengthM <= 0
   ) {
-    return { ...baseMotion, curve: profile.curve };
+    return baseMotion;
   }
   const n = profile.curve.length - 1;
   const speedsMps = profile.curve.map((_, k) => {

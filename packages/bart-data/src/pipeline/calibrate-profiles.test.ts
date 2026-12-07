@@ -824,3 +824,22 @@ describe("Pass B GPX/JSON trace calibration & lag alignment", () => {
     }
   });
 });
+
+describe("isUndergroundSegment", () => {
+  it("marks Oakland and Berkeley subway segments as underground so surface GPS never overrides subway physics", () => {
+    const oaklandBerkeleySubways = [
+      "12TH->19TH",
+      "19TH->12TH",
+      "19TH->MCAR",
+      "MCAR->19TH",
+      "ASHB->DBRK",
+      "DBRK->ASHB",
+      "DBRK->NBRK",
+      "NBRK->DBRK",
+    ];
+    for (const seg of oaklandBerkeleySubways) {
+      expect(isUndergroundSegment(seg), seg).toBe(true);
+    }
+  });
+});
+

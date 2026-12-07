@@ -19,12 +19,16 @@ const METERS_PER_DEG_LAT = 111_320;
 const RESAMPLE_STEP_M = 30;
 const CURVE_SAMPLES = 21;
 
-// BART ATO & wayside MUX limits (docs/TRAIN-TRACKING.md §3.1)
-const CRUISE_MAX_MPS = 30.6; // ~68.5 mph (PL2 70 mph code)
+// BART ATO & wayside MUX limits (docs/TRAIN-TRACKING.md §3.1; speed codes run ~2 mph under)
+const CRUISE_MAX_MPS = 30.6; // ~68.5 mph (PL2 70/80 mph code)
 const APPROACH_OUTER_DIST_M = 1150;
 const APPROACH_OUTER_MPS = 21.5; // ~48 mph (50 mph code)
 const APPROACH_INNER_DIST_M = 520;
 const APPROACH_INNER_MPS = 15.4; // ~34.5 mph (36 mph code)
+const CODE_27_MPS = 11.2; // ~25 mph (27 mph code)
+const CODE_18_MPS = 7.2; // ~16 mph (18 mph code)
+const OAC_CABLE_MPS = 13.4; // 30 mph Doppelmayr cable mover
+const EBART_CRUISE_MPS = 33.5; // 75 mph Stadler GTW ceiling
 const A_LAT_COMFORT_MPS2 = 1.0;
 const MIN_CURVE_SPEED_MPS = 6.0;
 const ACCEL_LOW_MPS2 = 1.34; // ~3.0 mph/s
@@ -39,32 +43,162 @@ interface ZoneCap {
   departM?: number;
   approachCapMps?: number;
   approachM?: number;
+  midZones?: ReadonlyArray<{ startM: number; endM: number; capMps: number }>;
+  skipWaysideStepdown?: boolean;
 }
 
-const OAKLAND_WYE_CAP: ZoneCap = { segmentCapMps: 16.1 };
-const SFO_WYE_CAP: ZoneCap = { segmentCapMps: 16.1 };
+const SUBWAY_CAP: ZoneCap = { segmentCapMps: APPROACH_OUTER_MPS };
+const OAC_CAP: ZoneCap = { segmentCapMps: OAC_CABLE_MPS, skipWaysideStepdown: true };
+const EBART_CAP: ZoneCap = { segmentCapMps: EBART_CRUISE_MPS };
 
 const STATIC_ZONE_CAPS: Readonly<Record<string, ZoneCap>> = {
-  "BAYF->CAST": { segmentCapMps: APPROACH_OUTER_MPS },
-  "CAST->BAYF": { approachCapMps: APPROACH_OUTER_MPS, approachM: 1200 },
-  "WOAK->12TH": OAKLAND_WYE_CAP,
-  "12TH->WOAK": OAKLAND_WYE_CAP,
-  "WOAK->LAKE": OAKLAND_WYE_CAP,
-  "LAKE->WOAK": OAKLAND_WYE_CAP,
-  "12TH->LAKE": OAKLAND_WYE_CAP,
-  "LAKE->12TH": OAKLAND_WYE_CAP,
-  "SBRN->SFIA": SFO_WYE_CAP,
-  "SFIA->SBRN": SFO_WYE_CAP,
-  "SFIA->MLBR": SFO_WYE_CAP,
-  "MLBR->SFIA": SFO_WYE_CAP,
-  "SBRN->MLBR": { departCapMps: 16.1, departM: 500, approachCapMps: 16.1, approachM: 500 },
+  // Oakland Wye imposed 18-code (7.2 m/s) curves + line-split WOAK->12TH (CX 36 vs C1 18)
+  "WOAK->LAKE": {
+    segmentCapMps: APPROACH_OUTER_MPS,
+    midZones: [
+      { startM: 870, endM: 1180, capMps: CODE_27_MPS },
+      { startM: 1180, endM: 2500, capMps: CODE_18_MPS },
+    ],
+  },
+  "LAKE->WOAK": {
+    segmentCapMps: APPROACH_OUTER_MPS,
+    departCapMps: CODE_27_MPS,
+    departM: 530,
+    midZones: [
+      { startM: 530, endM: 1620, capMps: CODE_18_MPS },
+      { startM: 1620, endM: 1830, capMps: CODE_27_MPS },
+      { startM: 1830, endM: 2050, capMps: APPROACH_INNER_MPS },
+    ],
+  },
+  "12TH->LAKE": {
+    segmentCapMps: APPROACH_INNER_MPS,
+    midZones: [{ startM: 160, endM: 870, capMps: CODE_18_MPS }],
+  },
+  "LAKE->12TH": {
+    segmentCapMps: APPROACH_INNER_MPS,
+    midZones: [{ startM: 210, endM: 920, capMps: CODE_18_MPS }],
+  },
+  "12TH->WOAK": {
+    segmentCapMps: APPROACH_OUTER_MPS,
+    midZones: [
+      { startM: 200, endM: 1080, capMps: CODE_18_MPS },
+      { startM: 1080, endM: 1680, capMps: APPROACH_INNER_MPS },
+    ],
+  },
+  "yellow:WOAK->12TH": { segmentCapMps: APPROACH_INNER_MPS },
+  "red:WOAK->12TH": {
+    segmentCapMps: APPROACH_OUTER_MPS,
+    midZones: [
+      { startM: 870, endM: 1120, capMps: APPROACH_INNER_MPS },
+      { startM: 1120, endM: 1480, capMps: CODE_27_MPS },
+      { startM: 1480, endM: 2340, capMps: CODE_18_MPS },
+    ],
+  },
+  "WOAK->12TH": { segmentCapMps: APPROACH_INNER_MPS },
+
+  // Market St, Glen Park, Oakland, and Berkeley subways
+  "EMBR->MONT": SUBWAY_CAP,
+  "MONT->EMBR": { segmentCapMps: APPROACH_OUTER_MPS, departCapMps: CODE_27_MPS, departM: 200 },
+  "MONT->POWL": SUBWAY_CAP,
+  "POWL->MONT": { segmentCapMps: APPROACH_OUTER_MPS, departCapMps: CODE_27_MPS, departM: 260 },
+  "POWL->CIVC": SUBWAY_CAP,
+  "CIVC->POWL": { segmentCapMps: APPROACH_OUTER_MPS, departCapMps: CODE_27_MPS, departM: 290 },
+  "CIVC->16TH": SUBWAY_CAP,
+  "16TH->CIVC": SUBWAY_CAP,
+  "16TH->24TH": SUBWAY_CAP,
+  "24TH->16TH": SUBWAY_CAP,
+  "GLEN->BALB": SUBWAY_CAP,
+  "BALB->GLEN": SUBWAY_CAP,
+  "ASHB->DBRK": SUBWAY_CAP,
+  "DBRK->ASHB": SUBWAY_CAP,
+  "DBRK->NBRK": SUBWAY_CAP,
+  "NBRK->DBRK": SUBWAY_CAP,
+  "MCAR->ASHB": SUBWAY_CAP,
+  "ASHB->MCAR": { segmentCapMps: APPROACH_OUTER_MPS, approachCapMps: CODE_27_MPS, approachM: 330 },
+  "12TH->19TH": {
+    segmentCapMps: APPROACH_INNER_MPS,
+    departCapMps: CODE_27_MPS,
+    departM: 190,
+    approachCapMps: CODE_27_MPS,
+    approachM: 190,
+  },
+  "19TH->12TH": {
+    segmentCapMps: APPROACH_INNER_MPS,
+    departCapMps: CODE_27_MPS,
+    departM: 190,
+    approachCapMps: CODE_27_MPS,
+    approachM: 190,
+  },
+  "MCAR->19TH": {
+    segmentCapMps: APPROACH_OUTER_MPS,
+    departCapMps: APPROACH_INNER_MPS,
+    departM: 510,
+    approachCapMps: CODE_27_MPS,
+    approachM: 425,
+    midZones: [{ startM: 1100, endM: 2020, capMps: APPROACH_INNER_MPS }],
+  },
+  "19TH->MCAR": { segmentCapMps: APPROACH_INNER_MPS },
+
+  // Standing I-580 debris restriction (SCOA p. 23) and BAYF<->CAST
+  "CAST->WDUB": { approachCapMps: APPROACH_OUTER_MPS, approachM: 2900 },
+  "WDUB->CAST": { departCapMps: APPROACH_OUTER_MPS, departM: 3300 },
+  "BAYF->CAST": SUBWAY_CAP,
+  "CAST->BAYF": {
+    approachCapMps: APPROACH_OUTER_MPS,
+    approachM: 3300,
+    midZones: [{ startM: 3920, endM: 4870, capMps: APPROACH_INNER_MPS }],
+  },
+
+  // SFO Wye legs + Millbrae 18-code stub approach
+  "SFIA->SBRN": { departCapMps: APPROACH_INNER_MPS, departM: 1200 },
+  "SBRN->SFIA": { approachCapMps: APPROACH_INNER_MPS, approachM: 1200 },
+  "SFIA->MLBR": {
+    departCapMps: APPROACH_INNER_MPS,
+    departM: 1200,
+    approachCapMps: CODE_18_MPS,
+    approachM: 350,
+  },
+  "MLBR->SFIA": { segmentCapMps: 16.1 },
+  "SBRN->MLBR": { departCapMps: 16.1, departM: 500, approachCapMps: CODE_18_MPS, approachM: 350 },
   "MLBR->SBRN": { departCapMps: 16.1, departM: 500, approachCapMps: 16.1, approachM: 500 },
+
+  // Active temporary slow order on BALB<->DALY (Mar 2025-Nov 2026); revert to 21.5 m/s civil cap once lifted
+  "BALB->DALY": {
+    segmentCapMps: APPROACH_INNER_MPS,
+    midZones: [{ startM: 900, endM: 2100, capMps: CODE_27_MPS }],
+  },
+  "DALY->BALB": { segmentCapMps: APPROACH_INNER_MPS, departCapMps: CODE_27_MPS, departM: 500 },
+
+  // Daly City<->Colma curve & 27-code interlocking/terminal approaches
+  "DALY->COLM": { segmentCapMps: APPROACH_INNER_MPS, departCapMps: CODE_27_MPS, departM: 450 },
+  "COLM->DALY": { segmentCapMps: APPROACH_INNER_MPS, approachCapMps: CODE_27_MPS, approachM: 450 },
+  "ROCK->MCAR": { approachCapMps: CODE_27_MPS, approachM: 330 },
+  "NCON->PITT": { approachCapMps: CODE_27_MPS, approachM: 700 },
+  "PITT->NCON": { departCapMps: CODE_27_MPS, departM: 700 },
+  "WDUB->DUBL": { segmentCapMps: APPROACH_OUTER_MPS, approachCapMps: CODE_27_MPS, approachM: 330 },
+  "DUBL->WDUB": { segmentCapMps: APPROACH_OUTER_MPS, departCapMps: CODE_27_MPS, departM: 330 },
+  "FTVL->LAKE": { approachCapMps: CODE_27_MPS, approachM: 470 },
+
+  // Non-mainline fleets: OAC cable mover & eBART DMU
+  "COLS->OAKL": OAC_CAP,
+  "OAKL->COLS": OAC_CAP,
+  "PCTR->ANTC": EBART_CAP,
+  "ANTC->PCTR": EBART_CAP,
 };
 
 const INTERLOCKING_STATIONS = new Set<StationId>(["MCAR", "DALY"]);
 
-function getZoneCap(fromStationId: StationId, toStationId: StationId): ZoneCap | undefined {
-  const explicit = STATIC_ZONE_CAPS[`${fromStationId}->${toStationId}`];
+function getZoneCap(
+  fromStationId: StationId,
+  toStationId: StationId,
+  lineId?: string,
+): ZoneCap | undefined {
+  const pairKey = `${fromStationId}->${toStationId}`;
+  if (lineId) {
+    const lineExplicit = STATIC_ZONE_CAPS[`${lineId}:${pairKey}`];
+    if (lineExplicit) return lineExplicit;
+  }
+  const explicit = STATIC_ZONE_CAPS[pairKey];
   if (explicit) return explicit;
   const fromHub = INTERLOCKING_STATIONS.has(fromStationId);
   const toHub = INTERLOCKING_STATIONS.has(toStationId);
@@ -96,6 +230,7 @@ export function solveAtoMotionCurve(
   points: ReadonlyArray<readonly [number, number]>,
   fromStationId: StationId,
   toStationId: StationId,
+  lineId?: string,
 ): SegmentMotionCurve {
   if (points.length < 2) {
     return identityMotionCurve(0);
@@ -145,7 +280,7 @@ export function solveAtoMotionCurve(
     ry[i] = rawY[rawCursor]! + f * (rawY[rawCursor + 1]! - rawY[rawCursor]!);
   }
 
-  const zone = getZoneCap(fromStationId, toStationId);
+  const zone = getZoneCap(fromStationId, toStationId, lineId);
   const vmax = new Float64Array(n + 1);
   vmax[0] = 0;
   vmax[n] = 0;
@@ -160,10 +295,19 @@ export function solveAtoMotionCurve(
     if (zone?.approachCapMps !== undefined && zone.approachM !== undefined && rem <= zone.approachM) {
       cap = Math.min(cap, zone.approachCapMps);
     }
-    if (rem <= APPROACH_INNER_DIST_M) {
-      cap = Math.min(cap, APPROACH_INNER_MPS);
-    } else if (rem <= APPROACH_OUTER_DIST_M) {
-      cap = Math.min(cap, APPROACH_OUTER_MPS);
+    if (zone?.midZones) {
+      for (const mz of zone.midZones) {
+        if (s >= mz.startM && s <= mz.endM) {
+          cap = Math.min(cap, mz.capMps);
+        }
+      }
+    }
+    if (!zone?.skipWaysideStepdown) {
+      if (rem <= APPROACH_INNER_DIST_M) {
+        cap = Math.min(cap, APPROACH_INNER_MPS);
+      } else if (rem <= APPROACH_OUTER_DIST_M) {
+        cap = Math.min(cap, APPROACH_OUTER_MPS);
+      }
     }
 
     const dx1 = rx[i]! - rx[i - 1]!;
@@ -244,10 +388,11 @@ export function getSegmentMotionCurve(
   fromLng: number,
   toLat: number,
   toLng: number,
+  lineId?: string,
 ): SegmentMotionCurve {
   const shape = shapeId ? index.data.shapes[shapeId] : undefined;
   const useShape = Boolean(shape && idxA >= 0 && idxB > idxA && idxB < shape.length);
-  const key = `${useShape ? shapeId : "chord"}:${fromStationId}->${toStationId}`;
+  const key = `${useShape ? shapeId : "chord"}:${lineId ?? "*"}:${fromStationId}->${toStationId}`;
   const cached = index.segmentCurveCache.get(key);
   if (cached) {
     return cached;
@@ -260,7 +405,7 @@ export function getSegmentMotionCurve(
         [toLat, toLng],
       ];
 
-  const solved = solveAtoMotionCurve(pts, fromStationId, toStationId);
+  const solved = solveAtoMotionCurve(pts, fromStationId, toStationId, lineId);
   index.segmentCurveCache.set(key, solved);
   return solved;
 }

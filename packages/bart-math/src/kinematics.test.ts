@@ -61,16 +61,63 @@ describe("solveAtoMotionCurve & evaluateMotionCurve", () => {
   });
 
   it("caps curved segments via 3-point Menger curvature (a_lat = 1.0 m/s^2) and BAYF->CAST grade cap", () => {
-    // R = 120 m curve -> sqrt(1.0 * 120) ~= 10.95 m/s (~24.5 mph)
-    const curved = solveAtoMotionCurve(circularArcPoints(120, Math.PI * 0.75), "LAKE", "12TH");
+    // Uncapped pair with R = 120 m curve -> sqrt(1.0 * 120) ~= 10.95 m/s (~24.5 mph)
+    const curved = solveAtoMotionCurve(circularArcPoints(120, Math.PI * 0.75), "FTVL", "COLS");
     const peakCurved = Math.max(...curved.speedsMps);
+    expect(peakCurved).toBeGreaterThan(9.5);
     expect(peakCurved).toBeLessThan(12.5);
+
+    // Oakland Wye imposed 18-code (7.2 m/s) cap holds mid-Wye speed below pure geometry
+    const wye = solveAtoMotionCurve(straightPoints(2923), "WOAK", "LAKE");
+    const midWyeSpeed = evaluateMotionCurve(wye, 0.65, wye.totalTimeSec).speedMps;
+    expect(midWyeSpeed).toBeLessThanOrEqual(7.3);
+    expect(wye.totalTimeSec).toBeGreaterThan(260);
 
     // BAYF->CAST static grade/interlocking cap ~48 mph (21.5 m/s) even on straight geometry
     const bayfCast = solveAtoMotionCurve(straightPoints(4800), "BAYF", "CAST");
     const peakBayfCast = Math.max(...bayfCast.speedsMps);
     expect(peakBayfCast).toBeLessThanOrEqual(21.6);
     expect(peakBayfCast).toBeGreaterThan(19.5);
+  });
+
+  it("splits WOAK->12TH by line (Yellow CX 15.4 m/s vs Red C1 7.2 m/s)", () => {
+    const geom = straightPoints(2559);
+    const yellow = solveAtoMotionCurve(geom, "WOAK", "12TH", "yellow");
+    const red = solveAtoMotionCurve(geom, "WOAK", "12TH", "red");
+
+    expect(Math.max(...yellow.speedsMps)).toBeLessThanOrEqual(15.5);
+    expect(Math.max(...yellow.speedsMps)).toBeGreaterThan(13.5);
+    // Red hits C1 18-code (7.2 m/s) curve in the second half and takes materially longer
+    expect(red.totalTimeSec - yellow.totalTimeSec).toBeGreaterThan(40);
+    const lateRed = evaluateMotionCurve(red, 0.75, red.totalTimeSec);
+    expect(lateRed.speedMps).toBeLessThanOrEqual(7.3);
+  });
+
+  it("applies partial SFO Wye exit cap on SFIA->SBRN and 7.2 m/s Millbrae stub approach", () => {
+    const sfiaSbrn = solveAtoMotionCurve(straightPoints(3540), "SFIA", "SBRN");
+    const early = evaluateMotionCurve(sfiaSbrn, 0.2, sfiaSbrn.totalTimeSec);
+    expect(early.speedMps).toBeLessThanOrEqual(15.5);
+    // North half opens up above the old 16.1 m/s blanket cap toward PL2 30.6 m/s
+    expect(Math.max(...sfiaSbrn.speedsMps)).toBeGreaterThan(25);
+
+    const sbrnMlbr = solveAtoMotionCurve(straightPoints(4954), "SBRN", "MLBR");
+    const sfiaMlbr = solveAtoMotionCurve(straightPoints(2667), "SFIA", "MLBR");
+    // Final 350 m Millbrae stub approach caps at 7.2 m/s (~16 mph)
+    expect(evaluateMotionCurve(sbrnMlbr, 0.9, sbrnMlbr.totalTimeSec).speedMps).toBeLessThanOrEqual(7.3);
+    expect(evaluateMotionCurve(sfiaMlbr, 0.9, sfiaMlbr.totalTimeSec).speedMps).toBeLessThanOrEqual(7.3);
+  });
+
+  it("models OAC constant 13.4 m/s cable speed (no wayside stepdown) and eBART 33.5 m/s ceiling", () => {
+    const oac = solveAtoMotionCurve(straightPoints(5000), "COLS", "OAKL");
+    expect(Math.max(...oac.speedsMps)).toBeLessThanOrEqual(13.5);
+    expect(Math.max(...oac.speedsMps)).toBeGreaterThan(13.0);
+    // Symmetric without asymmetric wayside step-downs
+    expect(evaluateMotionCurve(oac, 0.5, oac.totalTimeSec).progress).toBeCloseTo(0.5, 2);
+
+    const ebart = solveAtoMotionCurve(straightPoints(9900), "PCTR", "ANTC");
+    expect(Math.max(...ebart.speedsMps)).toBeGreaterThan(31.5);
+    expect(Math.max(...ebart.speedsMps)).toBeLessThanOrEqual(33.6);
+    expect(evaluateMotionCurve(ebart, 0.5, ebart.totalTimeSec).speedMps).toBeGreaterThan(30.6);
   });
 });
 
