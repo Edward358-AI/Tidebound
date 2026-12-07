@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { deriveDisruptions } from "./disruptions";
+import { getTransitIndex } from "./index-data";
 import { deriveTrainPosition, deriveTrainPositions, deriveUpcomingStops } from "./positions";
 import { isServiceActiveOnDate, shiftGtfsDate } from "./time";
 import {
@@ -1005,5 +1007,65 @@ describe("Observed-departure downstream cascade and effective delaySec regressio
     expect(heldOutOfOrder.status).toBe("AT_STATION");
     expect(heldOutOfOrder.nextStationId).toBe("MCAR");
     expect(heldOutOfOrder.speedMps).toBe(0);
+  });
+
+  it("uses route.directionId so northbound MLBR->SFIA trips (trip.directionId=1) do not trigger southbound Yellow delays", async () => {
+    const realData = getRealBartStaticData();
+    const idx = getTransitIndex(realData);
+    const { serviceClockToEpochSec } = await import("./time");
+    // Check Sunday first (full-day SFO/MLBR shuttle), falling back to weekday (evening shuttle)
+    const serviceDate = findActiveServiceDate(realData, 0);
+
+    // BART GTFS tags route-2 MLBR->SFIA shuttle trips with trip.directionId === 1 while route.directionId === 0
+    const shuttle = realData.timetable.trips.find((t) => {
+      const route = idx.routeById.get(t.routeId);
+      const first = idx.platformByIndex[t.stopTimes[0]![0]]?.stationId;
+      const last = idx.platformByIndex[t.stopTimes.at(-1)![0]]?.stationId;
+      return (
+        isServiceActiveOnDate(realData.timetable.services[t.serviceId]!, serviceDate) &&
+        route?.lineId === "yellow" &&
+        route.directionId === 0 &&
+        t.directionId === 1 &&
+        first === "MLBR" &&
+        last === "SFIA"
+      );
+    });
+    expect(shuttle).toBeDefined();
+
+    // Find a southbound ANTC->SFIA trip overlapping the shuttle's delayed window
+    const shuttleStart = shuttle!.stopTimes[0]![2];
+    const activeTimeSec = shuttleStart + 360;
+    const southTrip = realData.timetable.trips.find((t) => {
+      const route = idx.routeById.get(t.routeId);
+      const first = idx.platformByIndex[t.stopTimes[0]![0]]?.stationId;
+      const last = idx.platformByIndex[t.stopTimes.at(-1)![0]]?.stationId;
+      return (
+        isServiceActiveOnDate(realData.timetable.services[t.serviceId]!, serviceDate) &&
+        route?.lineId === "yellow" &&
+        route.directionId === 1 &&
+        first === "ANTC" &&
+        last === "SFIA" &&
+        t.stopTimes[0]![2] <= activeTimeSec - 300 &&
+        t.stopTimes.at(-1)![1] >= activeTimeSec - 300
+      );
+    });
+    expect(southTrip).toBeDefined();
+
+    const now = new Date(serviceClockToEpochSec({ serviceDate, timeSec: activeTimeSec }) * 1000);
+    const overlay: RealtimeOverlay = {
+      updatedAtMs: now.getTime(),
+      trips: {
+        [shuttle!.id]: { tripId: shuttle!.id, serviceDate, delaySec: 300 },
+        [southTrip!.id]: { tripId: southTrip!.id, serviceDate, delaySec: 300 },
+      },
+    };
+    const trains = deriveTrainPositions(realData, overlay, now, { hideUnconfirmedRealtime: true });
+    const shuttlePos = trains.find((t) => t.tripId === shuttle!.id);
+    expect(shuttlePos).toBeDefined();
+    expect(shuttlePos!.directionId).toBe(0);
+
+    const disruptions = deriveDisruptions(realData, overlay, { now, trains, liveFresh: true });
+    const delayedSouth = disruptions.filter((d) => d.kind === "delayed" && d.lineId === "yellow");
+    expect(delayedSouth).toEqual([]);
   });
 });

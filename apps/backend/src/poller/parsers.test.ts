@@ -447,5 +447,29 @@ describe("GTFS-RT & BART legacy parsers", () => {
       dropMs,
     );
     expect(stale.trips[sample.tripId]).toBeUndefined();
+
+    // Stale penultimate drop (age = 180s and zombie age = 681s like BART MLBR->SFIA flicker) must NOT spawn a ghost
+    for (const staleAgeSec of [180, 681]) {
+      const zombieDropSec = penultSchedArr + delaySec + staleAgeSec;
+      const zombieMs = (originEpochSec + zombieDropSec) * 1000;
+      const zombieCarried = carryOverTerminalHops(
+        { ...prevOverlay, updatedAtMs: zombieMs - 10_000 },
+        { updatedAtMs: zombieMs, trips: {} },
+        staticData,
+        zombieMs,
+      );
+      expect(zombieCarried.trips[sample.tripId]).toBeUndefined();
+    }
+
+    // Normal penultimate departure within 150s (age = 100s) still carries over
+    const validDropSec = penultSchedArr + delaySec + 100;
+    const validMs = (originEpochSec + validDropSec) * 1000;
+    const validCarried = carryOverTerminalHops(
+      { ...prevOverlay, updatedAtMs: validMs - 10_000 },
+      { updatedAtMs: validMs, trips: {} },
+      staticData,
+      validMs,
+    );
+    expect(validCarried.trips[sample.tripId]).toBeDefined();
   });
 });

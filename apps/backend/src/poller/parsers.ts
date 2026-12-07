@@ -204,6 +204,7 @@ export function parseTripUpdatesProtobuf(
 }
 
 const TERMINAL_CARRYOVER_MAX_PREV_AGE_MS = 120_000;
+const TERMINAL_CARRYOVER_MAX_STALE_SEC = 150;
 const TERMINAL_DEPARTURE_OFFSET_SEC = 11;
 
 /**
@@ -241,7 +242,14 @@ export function carryOverTerminalHops(
     if (earliestIdx === penultIdx) {
       const prevPenultArr = resolveTripSchedule(staticTrip, index, prevOverlay, clock.serviceDate)
         .stops[penultIdx]?.arrivalSec;
-      if (prevPenultArr === undefined || prevPenultArr > clock.timeSec + 60) continue;
+      // Reject stale zombie flickers and drops arriving long after the penultimate stop passed.
+      if (
+        prevPenultArr === undefined ||
+        prevPenultArr > clock.timeSec + 60 ||
+        clock.timeSec - prevPenultArr > TERMINAL_CARRYOVER_MAX_STALE_SEC
+      ) {
+        continue;
+      }
 
       const penultSchedDep = staticTrip.stopTimes[penultIdx]![2];
       const [termPlatIdx, termSchedArr, termSchedDep] = staticTrip.stopTimes[lastIdx]!;

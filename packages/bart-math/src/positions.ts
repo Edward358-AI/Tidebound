@@ -478,7 +478,8 @@ function deriveSingleTripPosition(
           routeId: resolved.route.routeId,
           lineId: resolved.route.lineId,
           headsign: resolved.destinationName,
-          directionId: resolved.trip.directionId,
+          // BART GTFS tags northbound MLBR->SFIA route-2 shuttles with trip.directionId === 1.
+          directionId: resolved.route.directionId,
           lat: plat.lat,
           lng: plat.lng,
           bearingDeg,
@@ -566,7 +567,8 @@ function deriveSingleTripPosition(
           routeId: resolved.route.routeId,
           lineId: resolved.route.lineId,
           headsign: resolved.destinationName,
-          directionId: resolved.trip.directionId,
+          // BART GTFS tags northbound MLBR->SFIA route-2 shuttles with trip.directionId === 1.
+          directionId: resolved.route.directionId,
           lat,
           lng,
           bearingDeg,

@@ -91,7 +91,7 @@ export function deriveScheduledDepartures(
         routeId: trip.routeId,
         lineId: route.lineId,
         headsign: resolved.destinationName,
-        directionId: trip.directionId,
+        directionId: route.directionId,
         direction: route.direction,
         platformStopId: stop.platformStopId,
         platformCode: stop.platformCode,

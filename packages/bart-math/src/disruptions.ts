@@ -422,7 +422,8 @@ function hopSegments(
 ): Map<number, number[]> {
   const out = new Map<number, number[]>();
   for (const trip of trips) {
-    if (trip.directionId !== directionId) continue;
+    if ((index.routeById.get(trip.routeId)?.directionId ?? trip.directionId) !== directionId)
+      continue;
     const stations = tripStations(index, trip);
     for (let k = 0; k + 1 < trip.stopTimes.length; k++) {
       const dep = trip.stopTimes[k]![2];
@@ -521,12 +522,12 @@ function canceledClosures(
       const ran =
         !resolved ||
         (!resolved.canceled && !resolved.stops[k]?.skipped && !resolved.stops[k + 1]?.skipped);
-      const key = `${route.lineId}:${trip.directionId}`;
+      const key = `${route.lineId}:${route.directionId}`;
       let segs = counts.get(key);
       if (!segs) counts.set(key, (segs = new Map()));
       for (const seg of lines.segments(
         route.lineId,
-        trip.directionId,
+        route.directionId,
         stations[k]!,
         stations[k + 1]!,
       )) {
