@@ -161,7 +161,11 @@ function scoreTripForEstimate(
   if (estimate.lineId && trip.route.lineId !== estimate.lineId.toLowerCase()) {
     return null;
   }
+  // BART legacy ETD reports local compass direction (flips North<->South through LAKE-BAYF),
+  // so only filter by route direction when no destination is given to disambiguate travel order.
   if (
+    !estimate.destinationStationId &&
+    !estimate.destinationName &&
     estimate.direction &&
     trip.route.direction &&
     trip.route.direction.toLowerCase() !== estimate.direction.toLowerCase()

@@ -209,4 +209,51 @@ describe("resolveDepartures (real BART dataset invariants)", () => {
     });
     expect(resolved?.tripId).toBe(sfiaYellow!.trip.id);
   });
+
+  it('resolves Blue->DUBL at COLS when ETD reports local compass direction "South"', () => {
+    const nowSec = 18 * 3600;
+    const index = getTransitIndex(realData);
+    const active = getActiveResolvedTrips(index, EMPTY_OVERLAY, serviceDate, {
+      includeBus: false,
+    });
+
+    const blueDubl = active.find((rt) => {
+      if (rt.route.lineId !== "blue" || rt.route.direction !== "North") return false;
+      const stops = rt.stops.filter((s) => !s.skipped);
+      const term = stops[stops.length - 1]!.stationId;
+      const colsStop = stops.find((s, i) => i < stops.length - 1 && s.stationId === "COLS");
+      return term === "DUBL" && colsStop !== undefined && colsStop.departureSec >= nowSec;
+    });
+    expect(blueDubl).toBeDefined();
+
+    const colsStop = blueDubl!.stops.find((s) => s.stationId === "COLS")!;
+    const minAway = Math.round((colsStop.departureSec - nowSec) / 60);
+
+    const resolved = resolveDeparture(realData, EMPTY_OVERLAY, {
+      stationId: "COLS",
+      now: { serviceDate, timeSec: nowSec },
+      estimate: {
+        minutes: minAway,
+        platformCode: colsStop.platformCode,
+        destinationStationId: "DUBL",
+        destinationName: "Dublin/Pleasanton",
+        lineId: "blue",
+        direction: "South",
+      },
+    });
+    expect(resolved?.tripId).toBe(blueDubl!.trip.id);
+
+    // Without destination fields, an opposite route direction still rejects the trip
+    const noDestOpposite = resolveDeparture(realData, EMPTY_OVERLAY, {
+      stationId: "COLS",
+      now: { serviceDate, timeSec: nowSec },
+      estimate: {
+        minutes: minAway,
+        platformCode: colsStop.platformCode,
+        lineId: "blue",
+        direction: "South",
+      },
+    });
+    expect(noDestOpposite?.tripId).not.toBe(blueDubl!.trip.id);
+  });
 });
