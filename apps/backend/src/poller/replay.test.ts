@@ -298,9 +298,18 @@ describe("NDJSON feed replay", () => {
         estimates: pctrEtds,
         now: new Date(tick.receivedAtMs),
       });
-      const resolvedNorth = pctrResolved.filter((r): r is NonNullable<typeof r> => r !== null);
+      const resolvedNorth = pctrResolved.filter(
+        (r, i): r is NonNullable<typeof r> => r !== null && pctrEtds[i]?.direction === "North",
+      );
       expect(resolvedNorth.length).toBeGreaterThan(0);
       expect(resolvedNorth.every((r) => r.headsign === "Antioch")).toBe(true);
+      const resolvedSouth = pctrResolved.filter(
+        (r, i): r is NonNullable<typeof r> => r !== null && pctrEtds[i]?.direction === "South",
+      );
+      expect(resolvedSouth.length).toBeGreaterThan(0);
+      expect(resolvedSouth.every((r) => r.headsign === "San Francisco International Airport")).toBe(
+        true,
+      );
 
       store.update((cur) => ({
         ...cur,

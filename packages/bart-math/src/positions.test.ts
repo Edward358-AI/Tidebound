@@ -965,4 +965,45 @@ describe("Observed-departure downstream cascade and effective delaySec regressio
     // Without anchoring observedDepSec against back-propagation, afterBump snapped back to AT_STATION (0)
     expect(afterBump.progress).toBeGreaterThan(0.1);
   });
+
+  it("Bug 4: pins AT_STATION on single-tracking platform swaps and ignores out-of-order STUs", async () => {
+    const { serviceClockToEpochSec } = await import("./time");
+    const clockMs = (timeSec: number) =>
+      new Date(serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec }) * 1000);
+
+    // Y-S-04 expects EMBR M16-1 at 30120 (stopIndex 4). Single-tracking reports M16-2 at +60s past departure (30220).
+    const platformSwapOverlay = {
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          stopTimeUpdates: [
+            { stopId: "M16-2", arrivalDelaySec: 0, departureDelaySec: 0 },
+            { stopId: "M90-1", arrivalDelaySec: 0, departureDelaySec: 0 },
+          ],
+        },
+      },
+    };
+    const heldOnSwap = deriveTrainPosition(data, platformSwapOverlay, "Y-S-04", clockMs(30220))!;
+    expect(heldOnSwap.status).toBe("AT_STATION");
+    expect(heldOnSwap.nextStationId).toBe("EMBR");
+    expect(heldOnSwap.speedMps).toBe(0);
+
+    // BART sends out-of-order STUs [19TH (stopIndex 2), MCAR (stopIndex 1)] at 29120 (> MCAR sched dep 29076).
+    // Earliest stopIndex is MCAR so it must stay AT_STATION MCAR.
+    const outOfOrderOverlay = {
+      trips: {
+        "Y-S-04": {
+          tripId: "Y-S-04",
+          stopTimeUpdates: [
+            { stopId: "K20-1", arrivalDelaySec: 60, departureDelaySec: 60 },
+            { stopId: "K30-4", arrivalDelaySec: 0, departureDelaySec: 0 },
+          ],
+        },
+      },
+    };
+    const heldOutOfOrder = deriveTrainPosition(data, outOfOrderOverlay, "Y-S-04", clockMs(29120))!;
+    expect(heldOutOfOrder.status).toBe("AT_STATION");
+    expect(heldOutOfOrder.nextStationId).toBe("MCAR");
+    expect(heldOutOfOrder.speedMps).toBe(0);
+  });
 });

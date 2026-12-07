@@ -117,6 +117,18 @@ function matchDestination(
         return 45;
       }
     }
+    // Split dual-terminus routes (e.g. Yellow "SFO/Millbrae" ETD when main GTFS trip ends at SFIA)
+    const routeDest = normalizeText(trip.route.longName.split(" to ")[1] ?? "");
+    const estDestName = normalizeText(index.stationById.get(estimate.destinationStationId)?.name ?? "");
+    const termName = normalizeText(index.stationById.get(terminusId)?.name ?? "");
+    if (
+      routeDest &&
+      estDestName &&
+      textMatches(estDestName, routeDest) &&
+      termName.split(" ").some((t) => t.length >= 4 && routeDest.includes(t))
+    ) {
+      return 30;
+    }
     return null;
   }
 

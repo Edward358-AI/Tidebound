@@ -1,5 +1,6 @@
 import {
   deriveTrainPositions,
+  getTransitIndex,
   toServiceClock,
   type Disruption,
   type deriveDisruptions,
@@ -474,6 +475,102 @@ describe("DisruptionWatcher", () => {
       nextStationId: "FTVL",
       heldSinceMs: berthStart,
     });
+    watcher.stop();
+  });
+
+  it("Bug 2 & Bug 4: ignores out-of-order STUs and clears observedDepartures on RT rollback or ETD re-entry", () => {
+    const index = getTransitIndex(staticData);
+    const startMs = Date.UTC(2026, 10, 19, 17, 0, 0);
+    const baseClock = toServiceClock(new Date(startMs));
+    const trip = findActiveTripOnCorridor(
+      staticData,
+      baseClock.serviceDate,
+      "FTVL",
+      "LAKE",
+      baseClock.timeSec + 60,
+    );
+    const staticTrip = staticData.timetable.trips.find((t) => t.id === trip.tripId)!;
+    const ftvlIdx = staticTrip.stopTimes.findIndex(
+      ([pi]) => index.platformByIndex[pi]!.stationId === "FTVL",
+    );
+    const lakeIdx = ftvlIdx + 1;
+    expect(ftvlIdx).toBeGreaterThan(0);
+    const [, arrSec] = staticTrip.stopTimes[ftvlIdx]!;
+    const ftvlStopId = index.platformByIndex[staticTrip.stopTimes[ftvlIdx]![0]]!.stopId;
+    const lakeStopId = index.platformByIndex[staticTrip.stopTimes[lakeIdx]![0]]!.stopId;
+
+    let now = startMs + (arrSec + 10 - baseClock.timeSec) * 1000;
+    const store = new InMemorySnapshotStore();
+    const watcher = new DisruptionWatcher({
+      staticData,
+      snapshotStore: store,
+      nowMs: () => now,
+      logError: () => {},
+    });
+
+    const pushUpdate = (
+      stopTimeUpdates: Array<{ stopId: string; delaySec: number }>,
+      etdLeavingAtFtvl: boolean,
+    ) =>
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: now,
+        tripUpdatesUpdatedAtMs: now,
+        etdUpdatedAtMs: now,
+        overlay: {
+          updatedAtMs: now,
+          trips: {
+            [trip.tripId]: {
+              tripId: trip.tripId,
+              serviceDate: baseClock.serviceDate,
+              delaySec: 0,
+              stopTimeUpdates,
+            },
+          },
+        },
+        etdByStation: {
+          FTVL: etdLeavingAtFtvl
+            ? [
+                {
+                  destinationStationId: trip.terminusStationId,
+                  destinationName: trip.terminusStationId,
+                  minutes: 0,
+                  isLeaving: true,
+                  platformCode: trip.originPlatformCode,
+                  lineId: trip.lineId,
+                },
+              ]
+            : [],
+        },
+      }));
+
+    watcher.start();
+    // Tick 1: FTVL is first stop
+    pushUpdate([{ stopId: ftvlStopId, delaySec: 0 }, { stopId: lakeStopId, delaySec: 0 }], false);
+    // Tick 2: Out-of-order [LAKE, FTVL] -> earliest stop is still FTVL, must NOT latch FTVL departure
+    now += 10_000;
+    pushUpdate([{ stopId: lakeStopId, delaySec: 0 }, { stopId: ftvlStopId, delaySec: 0 }], false);
+    expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
+
+    // Tick 3: Real or glitch drop to LAKE -> latches observedDeparture at FTVL
+    now += 10_000;
+    pushUpdate([{ stopId: lakeStopId, delaySec: 0 }], false);
+    expect(watcher.observedDepartures().get(trip.tripId)?.stationId).toBe("FTVL");
+
+    // Tick 4: RT rolls back to FTVL -> clears stale observedDeparture at FTVL
+    now += 10_000;
+    pushUpdate([{ stopId: ftvlStopId, delaySec: 0 }, { stopId: lakeStopId, delaySec: 0 }], false);
+    expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
+
+    // Tick 5: Drop to LAKE again -> latches FTVL, then ETD re-enters Leaving at FTVL -> clears it
+    now += 10_000;
+    pushUpdate([{ stopId: lakeStopId, delaySec: 0 }], false);
+    expect(watcher.observedDepartures().get(trip.tripId)?.stationId).toBe("FTVL");
+    now += 10_000;
+    pushUpdate([{ stopId: lakeStopId, delaySec: 0 }], true);
+    expect(watcher.observedDepartures().has(trip.tripId)).toBe(false);
+
     watcher.stop();
   });
 });

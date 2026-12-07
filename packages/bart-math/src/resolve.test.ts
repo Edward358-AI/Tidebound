@@ -176,4 +176,37 @@ describe("resolveDepartures (real BART dataset invariants)", () => {
     expect(tripIds.every((id) => id !== undefined)).toBe(true);
     expect(new Set(tripIds).size).toBe(tripIds.length);
   });
+
+  it('Bug 3: matches Yellow South "SFO/Millbrae" (MLBR) ETDs to SFIA-terminating Yellow trips', () => {
+    const nowSec = 16 * 3600 + 50 * 60;
+    const index = getTransitIndex(realData);
+    const active = getActiveResolvedTrips(index, EMPTY_OVERLAY, serviceDate, {
+      includeBus: false,
+    });
+
+    const sfiaYellow = active.find((rt) => {
+      if (rt.route.lineId !== "yellow" || rt.route.direction !== "South") return false;
+      const stops = rt.stops.filter((s) => !s.skipped);
+      const term = stops[stops.length - 1]!.stationId;
+      const dalyStop = stops.find((s, i) => i < stops.length - 1 && s.stationId === "DALY");
+      return term === "SFIA" && dalyStop !== undefined && dalyStop.departureSec >= nowSec;
+    });
+    expect(sfiaYellow).toBeDefined();
+
+    const dalyStop = sfiaYellow!.stops.find((s) => s.stationId === "DALY")!;
+    const minAway = Math.round((dalyStop.departureSec - nowSec) / 60);
+    const resolved = resolveDeparture(realData, EMPTY_OVERLAY, {
+      stationId: "DALY",
+      now: { serviceDate, timeSec: nowSec },
+      estimate: {
+        minutes: minAway,
+        platformCode: dalyStop.platformCode,
+        destinationStationId: "MLBR",
+        destinationName: "SFO/Millbrae",
+        lineId: "yellow",
+        direction: "South",
+      },
+    });
+    expect(resolved?.tripId).toBe(sfiaYellow!.trip.id);
+  });
 });

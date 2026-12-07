@@ -296,12 +296,18 @@ export function mapStopUpdates(
       continue;
     }
 
+    const stuStationId = index.platformByStopId.get(stu.stopId)?.stationId;
     const matchAt = (k: number): boolean => {
       const entry = trip.stopTimes[k];
       if (!entry) return false;
       const plat = index.platformByIndex[entry[0]];
       if (!plat) return false;
-      return plat.stopId === stu.stopId || plat.stationId === stu.stopId;
+      // Accept single-tracking platform overrides at the same station
+      return (
+        plat.stopId === stu.stopId ||
+        plat.stationId === stu.stopId ||
+        (stuStationId !== undefined && plat.stationId === stuStationId)
+      );
     };
 
     let matchedIndex = -1;
@@ -325,6 +331,22 @@ export function mapStopUpdates(
     }
   }
   return mapped;
+}
+
+/** Return the smallest non-skipped static `stopIndex` in `updates`, ignoring array order. */
+export function findEarliestLiveStopIndex(
+  trip: Trip,
+  index: TransitIndex,
+  updates: StopTimeUpdate[] | undefined,
+): number | undefined {
+  const mapped = mapStopUpdates(trip, index, updates);
+  let earliest: number | undefined;
+  for (const [k, stu] of mapped) {
+    if (!stu.skipped && (earliest === undefined || k < earliest)) {
+      earliest = k;
+    }
+  }
+  return earliest;
 }
 
 /**

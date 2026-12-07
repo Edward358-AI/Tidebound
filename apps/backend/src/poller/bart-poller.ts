@@ -3,6 +3,7 @@ import type { BartStaticData } from "@tidebound/bart-math";
 import type { BackendConfig } from "../config";
 import type { FeedKind, PlannedAdvisoryKind, ServiceAlert, SnapshotStore } from "../stores/types";
 import {
+  carryOverTerminalHops,
   parseAlertsProtobuf,
   parseLegacyElevatorsJson,
   parseLegacyEtdJson,
@@ -136,14 +137,14 @@ export class BartPoller {
     try {
       const bytes = await this.fetchBytes(this.config.tripUpdatesUrl);
       await this.rawLogger.append("tripUpdates", receivedAtMs, bytes);
-      const overlay = parseTripUpdatesProtobuf(bytes, this.staticData, receivedAtMs);
+      const parsedOverlay = parseTripUpdatesProtobuf(bytes, this.staticData, receivedAtMs);
 
       this.snapshotStore.update((cur) => ({
         ...cur,
         version: cur.version + 1,
         updatedAtMs: receivedAtMs,
         tripUpdatesUpdatedAtMs: receivedAtMs,
-        overlay,
+        overlay: carryOverTerminalHops(cur.overlay, parsedOverlay, this.staticData, receivedAtMs),
         lastErrors: this.clearError(cur.lastErrors, "tripUpdates"),
       }));
       return true;

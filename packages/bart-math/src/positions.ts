@@ -1,6 +1,7 @@
 import type { SegmentProfile, StationId } from "@tidebound/bart-data";
 
 import {
+  findEarliestLiveStopIndex,
   getActiveResolvedTrips,
   getProjectedStopDistances,
   getTransitIndex,
@@ -12,7 +13,7 @@ import {
 } from "./index-data";
 import { evaluateMotionCurve, getSegmentMotionCurve, type SegmentMotionCurve } from "./kinematics";
 import { isServiceActiveOnDate, serviceClockToEpochSec, toServiceClock } from "./time";
-import type { BartStaticData, RealtimeOverlay, ServiceClock, StopTimeUpdate } from "./types";
+import type { BartStaticData, RealtimeOverlay, ServiceClock } from "./types";
 
 export type TrainStatus = "AT_STATION" | "IN_TRANSIT";
 
@@ -291,17 +292,6 @@ function buildCalibratedMotion(
   return { ...baseMotion, curve: profile.curve, speedsMps };
 }
 
-function matchesFirstRemainingStu(stop: ResolvedStop, stu: StopTimeUpdate | undefined): boolean {
-  if (!stu) return false;
-  if (stu.stopIndex !== undefined) {
-    return stu.stopIndex === stop.stopIndex;
-  }
-  if (stu.stopId !== undefined) {
-    return stu.stopId === stop.platformStopId || stu.stopId === stop.stationId;
-  }
-  return false;
-}
-
 interface DerivedSingleResult {
   pos: TrainPosition;
   segmentLengthM?: number;
@@ -349,10 +339,15 @@ function deriveSingleTripPosition(
     rawUpdate && (rawUpdate.serviceDate === undefined || rawUpdate.serviceDate === serviceDate)
       ? rawUpdate
       : undefined;
-  const firstRemainingStu = update?.stopTimeUpdates?.find((s) => !s.skipped);
-  const firstRemainingStopPos = firstRemainingStu
-    ? stops.findIndex((s) => matchesFirstRemainingStu(s, firstRemainingStu))
-    : -1;
+  const firstRemainingStopIndex = findEarliestLiveStopIndex(
+    resolved.trip,
+    index,
+    update?.stopTimeUpdates,
+  );
+  const firstRemainingStopPos =
+    firstRemainingStopIndex !== undefined
+      ? stops.findIndex((s) => s.stopIndex === firstRemainingStopIndex)
+      : -1;
 
   const effArr = stops.map((s) => s.arrivalSec);
   const effDep = stops.map((s) => s.departureSec);
@@ -438,8 +433,8 @@ function deriveSingleTripPosition(
       isNonTerminal &&
       !obsClearedHere &&
       timeSec > effDep[leaveIdx]! &&
-      (matchesFirstRemainingStu(stop, firstRemainingStu) ||
-        (inConsecutiveSameStationDwell && matchesFirstRemainingStu(next!, firstRemainingStu)));
+      (stop.stopIndex === firstRemainingStopIndex ||
+        (inConsecutiveSameStationDwell && next!.stopIndex === firstRemainingStopIndex));
 
     if (inSingleStopDwell || inConsecutiveSameStationDwell || pinnedByEtd || pinnedByRt) {
       const touchesUnmatched = unmatchedStopIds.has(stop.platformStopId);

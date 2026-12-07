@@ -1,7 +1,9 @@
 import { createRequire } from "node:module";
 
 import {
+  findEarliestLiveStopIndex,
   getTransitIndex,
+  resolveTripSchedule,
   serviceClockToEpochSec,
   toServiceClock,
   type BartStaticData,
@@ -199,6 +201,85 @@ export function parseTripUpdatesProtobuf(
   const unmatched = [...unmatchedStopIds].filter((id) => !matchedStopIds.has(id)).sort();
   if (unmatched.length > 0) overlay.unmatchedStopIds = unmatched;
   return overlay;
+}
+
+const TERMINAL_CARRYOVER_MAX_PREV_AGE_MS = 120_000;
+const TERMINAL_DEPARTURE_OFFSET_SEC = 11;
+
+/**
+ * BART GTFS-RT omits terminal stops, so trips disappear as soon as they depart their penultimate
+ * stop. Carry them over synthetically until terminal arrival so `/map` and arrival alarms keep
+ * tracking the final hop.
+ */
+export function carryOverTerminalHops(
+  prevOverlay: RealtimeOverlay,
+  nextOverlay: RealtimeOverlay,
+  staticData: BartStaticData,
+  nowMs: number,
+): RealtimeOverlay {
+  if (!prevOverlay.updatedAtMs || nowMs - prevOverlay.updatedAtMs > TERMINAL_CARRYOVER_MAX_PREV_AGE_MS) {
+    return nextOverlay;
+  }
+
+  const index = getTransitIndex(staticData);
+  const clock = toServiceClock(new Date(nowMs));
+  const carried: Record<string, TripUpdateOverlay> = {};
+
+  for (const [tripId, prevTu] of Object.entries(prevOverlay.trips)) {
+    if (nextOverlay.trips[tripId] || prevTu.canceled || !prevTu.stopTimeUpdates?.length) continue;
+    if (prevTu.serviceDate !== undefined && prevTu.serviceDate !== clock.serviceDate) continue;
+
+    const staticTrip = index.tripById.get(tripId);
+    if (!staticTrip || staticTrip.stopTimes.length < 2) continue;
+
+    const earliestIdx = findEarliestLiveStopIndex(staticTrip, index, prevTu.stopTimeUpdates);
+    if (earliestIdx === undefined) continue;
+
+    const lastIdx = staticTrip.stopTimes.length - 1;
+    const penultIdx = lastIdx - 1;
+
+    if (earliestIdx === penultIdx) {
+      const prevPenultArr = resolveTripSchedule(staticTrip, index, prevOverlay, clock.serviceDate)
+        .stops[penultIdx]?.arrivalSec;
+      if (prevPenultArr === undefined || prevPenultArr > clock.timeSec + 60) continue;
+
+      const penultSchedDep = staticTrip.stopTimes[penultIdx]![2];
+      const [termPlatIdx, termSchedArr, termSchedDep] = staticTrip.stopTimes[lastIdx]!;
+      const termPlat = index.platformByIndex[termPlatIdx];
+      if (!termPlat) continue;
+
+      const schedSpan = Math.max(30, termSchedArr - penultSchedDep);
+      const depSec = clock.timeSec - TERMINAL_DEPARTURE_OFFSET_SEC;
+      const termArrSec = depSec + schedSpan;
+      const arrDelaySec = termArrSec - termSchedArr;
+      const depDelaySec = termArrSec + 15 - termSchedDep;
+
+      carried[tripId] = {
+        tripId,
+        serviceDate: clock.serviceDate,
+        delaySec: arrDelaySec,
+        stopTimeUpdates: [
+          {
+            stopIndex: lastIdx,
+            stopId: termPlat.stopId,
+            arrivalDelaySec: arrDelaySec,
+            arrivalTimeSec: termArrSec,
+            departureDelaySec: depDelaySec,
+            departureTimeSec: termArrSec + 15,
+          },
+        ],
+      };
+    } else if (earliestIdx === lastIdx) {
+      const termArrSec = prevTu.stopTimeUpdates.find((s) => !s.skipped)?.arrivalTimeSec;
+      if (termArrSec !== undefined && clock.timeSec <= termArrSec + 20) {
+        carried[tripId] = prevTu;
+      }
+    }
+  }
+
+  return Object.keys(carried).length === 0
+    ? nextOverlay
+    : { ...nextOverlay, trips: { ...nextOverlay.trips, ...carried } };
 }
 
 /** Decode a GTFS-RT `ServiceAlerts` protobuf payload and resolve affected lines/stations. */

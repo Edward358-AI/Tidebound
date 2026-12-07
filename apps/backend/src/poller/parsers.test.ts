@@ -1,10 +1,11 @@
-import { serviceClockToEpochSec } from "@tidebound/bart-math";
+import { deriveTrainPositions, getTransitIndex, serviceClockToEpochSec } from "@tidebound/bart-math";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { describe, expect, it } from "vitest";
 
 import { getStaticData } from "../static-data";
 import { findActiveTripOnCorridor, findActiveWeekday } from "../test-helpers";
 import {
+  carryOverTerminalHops,
   parseAlertsProtobuf,
   parseLegacyElevatorsJson,
   parseLegacyEtdJson,
@@ -345,5 +346,106 @@ describe("GTFS-RT & BART legacy parsers", () => {
       stopIndex: 0,
       arrivalDelaySec: 90,
     });
+  });
+
+  it("Bug 1: carries over penultimate-stop drops into a synthetic terminal hop until arrival", () => {
+    const index = getTransitIndex(staticData);
+    const sample = findActiveTripOnCorridor(staticData, serviceDate, "ROCK", "EMBR", 8 * 3600);
+    const trip = staticData.timetable.trips.find((t) => t.id === sample.tripId)!;
+    const lastIdx = trip.stopTimes.length - 1;
+    const penultIdx = lastIdx - 1;
+    const [penultPi, penultSchedArr, penultSchedDep] = trip.stopTimes[penultIdx]!;
+    const [termPi, termSchedArr] = trip.stopTimes[lastIdx]!;
+    const penultStopId = index.platformByIndex[penultPi]!.stopId;
+    const termStationId = index.platformByIndex[termPi]!.stationId;
+    const schedSpan = Math.max(30, termSchedArr - penultSchedDep);
+    const delaySec = 180;
+    const originEpochSec = serviceClockToEpochSec({ serviceDate, timeSec: 0 });
+
+    // Penultimate stop dropped right after train arrived (+10s past delayed penultimate arrival)
+    const dropSec = penultSchedArr + delaySec + 10;
+    const prevMs = (originEpochSec + dropSec - 10) * 1000;
+    const dropMs = (originEpochSec + dropSec) * 1000;
+    const prevOverlay = {
+      updatedAtMs: prevMs,
+      trips: {
+        [sample.tripId]: {
+          tripId: sample.tripId,
+          serviceDate,
+          delaySec,
+          stopTimeUpdates: [{ stopId: penultStopId, arrivalDelaySec: delaySec, departureDelaySec: delaySec }],
+        },
+      },
+    };
+    const nextOverlay = { updatedAtMs: dropMs, trips: {} };
+
+    const carried1 = carryOverTerminalHops(prevOverlay, nextOverlay, staticData, dropMs);
+    const synth = carried1.trips[sample.tripId];
+    expect(synth).toBeDefined();
+    expect(synth!.stopTimeUpdates).toHaveLength(1);
+    expect(synth!.stopTimeUpdates![0]!.stopIndex).toBe(lastIdx);
+
+    // Keeps the train alive and IN_TRANSIT toward the terminal under hideUnconfirmedRealtime
+    const pos = deriveTrainPositions(staticData, carried1, new Date(dropMs), {
+      hideUnconfirmedRealtime: true,
+    }).find((t) => t.tripId === sample.tripId);
+    expect(pos?.status).toBe("IN_TRANSIT");
+    expect(pos?.nextStationId).toBe(termStationId);
+
+    // Mid-hop tick continues carrying forward, then expires 25s after synthetic terminal arrival
+    const midMs = dropMs + Math.floor(schedSpan * 500);
+    const carriedMid = carryOverTerminalHops(
+      carried1,
+      { updatedAtMs: midMs, trips: {} },
+      staticData,
+      midMs,
+    );
+    expect(carriedMid.trips[sample.tripId]).toBeDefined();
+
+    const postArrivalMs = dropMs + (schedSpan + 25) * 1000;
+    const expired = carryOverTerminalHops(
+      carriedMid,
+      { updatedAtMs: postArrivalMs, trips: {} },
+      staticData,
+      postArrivalMs,
+    );
+    expect(expired.trips[sample.tripId]).toBeUndefined();
+
+    // Non-penultimate drops, canceled trips, and stale prevOverlays (>120s) are NOT carried over
+    const nonPenult = carryOverTerminalHops(
+      {
+        updatedAtMs: prevMs,
+        trips: {
+          [sample.tripId]: {
+            tripId: sample.tripId,
+            serviceDate,
+            stopTimeUpdates: [{ stopIndex: 0, arrivalDelaySec: 0 }],
+          },
+        },
+      },
+      nextOverlay,
+      staticData,
+      dropMs,
+    );
+    expect(nonPenult.trips[sample.tripId]).toBeUndefined();
+
+    const canceled = carryOverTerminalHops(
+      {
+        updatedAtMs: prevMs,
+        trips: { ...prevOverlay.trips, [sample.tripId]: { ...prevOverlay.trips[sample.tripId]!, canceled: true } },
+      },
+      nextOverlay,
+      staticData,
+      dropMs,
+    );
+    expect(canceled.trips[sample.tripId]).toBeUndefined();
+
+    const stale = carryOverTerminalHops(
+      { ...prevOverlay, updatedAtMs: dropMs - 180_000 },
+      nextOverlay,
+      staticData,
+      dropMs,
+    );
+    expect(stale.trips[sample.tripId]).toBeUndefined();
   });
 });

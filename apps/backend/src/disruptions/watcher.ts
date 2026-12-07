@@ -5,10 +5,10 @@ import {
   deriveHeldTrains,
   deriveTrainPositions,
   DISRUPTION_THRESHOLDS as T,
+  findEarliestLiveStopIndex,
   getActiveResolvedTrips,
   getTransitIndex,
   isPlausibleDelay,
-  mapStopUpdates,
   resolveDepartures,
   resolveTripSchedule,
   toServiceClock,
@@ -297,6 +297,16 @@ export class DisruptionWatcher {
       }
     }
 
+    // Clear latched departure when ETD re-enters "Leaving" at that station
+    for (const [tripId, obs] of this.observedDeparturesByTrip) {
+      if (
+        this.prevEtdPinnedByTrip.get(tripId) !== obs.stationId &&
+        nextPinned.get(tripId) === obs.stationId
+      ) {
+        this.observedDeparturesByTrip.delete(tripId);
+      }
+    }
+
     // Record first-clear observation only once the train has reached/berthed at the cleared station
     for (const [tripId, prevStation] of this.prevEtdPinnedByTrip) {
       if (nextPinned.get(tripId) !== prevStation) {
@@ -337,11 +347,11 @@ export class DisruptionWatcher {
       }
       const staticTrip = this.index.tripById.get(tripId);
       if (!staticTrip) continue;
-      const firstStu = rawUpdate.stopTimeUpdates?.find((s) => !s.skipped);
-      if (!firstStu) continue;
-
-      const mapped = mapStopUpdates(staticTrip, this.index, [firstStu]);
-      const currStopIdx = mapped.keys().next().value;
+      const currStopIdx = findEarliestLiveStopIndex(
+        staticTrip,
+        this.index,
+        rawUpdate.stopTimeUpdates,
+      );
       if (currStopIdx === undefined) continue;
       const platIdx = staticTrip.stopTimes[currStopIdx]?.[0];
       const currStationId =
@@ -356,6 +366,17 @@ export class DisruptionWatcher {
             stationId: prev.stationId,
             departedAtMs: now,
           });
+        }
+      } else if (prev && currStopIdx < prev.stopIndex) {
+        const obs = this.observedDeparturesByTrip.get(tripId);
+        if (
+          obs &&
+          staticTrip.stopTimes.some(
+            ([pi], idx) =>
+              idx >= currStopIdx && this.index.platformByIndex[pi]?.stationId === obs.stationId,
+          )
+        ) {
+          this.observedDeparturesByTrip.delete(tripId);
         }
       }
       this.prevFirstRtStopByTrip.set(tripId, { stationId: currStationId, stopIndex: currStopIdx });
