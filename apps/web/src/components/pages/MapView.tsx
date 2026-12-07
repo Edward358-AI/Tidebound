@@ -1315,9 +1315,19 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                 aria-expanded={showAllUpcomingStops}
                 onClick={() => setShowAllUpcomingStops((v) => !v)}
               >
-                {showAllUpcomingStops
-                  ? "Show fewer"
-                  : `Show all ${futureUpcomingStops.length} stops`}
+                <span>
+                  {showAllUpcomingStops
+                    ? "Show fewer"
+                    : `Show all ${futureUpcomingStops.length} stops`}
+                </span>
+                <ChevronDown
+                  size={15}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className={`${styles.upcomingChevron} ${
+                    showAllUpcomingStops ? styles.upcomingChevronOpen : ""
+                  }`}
+                />
               </button>
             )}
           </section>
