@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { useActiveTrip } from "@/lib/active-trip";
 import { useActiveSync, useClockNowMs, usePreferences } from "@/lib/preferences";
 import {
   PREVIOUS_NOTIFICATION_ROUTE_STORAGE_KEY,
@@ -33,7 +34,8 @@ const NAV_ITEMS: ReadonlyArray<{ href: string; label: string; desktopOnly?: bool
 
 function mobileRouteTitle(pathname: string): string {
   if (pathname === "/sync" || pathname.startsWith("/sync/")) return "Train Sync";
-  if (pathname === "/plan") return "Plan";
+  if (pathname === "/trip" || pathname.startsWith("/trip/")) return "Active trip";
+  if (pathname === "/plan" || pathname.startsWith("/plan/")) return "Plan";
   if (pathname === "/departures") return "Departures";
   if (pathname === "/stations" || pathname.startsWith("/stations/")) return "Stations";
   if (pathname === "/map") return "Map";
@@ -49,12 +51,21 @@ function isRouteActive(pathname: string, href: string): boolean {
   if (href === "/departures") {
     return pathname.startsWith("/departures") || pathname.startsWith("/stations");
   }
+  if (href === "/plan") {
+    return (
+      pathname === "/plan" ||
+      pathname.startsWith("/plan/") ||
+      pathname === "/trip" ||
+      pathname.startsWith("/trip/")
+    );
+  }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 export function Header() {
   const pathname = usePathname() ?? "/";
   const activeSync = useActiveSync();
+  const { hasActiveSoloTrip } = useActiveTrip();
   const nowMs = useClockNowMs();
   const { hydrated, stopAlarms } = usePreferences();
   const [scrolled, setScrolled] = useState(false);
@@ -71,7 +82,8 @@ export function Header() {
   const hasUpcomingAlerts =
     hydrated &&
     (stopAlarms.some((alarm) => alarm.state === "ARMED" || alarm.state === "FIRED") ||
-      Boolean(validActiveSync));
+      Boolean(validActiveSync) ||
+      hasActiveSoloTrip);
 
   useEffect(() => {
     const fullRoute = `${window.location.pathname}${window.location.search}`;

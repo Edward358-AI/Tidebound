@@ -5,18 +5,32 @@ import { lines, stations, type StationId } from "@tidebound/bart-data/stations";
 import { timetable } from "@tidebound/bart-data/timetable";
 import { transfers } from "@tidebound/bart-data/transfers";
 import {
+  buildSoloRideReceipt,
   calculateAllFares,
+  changeActiveTripDestination,
   deriveLineHealth,
   deriveScheduledDepartures,
   deriveTrainPosition,
   deriveTrainPositions,
   deriveUpcomingStops,
+  evaluateStaleActiveTrip,
+  markActiveTripArrived,
+  markActiveTripMissed,
+  markActiveTripMissedStop,
   planTrip,
+  replanActiveTrip,
+  skipActiveTripTrain,
   toServiceClock,
+  type ActiveTripSession,
   type BartStaticData,
   type FareCategoryKey,
   type LineHealth,
   type RealtimeOverlay,
+  type ReplanActiveTripOptions,
+  type ReplanActiveTripResult,
+  type RideCompletionKind,
+  type RideLogEntry,
+  type StaleActiveTripEvaluation,
 } from "@tidebound/bart-math";
 
 import { getStationName } from "./bart-static";
@@ -177,5 +191,97 @@ export function planTripsOffline(
       allFares,
       estimated: true,
     };
+  });
+}
+
+export function replanActiveTripOffline(
+  overlay: RealtimeOverlay,
+  session: ActiveTripSession,
+  nowMs: number,
+  options?: ReplanActiveTripOptions,
+): ReplanActiveTripResult {
+  return replanActiveTrip(staticData, overlay, session, new Date(nowMs), {
+    ...options,
+    nowMs,
+  });
+}
+
+export function evaluateStaleActiveTripOffline(
+  session: ActiveTripSession,
+  nowMs: number,
+): StaleActiveTripEvaluation {
+  return evaluateStaleActiveTrip(staticData, session, new Date(nowMs), nowMs);
+}
+
+export function markActiveTripMissedOffline(
+  overlay: RealtimeOverlay,
+  session: ActiveTripSession,
+  nowMs: number,
+  options?: Pick<
+    ReplanActiveTripOptions,
+    "includeBus" | "avoidTransferStations" | "avoidElevatorOutages"
+  >,
+): ActiveTripSession {
+  return markActiveTripMissed(staticData, overlay, session, new Date(nowMs), {
+    ...options,
+    nowMs,
+  });
+}
+
+export function skipActiveTripTrainOffline(
+  overlay: RealtimeOverlay,
+  session: ActiveTripSession,
+  nowMs: number,
+  options?: Pick<
+    ReplanActiveTripOptions,
+    "includeBus" | "avoidTransferStations" | "avoidElevatorOutages"
+  >,
+): ActiveTripSession {
+  return skipActiveTripTrain(staticData, overlay, session, new Date(nowMs), {
+    ...options,
+    nowMs,
+  });
+}
+
+export function markActiveTripArrivedOffline(
+  session: ActiveTripSession,
+  nowMs: number,
+): ActiveTripSession {
+  return markActiveTripArrived(staticData, session, nowMs);
+}
+
+export function markActiveTripMissedStopOffline(
+  overlay: RealtimeOverlay,
+  session: ActiveTripSession,
+  nowMs: number,
+): ActiveTripSession {
+  return markActiveTripMissedStop(staticData, overlay, session, new Date(nowMs), nowMs);
+}
+
+export function changeActiveTripDestinationOffline(
+  overlay: RealtimeOverlay,
+  session: ActiveTripSession,
+  newDestination: StationId,
+  nowMs: number,
+  options?: Pick<
+    ReplanActiveTripOptions,
+    "includeBus" | "avoidTransferStations" | "avoidElevatorOutages"
+  >,
+): ActiveTripSession {
+  return changeActiveTripDestination(staticData, overlay, session, newDestination, new Date(nowMs), {
+    ...options,
+    nowMs,
+  });
+}
+
+export function buildSoloRideReceiptOffline(
+  session: ActiveTripSession,
+  completionKind: RideCompletionKind,
+  completedAtMs: number,
+): RideLogEntry | null {
+  return buildSoloRideReceipt(staticData, {
+    session,
+    completionKind,
+    completedAtMs,
   });
 }

@@ -8,6 +8,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SignalGlyph } from "@/components/ui/SignalGlyph";
+import { useActiveTrip } from "@/lib/active-trip";
 import { ApiError, getSyncSession, removeSyncRider } from "@/lib/api";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
@@ -82,6 +83,7 @@ function RingSwitch({
 export function NotificationsView() {
   const baseId = useId();
   const { alerts, reportSnapshot } = useLiveData();
+  const { activeTrip } = useActiveTrip();
   const {
     hydrated,
     stopAlarms,
@@ -210,12 +212,22 @@ export function NotificationsView() {
       stopAlarms,
       activeSync: validActiveSync,
       syncSession,
+      activeTrip,
       myRiderId,
       nowSec,
       syncOverrides,
       getStationName,
     });
-  }, [activeSyncCode, hydrated, nowSec, stopAlarms, syncOverrides, syncSession, validActiveSync]);
+  }, [
+    activeSyncCode,
+    activeTrip,
+    hydrated,
+    nowSec,
+    stopAlarms,
+    syncOverrides,
+    syncSession,
+    validActiveSync,
+  ]);
 
   const canceledAlarms = useMemo(
     () => (hydrated ? stopAlarms.filter((a) => a.state === "CANCELED") : []),
@@ -579,6 +591,86 @@ export function NotificationsView() {
                       >
                         Cancel
                       </Button>
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+
+            if (item.kind === "active-trip-boarding" || item.kind === "active-trip-transfer") {
+              const isTransfer = item.kind === "active-trip-transfer";
+              const deltaMin = nowSec !== null ? Math.round((item.ringSec - nowSec) / 60) : null;
+              const timingLabel =
+                deltaMin === null
+                  ? formatClockTime(item.departureSec)
+                  : deltaMin <= 0
+                    ? `Due now · Departs ${formatClockTime(item.departureSec)}`
+                    : `In ${deltaMin} min · Departs ${formatClockTime(item.departureSec)}`;
+              return (
+                <article key={item.id} role="listitem" className={styles.card}>
+                  <div className={styles.cardTop}>
+                    <div className={styles.cardMain}>
+                      <div className={styles.titleRow}>
+                        <SignalGlyph tone="fine" size={9} />
+                        <span className="type-subheading" style={{ color: "var(--text-1)" }}>
+                          {isTransfer ? "Trip transfer" : "Trip boarding"} · {item.stationName}
+                        </span>
+                      </div>
+                      <div className={styles.metaRow}>
+                        <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                          {timingLabel}
+                        </span>
+                        <span className="type-small" style={{ color: "var(--text-3)" }}>
+                          ·
+                        </span>
+                        <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                          Platform {item.platformCode}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className={styles.actionsRow}>
+                    <div className={styles.actionsLeft}>
+                      <Link href={item.href} className="type-small-strong hairline-link">
+                        Open trip
+                      </Link>
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+
+            if (item.kind === "active-trip-live") {
+              return (
+                <article
+                  key={item.id}
+                  role="listitem"
+                  className={`${styles.card} ${
+                    item.tone === "attention"
+                      ? styles.cardAttention
+                      : item.tone === "critical"
+                        ? styles.cardCritical
+                        : ""
+                  }`}
+                >
+                  <div className={styles.cardTop}>
+                    <div className={styles.cardMain}>
+                      <div className={styles.titleRow}>
+                        <SignalGlyph tone={item.tone} size={9} />
+                        <span className="type-subheading" style={{ color: "var(--text-1)" }}>
+                          Active trip · {item.originName} → {item.destinationName}
+                        </span>
+                      </div>
+                      <p className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                        {item.summary}
+                      </p>
+                    </div>
+                  </div>
+                  <div className={styles.actionsRow}>
+                    <div className={styles.actionsLeft}>
+                      <Link href={item.href} className="type-small-strong hairline-link">
+                        Open trip
+                      </Link>
                     </div>
                   </div>
                 </article>

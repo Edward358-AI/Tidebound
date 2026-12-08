@@ -20,6 +20,7 @@ import { ScrollReveal } from "@/components/ui/ScrollReveal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { StationPicker } from "@/components/ui/StationPicker";
+import { useActiveTrip } from "@/lib/active-trip";
 import { ApiError, getSyncSession } from "@/lib/api";
 import { allStations, getStationName, mostConnectedStation, stationById } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode } from "@/lib/format";
@@ -79,6 +80,7 @@ export function HomeView() {
     hydrated,
   } = usePreferences();
   const { reportSnapshot } = useLiveData();
+  const { activeTrip } = useActiveTrip();
   const { trains: liveTrains, disruptions, loading: trainsLoading } = useLiveTrains(10_000);
   const nowMs = useClockNowMs();
   const elapsedTickSec = useElapsedTickSec();
@@ -283,6 +285,7 @@ export function HomeView() {
       stopAlarms,
       activeSync: validActiveSync,
       syncSession: activeSyncSession,
+      activeTrip,
       myRiderId,
       nowSec,
       syncOverrides,
@@ -291,6 +294,7 @@ export function HomeView() {
   }, [
     activeSyncCode,
     activeSyncSession,
+    activeTrip,
     hydrated,
     nowSec,
     stopAlarms,
@@ -375,7 +379,7 @@ export function HomeView() {
             const extraCount = totalCount - 1;
             const alertsDisabledHref = "/settings#notifications";
             let cardClass = styles.upcomingCard;
-            if (nearest.kind === "sync-room") {
+            if (nearest.kind === "sync-room" || nearest.kind === "active-trip-live") {
               if (nearest.tone === "attention") {
                 cardClass = `${styles.upcomingCard} ${styles.upcomingCardAttention}`;
               } else if (nearest.tone === "critical") {
@@ -480,6 +484,57 @@ export function HomeView() {
                               Background
                             </span>
                           )}
+                          {extraCount > 0 && (
+                            <span className="type-small" style={{ color: "var(--text-3)" }}>
+                              · +{extraCount} more
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {(nearest.kind === "active-trip-boarding" ||
+                      nearest.kind === "active-trip-transfer") && (
+                      <>
+                        <div className={styles.upcomingTitleRow}>
+                          <SignalGlyph tone="fine" size={8} />
+                          <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
+                            {nearest.kind === "active-trip-transfer"
+                              ? "Trip transfer"
+                              : "Trip boarding"}{" "}
+                            · {nearest.stationName}
+                          </span>
+                        </div>
+                        <div className={styles.upcomingMetaRow}>
+                          <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                            {nowSec !== null
+                              ? Math.round((nearest.ringSec - nowSec) / 60) <= 0
+                                ? `Now · ${formatClockTime(nearest.departureSec)}`
+                                : `In ${Math.round((nearest.ringSec - nowSec) / 60)} min · ${formatClockTime(nearest.departureSec)}`
+                              : formatClockTime(nearest.departureSec)}
+                          </span>
+                          <span className="type-small" style={{ color: "var(--text-3)" }}>
+                            · Platform {nearest.platformCode}
+                          </span>
+                          {extraCount > 0 && (
+                            <span className="type-small" style={{ color: "var(--text-3)" }}>
+                              · +{extraCount} more
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {nearest.kind === "active-trip-live" && (
+                      <>
+                        <div className={styles.upcomingTitleRow}>
+                          <SignalGlyph tone={nearest.tone} size={8} />
+                          <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
+                            Active trip · {nearest.originName} → {nearest.destinationName}
+                          </span>
+                        </div>
+                        <div className={styles.upcomingMetaRow}>
+                          <span className={styles.upcomingSummary}>{nearest.summary}</span>
                           {extraCount > 0 && (
                             <span className="type-small" style={{ color: "var(--text-3)" }}>
                               · +{extraCount} more

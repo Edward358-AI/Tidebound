@@ -1157,4 +1157,117 @@ describe("WebPushService", () => {
       expect(pruner.syncWatcherCount("PRUNE1")).toBe(0);
     }
   });
+
+  it("supports kind='boarding' (10 min lead before departureSec, origin terminal, /trip URL, separate dedup, shift, cancel, and persistence)", async () => {
+    const firstStopTuple = rawTrip.stopTimes[0]!;
+    const originStationId = index.platformByIndex[firstStopTuple[0]]!.stationId;
+    const originDepSec = firstStopTuple[2];
+
+    let nowMs = serviceClockToEpochSec({ serviceDate, timeSec: originDepSec - 900 }) * 1000;
+    const snapshotStore = new InMemorySnapshotStore();
+    const sent: PushNotificationPayload[] = [];
+    const dir = makePushTempDir();
+    const stateFilePath = path.join(dir, "push-state.json");
+
+    const service = new WebPushService({
+      staticData,
+      snapshotStore,
+      nowMs: () => nowMs,
+      stateFilePath,
+      vapidPublicKey: "pub-board",
+      vapidPrivateKey: "priv-board",
+      sendFn: async (_sub, raw) => {
+        sent.push(JSON.parse(raw) as PushNotificationPayload);
+      },
+    });
+
+    const sub = makeSubscription("boarding-1");
+    // Register BOTH boarding (10m) and arrival (2m, returnPath: "trip") on the same tripId -> separate dedup keys!
+    const boardingReg = service.registerAlarm({
+      subscription: sub,
+      tripId: activeTrip.tripId,
+      stationId: originStationId,
+      kind: "boarding",
+      leadMinutes: 10,
+      platformCode: "2",
+      returnPath: "trip",
+      lineId: activeTrip.lineId,
+      headsign: activeTrip.terminusStationId,
+      serviceDate,
+      arrivalSec: originDepSec,
+    });
+    const arrivalReg = service.registerAlarm({
+      subscription: sub,
+      tripId: activeTrip.tripId,
+      stationId: "POWL",
+      kind: "arrival",
+      leadMinutes: 2,
+      returnPath: "trip",
+      lineId: activeTrip.lineId,
+      headsign: activeTrip.terminusStationId,
+      serviceDate,
+      arrivalSec: powlArrSec,
+    });
+    expect(boardingReg.id).not.toBe(arrivalReg.id);
+    expect(service.alarmCount()).toBe(2);
+
+    // Persists kind, platformCode, and returnPath across restart
+    service.stop();
+    const restored = new WebPushService({
+      staticData,
+      snapshotStore,
+      nowMs: () => nowMs,
+      stateFilePath,
+      vapidPublicKey: "pub-board",
+      vapidPrivateKey: "priv-board",
+      sendFn: async (_sub, raw) => {
+        sent.push(JSON.parse(raw) as PushNotificationPayload);
+      },
+    });
+    expect(restored.alarmCount()).toBe(2);
+
+    // 15 min before origin departure: too early to fire boarding alert
+    await restored.evaluateAlarms();
+    expect(sent).toHaveLength(0);
+
+    // Advance to 9 min before origin departure (train hasn't even started running yet!) -> fires boarding alert to /trip
+    nowMs = serviceClockToEpochSec({ serviceDate, timeSec: originDepSec - 540 }) * 1000;
+    await restored.evaluateAlarms();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.title).toContain("Board in ~10 min");
+    expect(sent[0]!.body).toContain("Platform 2");
+    expect(sent[0]!.url).toBe("/trip");
+    // Arrival alarm still armed
+    expect(restored.alarmCount()).toBe(1);
+
+    // Advance to 90s before POWL arrival -> fires arrival alarm with returnPath: "trip" -> url "/trip"
+    nowMs = serviceClockToEpochSec({ serviceDate, timeSec: powlArrSec - 90 }) * 1000;
+    await restored.evaluateAlarms();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.url).toBe("/trip");
+    expect(restored.alarmCount()).toBe(0);
+
+    // Remove by kind only removes matching kind
+    restored.registerAlarm({
+      subscription: sub,
+      tripId: activeTrip.tripId,
+      stationId: originStationId,
+      kind: "boarding",
+      leadMinutes: 10,
+      serviceDate,
+      arrivalSec: originDepSec,
+    });
+    restored.registerAlarm({
+      subscription: sub,
+      tripId: activeTrip.tripId,
+      stationId: "POWL",
+      kind: "arrival",
+      leadMinutes: 2,
+      serviceDate,
+      arrivalSec: powlArrSec,
+    });
+    expect(restored.removeAlarmByTrip(sub.endpoint, activeTrip.tripId, "boarding")).toBe(true);
+    expect(restored.alarmCount()).toBe(1);
+    restored.stop();
+  });
 });

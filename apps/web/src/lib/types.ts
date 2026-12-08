@@ -211,5 +211,9 @@ export interface StopAlarm {
   cancelReason?: string;
   pushRegistrationId?: string;
   muted?: boolean;
+  /** Set when auto-armed by an active solo trip so `/` deduplicates & cleanup skips manual alarms. */
+  sourceActiveTripId?: string;
+  /** Target route when tapping a background push notification (`"trip"` for active trips). */
+  returnPath?: "map" | "trip";
   state: "ARMED" | "FIRED" | "CANCELED";
 }

@@ -271,11 +271,17 @@ export async function ensurePushSubscription(opts?: {
   return res.ok ? res.subscription : null;
 }
 
+export type PushAlarmKind = "arrival" | "boarding";
+export type PushAlarmReturnPath = "map" | "trip";
+
 export async function registerAlarmPush(
   alarm: {
     tripId: string;
     stationId: StationId;
-    leadMinutes: 1 | 2 | 5;
+    kind?: PushAlarmKind;
+    leadMinutes: 1 | 2 | 5 | 10;
+    platformCode?: string;
+    returnPath?: PushAlarmReturnPath;
     lineId: string;
     headsign: string;
     serviceDate?: string;
@@ -301,7 +307,11 @@ export async function registerAlarmPush(
   }
 }
 
-export async function unregisterAlarmPush(opts: { id?: string; tripId: string }): Promise<void> {
+export async function unregisterAlarmPush(opts: {
+  id?: string;
+  tripId: string;
+  kind?: PushAlarmKind;
+}): Promise<void> {
   try {
     if (opts.id) {
       await fetch(`${getApiBaseUrl()}/v1/push/alarms/${encodeURIComponent(opts.id)}`, {
@@ -314,7 +324,11 @@ export async function unregisterAlarmPush(opts: { id?: string; tripId: string })
     await fetch(`${getApiBaseUrl()}/v1/push/alarms`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ endpoint, tripId: opts.tripId }),
+      body: JSON.stringify({
+        endpoint,
+        tripId: opts.tripId,
+        ...(opts.kind ? { kind: opts.kind } : {}),
+      }),
     });
   } catch {
     // Best-effort cleanup when offline or backend restarted.

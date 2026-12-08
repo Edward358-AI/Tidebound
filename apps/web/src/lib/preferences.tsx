@@ -83,7 +83,10 @@ interface PreferencesContextValue {
   applyImportedSettings: (data: ExportedSettingsData) => { needsPushPermission: boolean };
   resetAllLocalData: () => void;
   stopAlarms: StopAlarm[];
-  armStopAlarm: (alarm: Omit<StopAlarm, "id" | "createdAtMs" | "state">) => void;
+  armStopAlarm: (
+    alarm: Omit<StopAlarm, "id" | "createdAtMs" | "state">,
+    opts?: { silent?: boolean },
+  ) => void;
   updateStopAlarm: (tripId: string, updater: (alarm: StopAlarm) => StopAlarm) => void;
   cancelStopAlarm: (tripId: string, opts?: { silent?: boolean }) => void;
   activeSync: ActiveSyncRecord | null;
@@ -569,10 +572,16 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setNotificationPrefsState({ ...DEFAULT_NOTIFICATION_PREFS });
     setStopAlarms([]);
     setActiveSyncState(null);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tidebound:reset-local-data"));
+    }
   }, []);
 
   const armStopAlarm = useCallback(
-    (alarmInput: Omit<StopAlarm, "id" | "createdAtMs" | "state">) => {
+    (
+      alarmInput: Omit<StopAlarm, "id" | "createdAtMs" | "state">,
+      opts?: { silent?: boolean },
+    ) => {
       setStopAlarms((prev) => {
         const filtered = prev.filter((a) => a.tripId !== alarmInput.tripId);
         const now = serverNowMs();
@@ -587,7 +596,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         writeJson(STORAGE_KEYS.stopAlarms, next);
         return next;
       });
-      showToast("Alarm set");
+      if (!opts?.silent) {
+        showToast("Alarm set");
+      }
     },
     [showToast],
   );

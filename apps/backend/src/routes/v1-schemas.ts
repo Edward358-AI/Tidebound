@@ -193,23 +193,47 @@ export const progressBodySchema = z.object({
   carPosition: z.union([carPositionSchema, z.null()]).optional(),
 });
 
-export const pushAlarmBodySchema = z.object({
-  subscription: pushSubscriptionSchema,
-  tripId: z.string().trim().min(1).max(128),
-  stationId: z.string().trim().min(1).max(16),
-  leadMinutes: z.union([z.literal(1), z.literal(2), z.literal(5)]),
-  lineId: z.string().trim().min(1).max(32).optional(),
-  headsign: z.string().trim().min(1).max(120).optional(),
-  serviceDate: z
-    .string()
-    .regex(/^\d{8}$/)
-    .optional(),
-  arrivalSec: z.number().int().nonnegative().optional(),
-});
+export const pushAlarmKindSchema = z.enum(["arrival", "boarding"]);
+export const pushAlarmReturnPathSchema = z.enum(["map", "trip"]);
+
+export const pushAlarmBodySchema = z
+  .object({
+    subscription: pushSubscriptionSchema,
+    tripId: z.string().trim().min(1).max(128),
+    stationId: z.string().trim().min(1).max(16),
+    kind: pushAlarmKindSchema.default("arrival"),
+    leadMinutes: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10)]),
+    platformCode: z.string().trim().min(1).max(16).optional(),
+    returnPath: pushAlarmReturnPathSchema.optional(),
+    lineId: z.string().trim().min(1).max(32).optional(),
+    headsign: z.string().trim().min(1).max(120).optional(),
+    serviceDate: z
+      .string()
+      .regex(/^\d{8}$/)
+      .optional(),
+    arrivalSec: z.number().int().nonnegative().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.kind === "boarding" && data.leadMinutes !== 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["leadMinutes"],
+        message: 'leadMinutes must be 10 when kind is "boarding"',
+      });
+    }
+    if (data.kind === "arrival" && data.leadMinutes === 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["leadMinutes"],
+        message: 'leadMinutes must be 1, 2, or 5 when kind is "arrival"',
+      });
+    }
+  });
 
 export const pushAlarmDeleteBodySchema = z.object({
   endpoint: z.string().trim().min(1).max(2048),
   tripId: z.string().trim().min(1).max(128),
+  kind: pushAlarmKindSchema.optional(),
 });
 
 export const pushSyncBodySchema = z.object({

@@ -9,8 +9,9 @@ import {
   type TripLeg,
 } from "@tidebound/bart-math";
 import { ERROR_COPY } from "@tidebound/bart-ui";
-import { ArrowUpDown, ChevronDown, Clock, X } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { ArrowUpDown, ChevronDown, ChevronRight, Clock, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { ItineraryCard } from "@/components/transit/ItineraryCard";
@@ -18,20 +19,26 @@ import { StopAlarmCard } from "@/components/transit/StopAlarmCard";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Button, IconButton } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { StationPicker } from "@/components/ui/StationPicker";
+import { useActiveTrip } from "@/lib/active-trip";
 import { ApiError, fetchTrips, isOfflineError } from "@/lib/api";
 import { FARE_CATEGORIES, getStationName, stationById } from "@/lib/bart-static";
-import { formatClockTime, formatOfflineEstimateNote } from "@/lib/format";
+import { formatClockTime, formatOfflineEstimateNote, formatShareCode } from "@/lib/format";
 import { useLiveData, useLiveTrainDetail } from "@/lib/live-data";
 import { loadOfflineEngine } from "@/lib/offline-loader";
-import { readStoredOverlay, resolveOfflineOverlay } from "@/lib/offline-store";
+import {
+  readStoredOverlay,
+  readStoredSyncSession,
+  resolveOfflineOverlay,
+} from "@/lib/offline-store";
 import {
   readSpaSlice,
   resolvePlanInitialState,
   subscribeSpaStateReset,
   writeSpaSlice,
 } from "@/lib/page-state";
-import { useClockNowMs, usePreferences } from "@/lib/preferences";
+import { useActiveSync, useClockNowMs, usePreferences } from "@/lib/preferences";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import { serverNowMs } from "@/lib/server-clock";
 import type { ItineraryWithWarnings, TrackedTrain } from "@/lib/types";
@@ -70,9 +77,24 @@ const MODE_OPTIONS = [
   { value: "arrive", label: "Arrive by" },
 ] as const;
 
+function formatGtfsDateLabel(serviceDate: string): string {
+  if (!/^\d{8}$/.test(serviceDate)) return serviceDate;
+  const year = Number(serviceDate.slice(0, 4));
+  const month = Number(serviceDate.slice(4, 6));
+  const day = Number(serviceDate.slice(6, 8));
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
 export function PlanView() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { fareCategory, setFareCategory } = usePreferences();
+  const activeSync = useActiveSync();
+  const { activeTrip, hasActiveSoloTrip, startTrip } = useActiveTrip();
   const { alerts, reportSnapshot, setOffline, storedOverlay } = useLiveData();
   const alertsRef = useRef(alerts);
   alertsRef.current = alerts;
@@ -394,8 +416,19 @@ export function PlanView() {
           ? "Senior"
           : "START";
 
-  const currentNowSec =
-    !SAMPLE_DATA_ONLY && nowMs > 0 ? toServiceClock(new Date(nowMs)).timeSec : MOCK_NOW_SEC;
+  const currentClock =
+    !SAMPLE_DATA_ONLY && nowMs > 0
+      ? toServiceClock(new Date(nowMs))
+      : { serviceDate: "20261202", timeSec: MOCK_NOW_SEC };
+  const currentNowSec = currentClock.timeSec;
+  const currentServiceDate = currentClock.serviceDate;
+
+  const activeSyncBlocking = (() => {
+    if (!activeSync) return null;
+    const stored = readStoredSyncSession(activeSync.code);
+    if (stored?.status === "COMPLETED") return null;
+    return activeSync;
+  })();
 
   const fallbackAlarmTrain: TrackedTrain | null = alarmLeg
     ? {
@@ -567,6 +600,32 @@ export function PlanView() {
 
   return (
     <div className={`container ${styles.page}`}>
+      {hasActiveSoloTrip && activeTrip && (
+        <Link href="/trip" className={styles.activeTripBanner}>
+          <span className={styles.activeTripBannerLeft}>
+            <SignalGlyph
+              tone={
+                activeTrip.planStatus === "NO_SERVICE_REMAINING" ||
+                activeTrip.planStatus === "BROKEN"
+                  ? "critical"
+                  : activeTrip.planStatus === "ADJUSTED"
+                    ? "attention"
+                    : "fine"
+              }
+              size={8}
+            />
+            <span className="type-small-strong">
+              Active trip in progress · {getStationName(activeTrip.originStationId)} →{" "}
+              {getStationName(activeTrip.destinationStationId)}
+            </span>
+          </span>
+          <span className={styles.activeTripBannerAction}>
+            <span className="type-small-strong">Open</span>
+            <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        </Link>
+      )}
+
       <h1 className={`type-title ${styles.pageHeading}`}>Plan a trip</h1>
 
       {/* Mobile route header — stacked From/To connector rail with inline swap and Edit sheet */}
@@ -675,14 +734,40 @@ export function PlanView() {
                   {formatOfflineEstimateNote(offlineEstimate.mode, offlineEstimate.ageMs, "Trips")}
                 </p>
               )}
-              {itineraries.map((itinerary, idx) => (
-                <ItineraryCard
-                  key={itinerary.id}
-                  itinerary={itinerary}
-                  defaultExpanded={idx === 0}
-                  onSetStopAlarm={(leg) => setAlarmLeg(leg)}
-                />
-              ))}
+              {itineraries.map((itinerary, idx) => {
+                let startDisabledReason: string | null = null;
+                let startBlockedHref: string | null = null;
+                let startBlockedLinkLabel: string | null = null;
+                if (activeSyncBlocking) {
+                  startDisabledReason = `Finish or leave your active Train Sync (${formatShareCode(activeSyncBlocking.code)}) before starting a solo trip.`;
+                  startBlockedHref = `/sync/${activeSyncBlocking.code}`;
+                  startBlockedLinkLabel = "Open sync";
+                } else if (
+                  !SAMPLE_DATA_ONLY &&
+                  itinerary.serviceDate &&
+                  itinerary.serviceDate !== currentServiceDate
+                ) {
+                  startDisabledReason = `Available on ${formatGtfsDateLabel(itinerary.serviceDate)} — live tracking runs on today's trains`;
+                } else if (!SAMPLE_DATA_ONLY && currentNowSec > itinerary.departureSec + 600) {
+                  startDisabledReason = "Train already departed";
+                }
+
+                return (
+                  <ItineraryCard
+                    key={itinerary.id}
+                    itinerary={itinerary}
+                    defaultExpanded={idx === 0}
+                    onSetStopAlarm={(leg) => setAlarmLeg(leg)}
+                    onStartTrip={() => {
+                      startTrip(itinerary, fareCategory);
+                      router.push("/trip");
+                    }}
+                    startTripDisabledReason={startDisabledReason}
+                    startTripBlockedHref={startBlockedHref}
+                    startTripBlockedLinkLabel={startBlockedLinkLabel}
+                  />
+                );
+              })}
 
               <div className={styles.laterWrap}>
                 <Button

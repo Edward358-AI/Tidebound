@@ -1,5 +1,11 @@
 import type { StationId } from "@tidebound/bart-data";
-import { BOARDING_LEAD_SEC, TRANSFER_LEAD_SEC } from "@tidebound/bart-math";
+import {
+  BOARDING_LEAD_SEC,
+  TRANSFER_LEAD_SEC,
+  type ActiveTripPlanStatus,
+  type ActiveTripSession,
+  type RiderLegStatus,
+} from "@tidebound/bart-math";
 
 import { formatActiveSyncSummary, type ActiveSyncSummaryTone } from "./home-dashboard";
 import { buildFollowTrainMapHref } from "./map-url";
@@ -78,8 +84,54 @@ export interface SyncRoomAlertItem {
   href: string;
 }
 
+export interface ActiveTripBoardingAlertItem {
+  kind: "active-trip-boarding";
+  id: string;
+  tripId: string;
+  stationId: StationId;
+  stationName: string;
+  platformCode: string;
+  ringSec: number;
+  departureSec: number;
+  href: string;
+}
+
+export interface ActiveTripTransferAlertItem {
+  kind: "active-trip-transfer";
+  id: string;
+  legIndex: number;
+  stationId: StationId;
+  stationName: string;
+  platformCode: string;
+  ringSec: number;
+  departureSec: number;
+  href: string;
+}
+
+export interface ActiveTripLiveAlertItem {
+  kind: "active-trip-live";
+  id: string;
+  originStationId: StationId;
+  destinationStationId: StationId;
+  originName: string;
+  destinationName: string;
+  planStatus: ActiveTripPlanStatus;
+  progress: RiderLegStatus;
+  tone: ActiveSyncSummaryTone;
+  summary: string;
+  urgent: boolean;
+  ringSec: number | null;
+  href: string;
+}
+
 export type UpcomingAlertItem =
-  StopAlarmAlertItem | SyncBoardingAlertItem | SyncTransferAlertItem | SyncRoomAlertItem;
+  | StopAlarmAlertItem
+  | SyncBoardingAlertItem
+  | SyncTransferAlertItem
+  | SyncRoomAlertItem
+  | ActiveTripBoardingAlertItem
+  | ActiveTripTransferAlertItem
+  | ActiveTripLiveAlertItem;
 
 function overrideStorageKey(code: string): string {
   return `tidebound.syncAlertOverrides.${code.trim().toUpperCase()}`;
@@ -174,19 +226,78 @@ export function resolveEffectiveSyncCategories(
   };
 }
 
+function formatActiveTripSummary(
+  trip: ActiveTripSession,
+  getStationName: (id: StationId) => string,
+): { tone: ActiveSyncSummaryTone; summary: string; urgent: boolean } {
+  const destName = getStationName(trip.destinationStationId);
+  if (trip.planStatus === "NO_SERVICE_REMAINING" || trip.planStatus === "BROKEN") {
+    return {
+      tone: "critical",
+      summary: trip.lastChangeSummary ?? `Trip to ${destName} needs attention`,
+      urgent: true,
+    };
+  }
+  if (trip.progress === "MISSED_STOP") {
+    return {
+      tone: "critical",
+      summary: trip.missedStopRecovery
+        ? `Missed stop · exit at ${getStationName(trip.missedStopRecovery.overshootStationId)}`
+        : `Missed stop · return to ${destName}`,
+      urgent: true,
+    };
+  }
+  if (trip.progress === "ASSUMED_MISSED") {
+    return {
+      tone: "attention",
+      summary: "Did you miss your train? Next train ready",
+      urgent: true,
+    };
+  }
+  if (trip.progress === "BOARDED" || trip.progress === "ARRIVAL_PROMPT") {
+    const nextName = trip.liveTrainStatus
+      ? getStationName(trip.liveTrainStatus.nextStationId)
+      : destName;
+    return {
+      tone: trip.planStatus === "ADJUSTED" ? "attention" : "fine",
+      summary:
+        trip.progress === "ARRIVAL_PROMPT"
+          ? `Approaching ${destName}`
+          : `On board · next ${nextName}`,
+      urgent: false,
+    };
+  }
+  const activeLeg = trip.itinerary.legs[trip.activeLegIndex];
+  const originName = getStationName(activeLeg?.originStationId ?? trip.originStationId);
+  return {
+    tone: trip.planStatus === "ADJUSTED" ? "attention" : "fine",
+    summary:
+      trip.lastChangeSummary ??
+      (activeLeg
+        ? `Board at ${originName} · Platform ${activeLeg.originPlatformCode}`
+        : `Trip to ${destName}`),
+    urgent: false,
+  };
+}
+
 export function buildUpcomingAlerts(opts: {
   stopAlarms: readonly StopAlarm[];
   activeSync: ActiveSyncRecord | null;
   syncSession: SyncSession | null;
+  activeTrip?: ActiveTripSession | null;
   myRiderId: string | null;
   nowSec: number | null;
   syncOverrides?: SyncAlertOverrides;
   getStationName: (id: StationId) => string;
 }): UpcomingAlertItem[] {
   const items: UpcomingAlertItem[] = [];
+  const runningTrip =
+    opts.activeTrip && opts.activeTrip.planStatus !== "COMPLETED" ? opts.activeTrip : null;
 
   for (const alarm of opts.stopAlarms) {
     if (alarm.state !== "ARMED" && alarm.state !== "FIRED") continue;
+    // Suppress auto-managed active-trip exit alarms on / and /notifications (one clean card per journey)
+    if (runningTrip && alarm.sourceActiveTripId === runningTrip.id) continue;
     items.push({
       kind: "stop-alarm",
       id: `stop-alarm:${alarm.id}`,
@@ -202,7 +313,67 @@ export function buildUpcomingAlerts(opts: {
       muted: Boolean(alarm.muted),
       pushRegistered: Boolean(alarm.pushRegistrationId),
       ringSec: alarm.alarmSec,
-      href: buildFollowTrainMapHref(alarm.tripId),
+      href: alarm.returnPath === "trip" ? "/trip" : buildFollowTrainMapHref(alarm.tripId),
+    });
+  }
+
+  if (runningTrip) {
+    const legs = runningTrip.itinerary.legs;
+    const legIdx = Math.min(Math.max(0, runningTrip.activeLegIndex), Math.max(0, legs.length - 1));
+    const isAboard =
+      runningTrip.progress === "BOARDED" || runningTrip.progress === "ARRIVAL_PROMPT";
+    const isDone =
+      runningTrip.progress === "ARRIVED" ||
+      runningTrip.progress === "LIKELY_ARRIVED" ||
+      runningTrip.progress === "MISSED_STOP";
+
+    if (!isDone && legs.length > 0 && runningTrip.planStatus !== "NO_SERVICE_REMAINING") {
+      const startIdx = isAboard ? legIdx + 1 : legIdx;
+      for (let i = startIdx; i < legs.length; i++) {
+        const leg = legs[i]!;
+        if (i === 0) {
+          items.push({
+            kind: "active-trip-boarding",
+            id: `active-trip-boarding:${runningTrip.id}`,
+            tripId: leg.tripId,
+            stationId: leg.originStationId,
+            stationName: opts.getStationName(leg.originStationId),
+            platformCode: leg.originPlatformCode,
+            ringSec: leg.departureSec - BOARDING_LEAD_SEC,
+            departureSec: leg.departureSec,
+            href: "/trip",
+          });
+        } else {
+          items.push({
+            kind: "active-trip-transfer",
+            id: `active-trip-transfer:${runningTrip.id}:${i}`,
+            legIndex: i,
+            stationId: leg.originStationId,
+            stationName: opts.getStationName(leg.originStationId),
+            platformCode: leg.originPlatformCode,
+            ringSec: leg.departureSec - TRANSFER_LEAD_SEC,
+            departureSec: leg.departureSec,
+            href: "/trip",
+          });
+        }
+      }
+    }
+
+    const formatted = formatActiveTripSummary(runningTrip, opts.getStationName);
+    items.push({
+      kind: "active-trip-live",
+      id: `active-trip-live:${runningTrip.id}`,
+      originStationId: runningTrip.originStationId,
+      destinationStationId: runningTrip.destinationStationId,
+      originName: opts.getStationName(runningTrip.originStationId),
+      destinationName: opts.getStationName(runningTrip.destinationStationId),
+      planStatus: runningTrip.planStatus,
+      progress: runningTrip.progress,
+      tone: formatted.tone,
+      summary: formatted.summary,
+      urgent: formatted.urgent,
+      ringSec: null,
+      href: "/trip",
     });
   }
 
@@ -303,7 +474,7 @@ export function buildUpcomingAlerts(opts: {
 
 function itemUrgencyRank(item: UpcomingAlertItem): number {
   if (item.kind === "stop-alarm" && item.state === "FIRED") return 0;
-  if (item.kind === "sync-room" && item.urgent) return 1;
+  if ((item.kind === "sync-room" || item.kind === "active-trip-live") && item.urgent) return 1;
   if (item.ringSec !== null) return 2;
   return 3;
 }

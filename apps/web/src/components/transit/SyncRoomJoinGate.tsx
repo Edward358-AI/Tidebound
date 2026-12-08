@@ -2,6 +2,7 @@
 
 import type { StationId } from "@tidebound/bart-data";
 import type { SyncAvailabilityResult } from "@tidebound/bart-math";
+import Link from "next/link";
 import type { FormEvent } from "react";
 
 import styles from "@/components/pages/SyncRoomView.module.css";
@@ -19,6 +20,7 @@ export interface SyncRoomJoinGateProps {
   joinError: string | null;
   joinBusy: boolean;
   joinAvailability: SyncAvailabilityResult | null;
+  blockedByActiveTrip?: boolean;
   onSelectOrigin: (stationId: StationId) => void;
   onChangeName: (name: string) => void;
   onSubmit: (e: FormEvent) => void;
@@ -36,6 +38,7 @@ export function SyncRoomJoinGate({
   joinError,
   joinBusy,
   joinAvailability,
+  blockedByActiveTrip = false,
   onSelectOrigin,
   onChangeName,
   onSubmit,
@@ -59,12 +62,21 @@ export function SyncRoomJoinGate({
             {joinError}
           </p>
         )}
+        {blockedByActiveTrip && (
+          <p className="type-small" style={{ color: "var(--signal-attention)" }} role="status">
+            End your active trip before starting or joining a Train Sync.{" "}
+            <Link href="/trip" className="type-small-strong hairline-link">
+              Open active trip
+            </Link>
+          </p>
+        )}
         <div className={styles.rightActions}>
           <Button
             type="submit"
             variant="primary"
             mobileLarge
             disabled={
+              blockedByActiveTrip ||
               joinBusy ||
               session.isLocked ||
               session.riders.length >= 4 ||

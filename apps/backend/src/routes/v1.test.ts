@@ -672,6 +672,87 @@ describe("REST /v1 routes", () => {
       expect(delAlarmRes.status).toBe(200);
       expect(pushService.alarmCount()).toBe(0);
 
+      // Boarding push alarm (kind: "boarding", leadMinutes: 10, platformCode, returnPath: "trip")
+      const badBoardingRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subscription,
+          tripId: "trip-push-2",
+          stationId: "EMBR",
+          kind: "boarding",
+          leadMinutes: 2,
+        }),
+      });
+      expect(badBoardingRes.status).toBe(400);
+
+      const badArrivalLeadRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subscription,
+          tripId: "trip-push-2",
+          stationId: "EMBR",
+          kind: "arrival",
+          leadMinutes: 10,
+        }),
+      });
+      expect(badArrivalLeadRes.status).toBe(400);
+
+      const boardingRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subscription,
+          tripId: "trip-push-2",
+          stationId: "EMBR",
+          kind: "boarding",
+          leadMinutes: 10,
+          platformCode: "1",
+          returnPath: "trip",
+          lineId: "yellow",
+          headsign: "SFO",
+        }),
+      });
+      expect(boardingRes.status).toBe(201);
+      const arrivalSameTripRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subscription,
+          tripId: "trip-push-2",
+          stationId: "POWL",
+          kind: "arrival",
+          leadMinutes: 2,
+          returnPath: "trip",
+        }),
+      });
+      expect(arrivalSameTripRes.status).toBe(201);
+      expect(pushService.alarmCount()).toBe(2);
+
+      const delBoardingRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          endpoint: subscription.endpoint,
+          tripId: "trip-push-2",
+          kind: "boarding",
+        }),
+      });
+      expect(delBoardingRes.status).toBe(200);
+      expect(pushService.alarmCount()).toBe(1);
+
+      const delRemainingRes = await fetch(`${baseUrl}/v1/push/alarms`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          endpoint: subscription.endpoint,
+          tripId: "trip-push-2",
+        }),
+      });
+      expect(delRemainingRes.status).toBe(200);
+      expect(pushService.alarmCount()).toBe(0);
+
       // Create a sync session, register a watcher, plan it, and verify push delivery
       const createSyncRes = await fetch(`${baseUrl}/v1/sync`, {
         method: "POST",

@@ -26,12 +26,20 @@ export interface ItineraryCardProps {
   itinerary: ItineraryWithWarnings;
   defaultExpanded?: boolean;
   onSetStopAlarm?: (leg: TripLeg) => void;
+  onStartTrip?: () => void;
+  startTripDisabledReason?: string | null;
+  startTripBlockedHref?: string | null;
+  startTripBlockedLinkLabel?: string | null;
 }
 
 export function ItineraryCard({
   itinerary,
   defaultExpanded = false,
   onSetStopAlarm,
+  onStartTrip,
+  startTripDisabledReason,
+  startTripBlockedHref,
+  startTripBlockedLinkLabel,
 }: ItineraryCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [faresOpen, setFaresOpen] = useState(false);
@@ -326,15 +334,39 @@ export function ItineraryCard({
             })}
           </div>
 
-          {/* Other fares disclosure */}
+          {/* Start trip + Other fares disclosure */}
           <div className={styles.faresFooter}>
-            <Button
-              variant="quiet"
-              className={styles.faresToggle}
-              onClick={() => setFaresOpen((v) => !v)}
-            >
-              {faresOpen ? "Hide other fares" : "Other fares"}
-            </Button>
+            <div className={styles.footerActionRow}>
+              {onStartTrip && (
+                <Button
+                  variant="primary"
+                  disabled={Boolean(startTripDisabledReason)}
+                  onClick={onStartTrip}
+                >
+                  Start trip
+                </Button>
+              )}
+              <Button
+                variant="quiet"
+                className={styles.faresToggle}
+                onClick={() => setFaresOpen((v) => !v)}
+              >
+                {faresOpen ? "Hide other fares" : "Other fares"}
+              </Button>
+            </div>
+            {startTripDisabledReason && (
+              <p className={`type-small ${styles.startDisabledNote}`}>
+                {startTripDisabledReason}
+                {startTripBlockedHref && (
+                  <>
+                    {" "}
+                    <Link href={startTripBlockedHref} className="type-small-strong hairline-link">
+                      {startTripBlockedLinkLabel ?? "Open"}
+                    </Link>
+                  </>
+                )}
+              </p>
+            )}
 
             {faresOpen && (
               <dl className={styles.faresGrid}>

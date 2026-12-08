@@ -68,7 +68,10 @@ export function createPushRouter(ctx: V1Context): Router {
         subscription: parsed.data.subscription,
         tripId: parsed.data.tripId,
         stationId,
+        kind: parsed.data.kind,
         leadMinutes: parsed.data.leadMinutes,
+        platformCode: parsed.data.platformCode,
+        returnPath: parsed.data.returnPath,
         lineId: parsed.data.lineId,
         headsign: parsed.data.headsign,
         serviceDate: parsed.data.serviceDate,
@@ -99,7 +102,11 @@ export function createPushRouter(ctx: V1Context): Router {
       return;
     }
     const removed =
-      deps.pushService?.removeAlarmByTrip(parsed.data.endpoint, parsed.data.tripId) ?? false;
+      deps.pushService?.removeAlarmByTrip(
+        parsed.data.endpoint,
+        parsed.data.tripId,
+        parsed.data.kind,
+      ) ?? false;
     res.json({ removed });
   });
 

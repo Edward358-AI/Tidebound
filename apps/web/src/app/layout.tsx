@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { PersistentMapProvider } from "@/components/shell/PersistentMapHost";
 import { ServiceWorkerRegistrar } from "@/components/shell/ServiceWorkerRegistrar";
 import { WebAnalytics } from "@/components/shell/WebAnalytics";
+import { ActiveTripProvider } from "@/lib/active-trip";
 import { LiveDataProvider } from "@/lib/live-data";
 import { PreferencesProvider } from "@/lib/preferences";
 import { getSiteUrl } from "@/lib/seo";
@@ -105,7 +106,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <PreferencesProvider>
           <LiveDataProvider>
-            <PersistentMapProvider>{children}</PersistentMapProvider>
+            <ActiveTripProvider>
+              <PersistentMapProvider>{children}</PersistentMapProvider>
+            </ActiveTripProvider>
           </LiveDataProvider>
         </PreferencesProvider>
         <ServiceWorkerRegistrar />

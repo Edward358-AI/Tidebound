@@ -292,11 +292,25 @@
 
 .faresFooter {
   border-top: 1px solid var(--border);
-  padding-top: 8px;
+  padding-top: 10px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+
+.footerActionRow {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.startDisabledNote {
+  color: var(--text-2);
+  margin: 0;
 }
 
 .faresToggle {

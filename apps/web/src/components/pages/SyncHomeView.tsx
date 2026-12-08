@@ -14,6 +14,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { TextInput } from "@/components/ui/TextInput";
+import { useActiveTrip } from "@/lib/active-trip";
 import {
   ApiError,
   createSyncSession,
@@ -57,6 +58,7 @@ export function SyncHomeView() {
   const router = useRouter();
   const { hydrated, setActiveSync, clearActiveSync, showToast } = usePreferences();
   const activeSync = useActiveSync();
+  const { hasActiveSoloTrip } = useActiveTrip();
   const activeSyncRef = useRef(activeSync);
   activeSyncRef.current = activeSync;
   const [mobileTab, setMobileTab] = useState<"start" | "join">("start");
@@ -239,6 +241,7 @@ export function SyncHomeView() {
 
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasActiveSoloTrip) return;
     if (!startOrigin) {
       setStartError("Pick your starting station.");
       return;
@@ -290,6 +293,7 @@ export function SyncHomeView() {
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasActiveSoloTrip) return;
     if (!codeValid) {
       setJoinError("Enter a six-character sync code.");
       return;
@@ -358,6 +362,24 @@ export function SyncHomeView() {
           when delays happen.
         </p>
       </header>
+
+      {hasActiveSoloTrip && (
+        <section className={styles.resumeBanner} role="status" aria-label="Active trip notice">
+          <div className={styles.resumeMeta}>
+            <div className={styles.resumeTitleRow}>
+              <SignalGlyph tone="attention" size={9} />
+              <span className="type-small-strong">
+                End your active trip before starting or joining a Train Sync.
+              </span>
+            </div>
+          </div>
+          <div className={styles.resumeActions}>
+            <ButtonLink href="/trip" variant="primary">
+              Open active trip
+            </ButtonLink>
+          </div>
+        </section>
+      )}
 
       {activeSync && !startBusy && !joinBusy && (
         <section className={styles.resumeBanner} aria-label="Active sync">
@@ -641,6 +663,7 @@ export function SyncHomeView() {
               variant="primary"
               mobileLarge
               disabled={
+                hasActiveSoloTrip ||
                 startBusy ||
                 sameStartStations ||
                 (startAvailability !== null && !startAvailability.canProceed)
@@ -715,6 +738,7 @@ export function SyncHomeView() {
               variant={codeValid ? "primary" : "secondary"}
               mobileLarge
               disabled={
+                hasActiveSoloTrip ||
                 joinBusy ||
                 previewStatus === "not-found" ||
                 (previewSession !== null &&

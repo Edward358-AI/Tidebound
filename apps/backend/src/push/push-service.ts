@@ -5,6 +5,7 @@ import {
   deriveUpcomingStops,
   formatServiceTime,
   getTransitIndex,
+  resolveTripSchedule,
   toServiceClock,
   type BartStaticData,
   type SyncBreakReason,
@@ -169,11 +170,17 @@ export type PushSyncEvent =
       changeSummary?: string;
     };
 
+export type PushAlarmKind = "arrival" | "boarding";
+export type PushAlarmReturnPath = "map" | "trip";
+
 export interface RegisterAlarmInput {
   subscription: PushSubscriptionData;
   tripId: string;
   stationId: string;
-  leadMinutes: 1 | 2 | 5;
+  kind?: PushAlarmKind;
+  leadMinutes: 1 | 2 | 5 | 10;
+  platformCode?: string;
+  returnPath?: PushAlarmReturnPath;
   lineId?: string;
   headsign?: string;
   serviceDate?: string;
@@ -199,7 +206,10 @@ interface AlarmRegistration {
   subscription: PushSubscriptionData;
   tripId: string;
   stationId: string;
-  leadMinutes: 1 | 2 | 5;
+  kind: PushAlarmKind;
+  leadMinutes: 1 | 2 | 5 | 10;
+  platformCode?: string;
+  returnPath?: PushAlarmReturnPath;
   lineId: string;
   headsign: string;
   serviceDate: string;
@@ -451,6 +461,11 @@ export class WebPushService {
         const a = raw as Record<string, unknown>;
         const subResult = pushSubscriptionSchema.safeParse(a.subscription);
         if (!subResult.success) continue;
+        const kind: PushAlarmKind = a.kind === "boarding" ? "boarding" : "arrival";
+        const validLead =
+          kind === "boarding"
+            ? a.leadMinutes === 10
+            : a.leadMinutes === 1 || a.leadMinutes === 2 || a.leadMinutes === 5;
         if (
           typeof a.id !== "string" ||
           !a.id ||
@@ -460,19 +475,26 @@ export class WebPushService {
           !a.stationId ||
           typeof a.serviceDate !== "string" ||
           !a.serviceDate ||
-          (a.leadMinutes !== 1 && a.leadMinutes !== 2 && a.leadMinutes !== 5) ||
+          !validLead ||
           typeof a.expiresAtMs !== "number" ||
           !Number.isFinite(a.expiresAtMs) ||
           a.expiresAtMs <= now
         ) {
           continue;
         }
+        const returnPath: PushAlarmReturnPath | undefined =
+          a.returnPath === "trip" || a.returnPath === "map" ? a.returnPath : undefined;
         this.alarms.set(a.id, {
           id: a.id,
           subscription: subResult.data,
           tripId: a.tripId,
           stationId: a.stationId,
-          leadMinutes: a.leadMinutes,
+          kind,
+          leadMinutes: a.leadMinutes as 1 | 2 | 5 | 10,
+          ...(typeof a.platformCode === "string" && a.platformCode
+            ? { platformCode: a.platformCode }
+            : {}),
+          ...(returnPath ? { returnPath } : {}),
           lineId: typeof a.lineId === "string" ? a.lineId : "",
           headsign: typeof a.headsign === "string" ? a.headsign : "destination",
           serviceDate: a.serviceDate,
@@ -558,15 +580,19 @@ export class WebPushService {
   registerAlarm(input: RegisterAlarmInput): { id: string; expiresAtMs: number } {
     const now = this.nowMs();
     this.pruneExpired(now);
+    const kind: PushAlarmKind = input.kind ?? "arrival";
 
     for (const existing of this.alarms.values()) {
       if (
         existing.subscription.endpoint === input.subscription.endpoint &&
-        existing.tripId === input.tripId
+        existing.tripId === input.tripId &&
+        existing.kind === kind
       ) {
         existing.subscription = input.subscription;
         existing.stationId = input.stationId;
         existing.leadMinutes = input.leadMinutes;
+        existing.platformCode = input.platformCode ?? existing.platformCode;
+        existing.returnPath = input.returnPath ?? existing.returnPath;
         existing.lineId = input.lineId ?? existing.lineId;
         existing.headsign = input.headsign ?? existing.headsign;
         existing.serviceDate = input.serviceDate ?? toServiceClock(new Date(now)).serviceDate;
@@ -592,7 +618,10 @@ export class WebPushService {
       subscription: input.subscription,
       tripId: input.tripId,
       stationId: input.stationId,
+      kind,
       leadMinutes: input.leadMinutes,
+      ...(input.platformCode ? { platformCode: input.platformCode } : {}),
+      ...(input.returnPath ? { returnPath: input.returnPath } : {}),
       lineId: input.lineId ?? "",
       headsign: input.headsign ?? "destination",
       serviceDate,
@@ -614,10 +643,14 @@ export class WebPushService {
     return removed;
   }
 
-  removeAlarmByTrip(endpoint: string, tripId: string): boolean {
+  removeAlarmByTrip(endpoint: string, tripId: string, kind?: PushAlarmKind): boolean {
     let removed = false;
     for (const [id, reg] of this.alarms.entries()) {
-      if (reg.subscription.endpoint === endpoint && reg.tripId === tripId) {
+      if (
+        reg.subscription.endpoint === endpoint &&
+        reg.tripId === tripId &&
+        (kind === undefined || reg.kind === kind)
+      ) {
         this.alarms.delete(id);
         removed = true;
       }
@@ -755,15 +788,154 @@ export class WebPushService {
         mutated = true;
         continue;
       }
+      if (reg.serviceDate > clock.serviceDate) {
+        continue;
+      }
 
       const stationName = this.index.stationById.get(reg.stationId)?.name ?? reg.stationId;
+      const isBoarding = reg.kind === "boarding";
+      const clickUrl =
+        isBoarding || reg.returnPath === "trip"
+          ? "/trip"
+          : `/map?train=${encodeURIComponent(reg.tripId)}`;
+      const cancelUrl = isBoarding || reg.returnPath === "trip" ? "/trip" : "/map";
+      const tag = isBoarding ? `tidebound-boarding-${reg.tripId}` : `tidebound-alarm-${reg.tripId}`;
+      const tripOverlay = snapshot.overlay.trips[reg.tripId];
+
+      if (isBoarding) {
+        const staticTrip = this.index.tripById.get(reg.tripId);
+        if (!staticTrip) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          if (reg.sawActiveTrip || tripOverlay?.canceled) {
+            sends.push(
+              this.deliverSafely(
+                reg.subscription,
+                {
+                  title: `Boarding alert canceled for ${stationName}`,
+                  body: "Your train was canceled or is no longer active.",
+                  url: cancelUrl,
+                  tag,
+                  kind: "stop-alarm",
+                },
+                { TTL: 120, urgency: "high" },
+              ),
+            );
+          }
+          continue;
+        }
+        const resolved = resolveTripSchedule(staticTrip, this.index, snapshot.overlay, reg.serviceDate);
+        if (resolved.canceled) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          sends.push(
+            this.deliverSafely(
+              reg.subscription,
+              {
+                title: `Boarding alert canceled for ${stationName}`,
+                body: "Your train was canceled or is no longer active.",
+                url: cancelUrl,
+                tag,
+                kind: "stop-alarm",
+              },
+              { TTL: 120, urgency: "high" },
+            ),
+          );
+          continue;
+        }
+        if (!reg.sawActiveTrip) {
+          reg.sawActiveTrip = true;
+          mutated = true;
+        }
+        const match = resolved.stops.find((s) => s.stationId === reg.stationId);
+        if (!match) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          continue;
+        }
+        if (match.skipped) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          sends.push(
+            this.deliverSafely(
+              reg.subscription,
+              {
+                title: `Train skipping ${stationName}`,
+                body: `Your train will skip ${stationName}.`,
+                url: clickUrl,
+                tag,
+                kind: "stop-alarm",
+              },
+              { TTL: 120, urgency: "high" },
+            ),
+          );
+          continue;
+        }
+        const targetSec = match.departureSec ?? match.arrivalSec;
+        if (clock.timeSec > targetSec + 120) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          continue;
+        }
+        const alarmSec = targetSec - reg.leadMinutes * 60;
+        if (alarmSec <= clock.timeSec) {
+          this.alarms.delete(reg.id);
+          mutated = true;
+          const plat = reg.platformCode ?? match.platformCode;
+          sends.push(
+            this.deliverSafely(
+              reg.subscription,
+              {
+                title: `Board in ~${reg.leadMinutes} min · ${stationName}`,
+                body: `${plat ? `Platform ${plat} · ` : ""}toward ${reg.headsign} (${formatClockTime12h(targetSec)})`,
+                url: clickUrl,
+                tag,
+                kind: "stop-alarm",
+              },
+              { TTL: 120, urgency: "high" },
+            ),
+          );
+          continue;
+        }
+        if (reg.lastArrivalSec === null) {
+          reg.lastArrivalSec = targetSec;
+          reg.lastMovedNotifiedSec = targetSec;
+          mutated = true;
+        } else {
+          if (reg.lastArrivalSec !== targetSec) {
+            reg.lastArrivalSec = targetSec;
+            mutated = true;
+          }
+          if (
+            reg.lastMovedNotifiedSec !== null &&
+            Math.abs(targetSec - reg.lastMovedNotifiedSec) >= 180
+          ) {
+            reg.lastMovedNotifiedSec = targetSec;
+            mutated = true;
+            sends.push(
+              this.deliverSafely(
+                reg.subscription,
+                {
+                  title: "Boarding time shifted",
+                  body: `${stationName} departure moved to ${formatClockTime12h(targetSec)}.`,
+                  url: clickUrl,
+                  tag,
+                  kind: "stop-alarm",
+                },
+                { TTL: 180, urgency: "normal" },
+              ),
+            );
+          }
+        }
+        continue;
+      }
+
       const stops = deriveUpcomingStops(
         this.staticData,
         snapshot.overlay,
         reg.tripId,
         new Date(now),
       );
-      const tripOverlay = snapshot.overlay.trips[reg.tripId];
 
       if (!stops || stops.length === 0) {
         if (reg.sawActiveTrip || tripOverlay?.canceled) {
@@ -775,8 +947,8 @@ export class WebPushService {
               {
                 title: `Stop alarm canceled for ${stationName}`,
                 body: "Train canceled or no longer active.",
-                url: "/map",
-                tag: `tidebound-alarm-${reg.tripId}`,
+                url: cancelUrl,
+                tag,
                 kind: "stop-alarm",
               },
               { TTL: 120, urgency: "high" },
@@ -806,8 +978,8 @@ export class WebPushService {
             {
               title: `Train skipping ${stationName}`,
               body: `Your train will skip ${stationName}.`,
-              url: `/map?train=${encodeURIComponent(reg.tripId)}`,
-              tag: `tidebound-alarm-${reg.tripId}`,
+              url: clickUrl,
+              tag,
               kind: "stop-alarm",
             },
             { TTL: 120, urgency: "high" },
@@ -826,8 +998,8 @@ export class WebPushService {
             {
               title: `Get ready for ${stationName}`,
               body: `~${reg.leadMinutes} min before ${stationName} (toward ${reg.headsign})`,
-              url: `/map?train=${encodeURIComponent(reg.tripId)}`,
-              tag: `tidebound-alarm-${reg.tripId}`,
+              url: clickUrl,
+              tag,
               kind: "stop-alarm",
             },
             { TTL: 120, urgency: "high" },
@@ -857,8 +1029,8 @@ export class WebPushService {
               {
                 title: "Stop alarm shifted",
                 body: `${stationName} alarm moved to ${formatClockTime12h(alarmSec)}.`,
-                url: `/map?train=${encodeURIComponent(reg.tripId)}`,
-                tag: `tidebound-alarm-${reg.tripId}`,
+                url: clickUrl,
+                tag,
                 kind: "stop-alarm",
               },
               { TTL: 180, urgency: "normal" },

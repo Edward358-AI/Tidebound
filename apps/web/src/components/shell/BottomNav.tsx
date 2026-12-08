@@ -41,7 +41,12 @@ export function BottomNav() {
               ? pathname === "/"
               : href === "/departures"
                 ? pathname.startsWith("/departures") || pathname.startsWith("/stations")
-                : pathname === href || pathname.startsWith(`${href}/`);
+                : href === "/plan"
+                  ? pathname === "/plan" ||
+                    pathname.startsWith("/plan/") ||
+                    pathname === "/trip" ||
+                    pathname.startsWith("/trip/")
+                  : pathname === href || pathname.startsWith(`${href}/`);
           const showAlertDot = href === "/alerts" && hasActiveAlerts;
           return (
             <Link

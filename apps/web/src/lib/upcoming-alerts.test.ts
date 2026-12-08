@@ -1,4 +1,10 @@
-import { BOARDING_LEAD_SEC, TRANSFER_LEAD_SEC, type TripLeg } from "@tidebound/bart-math";
+import {
+  BOARDING_LEAD_SEC,
+  createActiveTripSession,
+  TRANSFER_LEAD_SEC,
+  type TripItinerary,
+  type TripLeg,
+} from "@tidebound/bart-math";
 import { describe, expect, it } from "vitest";
 
 import { getStationName } from "./bart-static";
@@ -266,5 +272,98 @@ describe("upcoming-alerts", () => {
     });
     clearSyncAlertOverrides("AB12CD", storage);
     expect(readSyncAlertOverrides("AB12CD", storage)).toEqual({});
+  });
+
+  it("includes active-trip items, suppresses duplicate sourceActiveTripId stop alarms, and omits COMPLETED trips", () => {
+    const leg0 = makeLeg({
+      tripId: "t-solo-1",
+      originStationId: "DUBL",
+      destinationStationId: "COLS",
+      departureSec: 36_000,
+      arrivalSec: 36_900,
+    });
+    const leg1 = makeLeg({
+      tripId: "t-solo-2",
+      originStationId: "COLS",
+      destinationStationId: "EMBR",
+      departureSec: 37_200,
+      arrivalSec: 38_100,
+    });
+    const itin: TripItinerary = {
+      origin: "DUBL",
+      destination: "EMBR",
+      serviceDate: "20261204",
+      legs: [leg0, leg1],
+      transfers: [],
+      departureSec: leg0.departureSec,
+      arrivalSec: leg1.arrivalSec,
+      durationSec: leg1.arrivalSec - leg0.departureSec,
+      transferCount: 1,
+      fareCents: 600,
+      fareCategory: "clipper",
+    };
+
+    const activeTrip = createActiveTripSession({
+      id: "solo-trip-1",
+      itinerary: itin,
+      startedAtMs: 1_000,
+    });
+
+    const autoAlarm: StopAlarm = {
+      id: "auto-alarm-1",
+      tripId: "t-solo-1",
+      lineId: "blue",
+      headsign: "Daly City",
+      stationId: "COLS",
+      leadMinutes: 2,
+      arrivalSec: 36_900,
+      delaySec: 0,
+      alarmSec: 36_780,
+      createdAtMs: 1_000,
+      state: "ARMED",
+      sourceActiveTripId: "solo-trip-1",
+      returnPath: "trip",
+    };
+    const unrelatedManualAlarm: StopAlarm = {
+      id: "manual-alarm-1",
+      tripId: "other-trip",
+      lineId: "yellow",
+      headsign: "SFO",
+      stationId: "POWL",
+      leadMinutes: 2,
+      arrivalSec: 39_000,
+      delaySec: 0,
+      alarmSec: 38_880,
+      createdAtMs: 1_000,
+      state: "ARMED",
+    };
+
+    const items = buildUpcomingAlerts({
+      stopAlarms: [autoAlarm, unrelatedManualAlarm],
+      activeSync: null,
+      syncSession: null,
+      activeTrip,
+      myRiderId: null,
+      nowSec: 35_100,
+      getStationName,
+    });
+
+    expect(items.some((i) => i.id === "stop-alarm:auto-alarm-1")).toBe(false);
+    expect(items.some((i) => i.id === "stop-alarm:manual-alarm-1")).toBe(true);
+    expect(items.some((i) => i.kind === "active-trip-boarding" && i.href === "/trip")).toBe(true);
+    expect(items.some((i) => i.kind === "active-trip-transfer" && i.href === "/trip")).toBe(true);
+    expect(items.some((i) => i.kind === "active-trip-live" && i.href === "/trip")).toBe(true);
+
+    // Completed active trips never emit upcoming alerts
+    const completedItems = buildUpcomingAlerts({
+      stopAlarms: [],
+      activeSync: null,
+      syncSession: null,
+      activeTrip: { ...activeTrip, planStatus: "COMPLETED", progress: "ARRIVED" },
+      myRiderId: null,
+      nowSec: 39_000,
+      getStationName,
+    });
+    expect(completedItems).toHaveLength(0);
   });
 });

@@ -9,6 +9,39 @@
   display: none;
 }
 
+.activeTripBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface-2);
+  color: var(--text-1);
+  text-decoration: none;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.activeTripBanner:hover {
+  border-color: var(--text-2);
+}
+
+.activeTripBannerLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activeTripBannerAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
 @media (min-width: 768px) {
   .page {
     padding-top: 32px;

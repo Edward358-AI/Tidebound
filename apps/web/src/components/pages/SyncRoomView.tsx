@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useActiveTrip } from "@/lib/active-trip";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode, formatTransferCue } from "@/lib/format";
 import { useClockNowMs } from "@/lib/preferences";
@@ -36,6 +37,7 @@ import styles from "./SyncRoomView.module.css";
 export function SyncRoomView({ code }: { code: string }) {
   const carSelectId = useId();
   const liveNowMs = useClockNowMs();
+  const { hasActiveSoloTrip } = useActiveTrip();
   const room = useSyncRoom(code);
 
   const {
@@ -128,12 +130,19 @@ export function SyncRoomView({ code }: { code: string }) {
         joinError={room.joinError}
         joinBusy={room.joinBusy}
         joinAvailability={room.joinAvailability}
+        blockedByActiveTrip={hasActiveSoloTrip}
         onSelectOrigin={(id) => {
           room.setJoinOrigin(id);
           room.setJoinError(null);
         }}
         onChangeName={room.setJoinName}
-        onSubmit={room.handleJoinRoom}
+        onSubmit={(e) => {
+          if (hasActiveSoloTrip) {
+            e.preventDefault();
+            return;
+          }
+          void room.handleJoinRoom(e);
+        }}
         onWatchOnly={() => setWatchOnly(true)}
       />
     );

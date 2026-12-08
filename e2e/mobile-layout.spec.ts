@@ -480,6 +480,26 @@ test.describe("Mobile layout & modal overlap audit", () => {
     await page.getByText("Other fares").first().click();
     await assertMobileLayoutHealthy(page, "Plan (/plan expanded itinerary + fares)");
 
+    // Start trip -> /trip live view -> /sync mutual-exclusivity gate -> discard cleanly
+    const startTripBtn = page.getByRole("button", { name: "Start trip" }).first();
+    await expect(startTripBtn).toBeVisible();
+    await startTripBtn.click();
+    await expect(page).toHaveURL(/\/trip$/);
+    await expect(page.getByRole("switch", { name: "Auto stop alarm" })).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Active trip (/trip live)");
+
+    await page.goto("/sync", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByText(/End your active trip before starting or joining a Train Sync/i),
+    ).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Train Sync (/sync blocked by active trip)");
+
+    await page.goto("/trip", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "End trip" }).click();
+    await page.getByRole("button", { name: "Discard trip" }).click();
+    await expect(page.getByRole("heading", { name: "No active trip" })).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Active trip (/trip empty)");
+
     // Map (/map) peek -> half -> full -> selected train -> station quickview
     await page.goto("/map", { waitUntil: "domcontentloaded" });
     const panel = page.getByRole("complementary", { name: "Train map details" });
