@@ -5,6 +5,7 @@ import { getActiveResolvedTrips, getTransitIndex, type ResolvedTrip } from "./in
 import { getLineStationOrder } from "./line-order";
 import { deriveTrainPositions, type TrainPosition } from "./positions";
 import { toServiceClock } from "./time";
+import { resolveUnscheduledTrips } from "./unscheduled";
 import {
   EMPTY_OVERLAY,
   type BartStaticData,
@@ -200,7 +201,10 @@ export function deriveLineHealth(
     includeBus: false,
   });
   const liveTrips = hasLiveOverlay
-    ? getActiveResolvedTrips(index, overlay, clock.serviceDate, { includeBus: false })
+    ? [
+        ...getActiveResolvedTrips(index, overlay, clock.serviceDate, { includeBus: false }),
+        ...resolveUnscheduledTrips(index, overlay, clock),
+      ]
     : scheduledTrips;
 
   const railLines = data.lines.filter((line) => line.kind === "rail");

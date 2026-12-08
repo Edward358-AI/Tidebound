@@ -167,9 +167,8 @@ See [`DISRUPTIONS.md`](DISRUPTIONS.md).
 - [ ] **Bus bridges** 🏠
   - The next time BART runs a bus bridge, check that the closure's label adds "bus bridge".
     It depends on BART's bus stops matching our station list, which hasn't been checked.
-- [ ] **Does BART ever cancel trips or skip stops in its live feed?** 🏠
-  - The closure rule for canceled trips stays quiet if BART never sends them. Finding out means
-    saving BART's raw feed during a disruption, which needs the maintainer's OK first.
+- [x] **Does BART ever cancel trips or skip stops in its live feed?** 🏠 (2026-12-07)
+  - Observed during the Dec 7 PM meltdown: instead of flagging canceled trips as `CANCELED`, BART silently dropped scheduled Green-line runs from `TripUpdates` and injected `ScheduleRelationship.ADDED` short-turn shuttles (`MCAR`/`19TH` -> `BALB`, `LAKE` -> `MLPT`). Captured in compact replay fixture `dec7-meltdown` and handled by `unscheduled.ts` + missing-corridor-flow closure detection (`DISRUPTIONS.md` §4.3).
 
 ## Offline mode (after T-20 to T-23 land)
 

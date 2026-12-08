@@ -396,18 +396,18 @@
         <tr>
           <td>Phase 1b: transit logic (<code>bart-math</code>)</td>
           <td class="state-done">
-            Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> /
-            <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
+            Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> + missing-corridor-flow
+            closures / <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
             <code>deriveLineHealth</code> <code>T-39</code>,
             <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
             <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>,
             <code>active-trip</code> &amp; <code>ride-log</code> (<code>docs/ACTIVE-TRIP.md</code>),
             <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
-            <code>T-40</code>/<code>T-56</code>, departure gap/last-train cues <code>T-34</code>,
+            <code>T-40</code>/<code>T-56</code>, <code>unscheduled.ts</code> <code>ADDED</code> trip synthesis, departure gap/last-train cues <code>T-34</code>,
             timed transfer margins &amp; <code>TransferRisk</code> <code>T-35</code>, and
             <code>avoidTransferStations</code> elevator filtering <code>T-38</code>)
           </td>
-          <td><code>05a217a</code> / <code>neon</code> · Dec 8, 2026</td>
+          <td><code>neon</code> · Dec 8, 2026</td>
         </tr>
         <tr>
           <td>Phase 1c: backend engine</td>
@@ -1144,6 +1144,34 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 8, 2026</div>
   <ul>
+    <li>
+      Fixed Dec 7 PM meltdown blind spots — unscheduled/<code>ADDED</code> trains and silent
+      missing-corridor-flow closures (<code>neon</code>):
+      <ul>
+        <li>
+          <strong>Duplicate-entity merge &amp; <code>ADDED</code> scoping (<code>apps/backend/src/poller/parsers.ts</code>, <code>packages/bart-math/src/types.ts</code>):</strong>
+          merged repeated <code>feed.entity</code> rows sharing a <code>tripId</code> instead of
+          overwriting stops, flagged <code>TripUpdateOverlay.added</code> for
+          <code>ScheduleRelationship.ADDED</code>, and excluded <code>ADDED</code> stops from
+          <code>overlay.unmatchedStopIds</code> while keeping eBART non-<code>ADDED</code> unknowns isolated.
+        </li>
+        <li>
+          <strong>Unscheduled <code>ADDED</code> train synthesis (<code>packages/bart-math/src/unscheduled.ts</code>, <code>positions.ts</code>, <code>line-health.ts</code>, <code>index-data.ts</code>):</strong>
+          inferred rail <code>(lineId, directionId, routeId)</code> and terminal-station <code>headsign</code>
+          purely from static <code>getLineStationOrder</code> + platforms, prepended monotonic approach-window
+          upstream stops when BART drops already-departed origin stops, rejected single-stop/expired/far-future/garbled/unmatched eBART noise,
+          and wired into <code>deriveTrainPositions</code>, <code>deriveTrainPosition</code>, <code>deriveUpcomingStops</code>, and <code>deriveLineHealth</code>.
+        </li>
+        <li>
+          <strong>Missing-corridor-flow closures (<code>packages/bart-math/src/disruptions.ts</code>):</strong>
+          extended <code>canceledClosures</code> to flag silent drops (<code>due &gt;= 2</code> already-started/still-running
+          scheduled hops with <code>0</code> live static, delayed, or matching <code>ADDED</code> trains) gated on
+          <code>&gt;= 40%</code> active network live coverage (<code>minNetworkCoverageRatio: 0.4</code>,
+          <code>missingFlowOriginGraceSec: 300</code>, <code>missingFlowTerminalBufferSec: 120</code>) and verified
+          zero false closures on all baseline/disrupted/post-midnight replays + <code>dec7-meltdown</code> fixture replay.
+        </li>
+      </ul>
+    </li>
     <li>
       Implemented Wave 4 · Option 3 — Guided Active Trip &amp; On-Device Ride Logbook
       (<code>docs/ACTIVE-TRIP.md</code>, Slices 1–4, <code>neon</code> pending review):

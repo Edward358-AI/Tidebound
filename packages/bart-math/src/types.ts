@@ -49,6 +49,8 @@ export interface TripUpdateOverlay {
   tripId: string;
   /** Optional YYYYMMDD guard; when set, ignored on other service dates. */
   serviceDate?: string;
+  /** GTFS-RT `ScheduleRelationship.ADDED`: trip is unscheduled / dynamically injected (short-turn or shuttle). */
+  added?: boolean;
   canceled?: boolean;
   /** Trip-wide delay fallback (seconds) when stop-level updates are absent or before the first stop update. */
   delaySec?: number;

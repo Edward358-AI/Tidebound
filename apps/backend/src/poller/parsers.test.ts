@@ -472,4 +472,86 @@ describe("GTFS-RT & BART legacy parsers", () => {
     );
     expect(validCarried.trips[sample.tripId]).toBeDefined();
   });
+
+  it("merges repeated entities sharing tripId, marks ADDED trips, and keeps unmatchedStopIds scoped to non-ADDED unknowns", () => {
+    const originEpochSec = serviceClockToEpochSec({ serviceDate, timeSec: 0 });
+    const baseSec = originEpochSec + 17 * 3600;
+
+    const bytes = transit_realtime.FeedMessage.encode(
+      transit_realtime.FeedMessage.create({
+        header: { gtfsRealtimeVersion: "2.0", timestamp: baseSec },
+        entity: [
+          {
+            id: "added-part-2",
+            tripUpdate: {
+              trip: {
+                tripId: "117174410",
+                startDate: serviceDate,
+                scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
+              },
+              stopTimeUpdate: [
+                { stopId: "A70-2", arrival: { time: baseSec + 900 }, departure: { time: baseSec + 920 } },
+              ],
+            },
+          },
+          {
+            id: "added-part-1",
+            tripUpdate: {
+              trip: {
+                tripId: "117174410",
+                startDate: serviceDate,
+                scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
+              },
+              stopTimeUpdate: [
+                { stopId: "A10-2", arrival: { time: baseSec + 100 }, departure: { time: baseSec + 120 } },
+                { stopId: "A50-2", arrival: { time: baseSec + 500 }, departure: { time: baseSec + 520 } },
+              ],
+            },
+          },
+          {
+            id: "added-part-3",
+            tripUpdate: {
+              trip: {
+                tripId: "117174410",
+                startDate: serviceDate,
+                scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
+              },
+              stopTimeUpdate: [
+                { stopId: "A80-2", arrival: { time: baseSec + 1200 }, departure: { time: baseSec + 1200 } },
+              ],
+            },
+          },
+          {
+            id: "ebart-unknown",
+            tripUpdate: {
+              trip: {
+                tripId: "683",
+                startDate: serviceDate,
+                scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.SCHEDULED,
+              },
+              stopTimeUpdate: [
+                { stopId: "E30-2", arrival: { time: baseSec + 200 } },
+                { stopId: "E20-2", arrival: { time: baseSec + 600 } },
+              ],
+            },
+          },
+        ],
+      }),
+    ).finish();
+
+    const overlay = parseTripUpdatesProtobuf(bytes, staticData, baseSec * 1000);
+    const merged = overlay.trips["117174410"];
+    expect(merged).toBeDefined();
+    expect(merged!.added).toBe(true);
+    expect(merged!.stopTimeUpdates?.map((s) => s.stopId)).toEqual([
+      "A10-2",
+      "A50-2",
+      "A70-2",
+      "A80-2",
+    ]);
+
+    // ADDED trips do not pollute unmatchedStopIds, whereas non-ADDED unknowns (eBART) still do.
+    expect(overlay.unmatchedStopIds).toEqual(["E20-2", "E30-2"]);
+    expect(overlay.trips["683"]?.added).toBeUndefined();
+  });
 });

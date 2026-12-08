@@ -40,6 +40,8 @@ export interface TransitIndex {
   stationById: Map<StationId, Station>;
   platformByStopId: Map<string, PlatformInfo>;
   platformByIndex: PlatformInfo[];
+  platformIndexByStopId: Map<string, number>;
+  platformIndexByStationId: Map<StationId, number>;
   routeById: Map<string, RouteInfo>;
   lineById: Map<string, Line>;
   tripById: Map<string, Trip>;
@@ -125,10 +127,16 @@ export function createTransitIndex(data: BartStaticData): TransitIndex {
     }
   }
 
+  const platformIndexByStopId = new Map<string, number>();
+  const platformIndexByStationId = new Map<StationId, number>();
   const platformByIndex: PlatformInfo[] = data.timetable.platforms.map((stopId, idx) => {
     const info = platformByStopId.get(stopId);
     if (!info) {
       throw new Error(`Timetable platform[${idx}] "${stopId}" missing from stations`);
+    }
+    platformIndexByStopId.set(info.stopId, idx);
+    if (!platformIndexByStationId.has(info.stationId)) {
+      platformIndexByStationId.set(info.stationId, idx);
     }
     return info;
   });
@@ -183,6 +191,8 @@ export function createTransitIndex(data: BartStaticData): TransitIndex {
     stationById,
     platformByStopId,
     platformByIndex,
+    platformIndexByStopId,
+    platformIndexByStationId,
     routeById,
     lineById,
     tripById,

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { deriveDisruptions } from "./disruptions";
 import { getTransitIndex } from "./index-data";
+import { deriveLineHealth } from "./line-health";
 import { deriveTrainPosition, deriveTrainPositions, deriveUpcomingStops } from "./positions";
-import { isServiceActiveOnDate, shiftGtfsDate } from "./time";
+import { isServiceActiveOnDate, serviceClockToEpochSec, shiftGtfsDate } from "./time";
 import {
   createSyntheticData,
   findActiveServiceDate,
@@ -1136,5 +1137,156 @@ describe("Observed-departure downstream cascade and effective delaySec regressio
     expect(etdPinned.realtime).toBe(true);
     expect(etdPinned.approximate).toBe(true);
     expect(etdPinned.positionBasis).toBe("etd-pinned");
+  });
+
+  it("synthesizes live positions, upcoming stops, and line-health counts for unscheduled ADDED trips with strict guards", () => {
+    const addedMidOverlay: RealtimeOverlay = {
+      updatedAtMs: 30_000_000,
+      trips: {
+        "113170410": {
+          tripId: "113170410",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          added: true,
+          delaySec: 60,
+          stopTimeUpdates: [
+            { stopId: "C20-1", arrivalTimeSec: 29_970, departureTimeSec: 29_980, arrivalDelaySec: 60, departureDelaySec: 60 },
+            { stopId: "K30-4", arrivalTimeSec: 30_100, departureTimeSec: 30_120, arrivalDelaySec: 60, departureDelaySec: 60 },
+            { stopId: "K20-1", arrivalTimeSec: 30_280, departureTimeSec: 30_300, arrivalDelaySec: 60, departureDelaySec: 60 },
+            { stopId: "M16-1", arrivalTimeSec: 30_700, departureTimeSec: 30_720, arrivalDelaySec: 60, departureDelaySec: 60 },
+            { stopId: "M90-1", arrivalTimeSec: 31_200, departureTimeSec: 31_200, arrivalDelaySec: 60, departureDelaySec: 60 },
+          ],
+        },
+      },
+    };
+
+    const clockMid = { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30_020 };
+    const positions = deriveTrainPositions(data, addedMidOverlay, clockMid);
+    const addedPos = positions.find((p) => p.tripId === "113170410");
+    expect(addedPos).toBeDefined();
+    expect(addedPos!.realtime).toBe(true);
+    expect(addedPos!.lineId).toBe("yellow");
+    expect(addedPos!.directionId).toBe(1);
+    expect(addedPos!.headsign).toBe("Daly City");
+    // While C20-1 remains stopTimeUpdates[0] past departure, 3-phase berth pin holds at ROCK until observed or dropped
+    expect(addedPos!.status).toBe("AT_STATION");
+    expect(addedPos!.nextStationId).toBe("ROCK");
+
+    const singlePos = deriveTrainPosition(data, addedMidOverlay, "113170410", clockMid);
+    expect(singlePos).toEqual(addedPos);
+
+    // Passing observedDepartures for ROCK releases it immediately into IN_TRANSIT ROCK -> MCAR
+    const obsClearedMs =
+      serviceClockToEpochSec({ serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30_020 }) * 1000;
+    const obsCleared = new Map([["113170410", { stationId: "ROCK", departedAtMs: obsClearedMs }]]);
+    const inTransitPos = deriveTrainPosition(
+      data,
+      addedMidOverlay,
+      "113170410",
+      { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 30_030 },
+      { observedDepartures: obsCleared, departureClearOffsetSec: 10 },
+    );
+    expect(inTransitPos?.status).toBe("IN_TRANSIT");
+    expect(inTransitPos?.previousStationId).toBe("ROCK");
+    expect(inTransitPos?.nextStationId).toBe("MCAR");
+    expect(inTransitPos!.progress).toBeGreaterThan(0);
+    expect(inTransitPos!.progress).toBeLessThan(1);
+
+    const upcoming = deriveUpcomingStops(data, addedMidOverlay, "113170410", clockMid);
+    expect(upcoming).not.toBeNull();
+    expect(upcoming!.map((s) => s.stationId)).toEqual(["MCAR", "19TH", "EMBR", "DALY"]);
+
+    // When feed drops departed ROCK so first live STU is MCAR (+60s away), approach-window keeps tracking
+    const approachOverlay: RealtimeOverlay = {
+      updatedAtMs: 30_000_000,
+      trips: {
+        "113170410": {
+          tripId: "113170410",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          added: true,
+          stopTimeUpdates: [
+            { stopId: "K30-4", arrivalTimeSec: 30_100, departureTimeSec: 30_120 },
+            { stopId: "K20-1", arrivalTimeSec: 30_280, departureTimeSec: 30_300 },
+            { stopId: "M16-1", arrivalTimeSec: 30_700, departureTimeSec: 30_720 },
+            { stopId: "M90-1", arrivalTimeSec: 31_200, departureTimeSec: 31_200 },
+          ],
+        },
+      },
+    };
+    const approachPos = deriveTrainPosition(data, approachOverlay, "113170410", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30_040,
+    });
+    expect(approachPos).toBeDefined();
+    expect(approachPos!.status).toBe("IN_TRANSIT");
+    expect(approachPos!.previousStationId).toBe("ROCK");
+    expect(approachPos!.nextStationId).toBe("MCAR");
+    const approachUpcoming = deriveUpcomingStops(data, approachOverlay, "113170410", {
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 30_040,
+    });
+    expect(approachUpcoming?.map((s) => s.stationId)).toEqual(["MCAR", "19TH", "EMBR", "DALY"]);
+
+    // Progress must advance monotonically across typicalHopSec (240s) boundary without jumping backward
+    const approachLeadTimes = [30_100 - 300, 30_100 - 250, 30_100 - 230, 30_100 - 90];
+    const approachProgresses = approachLeadTimes.map(
+      (t) =>
+        deriveTrainPosition(data, approachOverlay, "113170410", {
+          serviceDate: SYNTHETIC_WEEKDAY,
+          timeSec: t,
+        })!.progress,
+    );
+    for (let i = 1; i < approachProgresses.length; i++) {
+      expect(approachProgresses[i]!).toBeGreaterThanOrEqual(approachProgresses[i - 1]!);
+    }
+
+    // Guards: reject 1-stop, expired, far-future, garbled, and unmatched non-ADDED (eBART) trips
+    const guardOverlay: RealtimeOverlay = {
+      updatedAtMs: 30_000_000,
+      unmatchedStopIds: ["R60-1"],
+      trips: {
+        "1-stop": {
+          tripId: "1-stop",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          added: true,
+          stopTimeUpdates: [{ stopId: "K30-4", arrivalTimeSec: 30_050 }],
+        },
+        expired: {
+          tripId: "expired",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          added: true,
+          stopTimeUpdates: [
+            { stopId: "K30-4", arrivalTimeSec: 29_000, departureTimeSec: 29_020 },
+            { stopId: "K20-1", arrivalTimeSec: 29_200, departureTimeSec: 29_200 },
+          ],
+        },
+        "far-future": {
+          tripId: "far-future",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          added: true,
+          stopTimeUpdates: [
+            { stopId: "K30-4", arrivalTimeSec: 34_000, departureTimeSec: 34_020 },
+            { stopId: "K20-1", arrivalTimeSec: 34_200, departureTimeSec: 34_200 },
+          ],
+        },
+        "non-added-unmatched": {
+          tripId: "non-added-unmatched",
+          serviceDate: SYNTHETIC_WEEKDAY,
+          stopTimeUpdates: [
+            { stopId: "R60-1", arrivalTimeSec: 30_000, departureTimeSec: 30_010 },
+            { stopId: "K30-4", arrivalTimeSec: 30_300, departureTimeSec: 30_300 },
+          ],
+        },
+      },
+    };
+    const guarded = deriveTrainPositions(data, guardOverlay, clockMid);
+    expect(guarded.find((p) => p.tripId === "1-stop")).toBeUndefined();
+    expect(guarded.find((p) => p.tripId === "expired")).toBeUndefined();
+    expect(guarded.find((p) => p.tripId === "far-future")).toBeUndefined();
+    expect(guarded.find((p) => p.tripId === "non-added-unmatched")).toBeUndefined();
+
+    // deriveLineHealth includes active synthesized ADDED trains
+    const health = deriveLineHealth(data, addedMidOverlay, clockMid);
+    const yellowHealth = health.find((h) => h.lineId === "yellow")!;
+    expect(yellowHealth.activeTrains).toBeGreaterThanOrEqual(1);
   });
 });

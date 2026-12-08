@@ -74,6 +74,45 @@ function extractTranslatedString(
   return (english?.text ?? translations[0]?.text ?? "").trim();
 }
 
+function stopUpdateKey(stu: StopTimeUpdate, fallbackIdx: number): string {
+  if (stu.stopIndex !== undefined) return `i:${stu.stopIndex}`;
+  if (stu.stopId !== undefined) return `s:${stu.stopId}`;
+  return `k:${fallbackIdx}`;
+}
+
+function mergeTripUpdateOverlays(
+  existing: TripUpdateOverlay,
+  incoming: TripUpdateOverlay,
+  isStaticTrip: boolean,
+): TripUpdateOverlay {
+  const merged: TripUpdateOverlay = {
+    tripId: existing.tripId,
+    serviceDate: incoming.serviceDate ?? existing.serviceDate,
+  };
+  if (existing.added || incoming.added) merged.added = true;
+  if (existing.canceled || incoming.canceled) merged.canceled = true;
+  const delaySec = incoming.delaySec ?? existing.delaySec;
+  if (delaySec !== undefined) merged.delaySec = delaySec;
+
+  const baseStops = existing.stopTimeUpdates ?? [];
+  const nextStops = incoming.stopTimeUpdates ?? [];
+  if (baseStops.length > 0 || nextStops.length > 0) {
+    const byKey = new Map<string, StopTimeUpdate>();
+    baseStops.forEach((stu, i) => byKey.set(stopUpdateKey(stu, i), stu));
+    nextStops.forEach((stu, i) => byKey.set(stopUpdateKey(stu, baseStops.length + i), stu));
+    const combined = [...byKey.values()];
+    if (!isStaticTrip) {
+      combined.sort(
+        (a, b) =>
+          (a.arrivalTimeSec ?? a.departureTimeSec ?? Number.POSITIVE_INFINITY) -
+          (b.arrivalTimeSec ?? b.departureTimeSec ?? Number.POSITIVE_INFINITY),
+      );
+    }
+    merged.stopTimeUpdates = combined;
+  }
+  return merged;
+}
+
 /** Decode a GTFS-RT `TripUpdates` protobuf payload into a `RealtimeOverlay`. */
 export function parseTripUpdatesProtobuf(
   bytes: Uint8Array,
@@ -95,10 +134,11 @@ export function parseTripUpdatesProtobuf(
   };
 
   const trips: Record<string, TripUpdateOverlay> = {};
+  const addedEnum = transit_realtime.TripDescriptor.ScheduleRelationship.ADDED;
   const canceledEnum = transit_realtime.TripDescriptor.ScheduleRelationship.CANCELED;
   const skippedEnum = transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED;
-  // Platforms seen under trip IDs the schedule lacks (BART's Antioch extension), minus any a
-  // matched trip also reports, so one stray unmatched trip can't mark a whole line not live.
+  // Platforms seen under non-ADDED trip IDs the schedule lacks (BART's Antioch extension), minus any
+  // matched or ADDED trip, so short-turn shuttles or stray unmatched trips don't hide live lines.
   const matchedStopIds = new Set<string>();
   const unmatchedStopIds = new Set<string>();
 
@@ -113,13 +153,14 @@ export function parseTripUpdatesProtobuf(
       rawStartDate && /^\d{8}$/.test(rawStartDate) ? rawStartDate : fallbackServiceDate;
     const originEpochSec = getServiceOriginSec(serviceDate);
 
+    const added = tu.trip?.scheduleRelationship === addedEnum;
     const canceled = tu.trip?.scheduleRelationship === canceledEnum;
     const tripDelaySec = toFiniteNumber(tu.delay);
     const staticTrip = index.tripById.get(tripId);
 
     const stopTimeUpdates: StopTimeUpdate[] = [];
     for (const stu of tu.stopTimeUpdate ?? []) {
-      if (stu.stopId) (staticTrip ? matchedStopIds : unmatchedStopIds).add(stu.stopId);
+      if (stu.stopId) (staticTrip || added ? matchedStopIds : unmatchedStopIds).add(stu.stopId);
       const update: StopTimeUpdate = {};
 
       // Prefer GTFS stop_sequence when it maps cleanly inside the static trip;
@@ -190,11 +231,15 @@ export function parseTripUpdatesProtobuf(
       tripId,
       serviceDate,
     };
+    if (added) overlayTrip.added = true;
     if (canceled) overlayTrip.canceled = true;
     if (tripDelaySec !== undefined) overlayTrip.delaySec = tripDelaySec;
     if (stopTimeUpdates.length > 0) overlayTrip.stopTimeUpdates = stopTimeUpdates;
 
-    trips[tripId] = overlayTrip;
+    const existing = trips[tripId];
+    trips[tripId] = existing
+      ? mergeTripUpdateOverlays(existing, overlayTrip, Boolean(staticTrip))
+      : overlayTrip;
   }
 
   const overlay: RealtimeOverlay = { updatedAtMs: receivedAtMs, trips };

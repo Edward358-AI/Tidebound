@@ -621,6 +621,83 @@ describe("deriveDisruptions: closures from the live feed", () => {
       }),
     ]);
   });
+
+  it("detects missing-corridor-flow closures during broad live feeds without false positives on delays, ADDED shuttles, or sparse overlays", () => {
+    const data = createSyntheticData();
+    // Keep trips starting <= 30_300 and still active at 30_000 (>= 30_120) so network coverage is clear.
+    const activeTrips = data.timetable.trips.filter(
+      (t) => t.stopTimes[0]![2] <= 30_300 && t.stopTimes.at(-1)![1] > 30_120,
+    );
+
+    // Confirm Y-S-03 and Y-S-04 are due across the yellow:1 corridor around 30_000 while all other active trips report live.
+    const baseTrips: RealtimeOverlay["trips"] = {};
+    for (const t of activeTrips) {
+      if (t.routeId === "1") continue; // yellow dir 1 missing from overlay (silent reroute/drop)
+      baseTrips[t.id] = { tripId: t.id, serviceDate: WEEKDAY, delaySec: 0 };
+    }
+
+    const detected = deriveDisruptions(
+      data,
+      { trips: baseTrips },
+      { now: at(WEEKDAY, 30_000), trains: [], liveFresh: true },
+    );
+    expect(detected).toContainEqual(
+      expect.objectContaining({
+        kind: "no-service",
+        cause: "canceled",
+        lineId: "yellow",
+        directionId: 1,
+      }),
+    );
+
+    // An active ADDED shuttle covering EMBR -> DALY prevents closing the EMBR -> DALY segment while keeping ROCK..EMBR closed
+    const withAddedShuttle: RealtimeOverlay = {
+      trips: {
+        ...baseTrips,
+        "101170510": {
+          tripId: "101170510",
+          serviceDate: WEEKDAY,
+          added: true,
+          stopTimeUpdates: [
+            { stopId: "M16-1", arrivalTimeSec: 29_950, departureTimeSec: 29_970 },
+            { stopId: "M90-1", arrivalTimeSec: 30_650, departureTimeSec: 30_650 },
+          ],
+        },
+      },
+    };
+    const partialWithShuttle = deriveDisruptions(data, withAddedShuttle, {
+      now: at(WEEKDAY, 30_000),
+      trains: [],
+      liveFresh: true,
+    });
+    const yellowClosures = partialWithShuttle.filter(
+      (d) => d.kind === "no-service" && d.lineId === "yellow" && d.directionId === 1,
+    );
+    expect(yellowClosures).toHaveLength(1);
+    expect(yellowClosures[0]!.stationIds).not.toContain("DALY");
+
+    // Heavy delays on yellow:1 trips must NOT be misclassified as no-service closures
+    const delayedYellowTrips: RealtimeOverlay["trips"] = { ...baseTrips };
+    for (const t of activeTrips) {
+      if (t.routeId === "1") {
+        delayedYellowTrips[t.id] = { tripId: t.id, serviceDate: WEEKDAY, delaySec: 1500 };
+      }
+    }
+    const delayedOnly = deriveDisruptions(
+      data,
+      { trips: delayedYellowTrips },
+      { now: at(WEEKDAY, 30_000), trains: [], liveFresh: true },
+    );
+    expect(delayedOnly.filter((d) => d.kind === "no-service")).toEqual([]);
+
+    // Sparse unit-test overlay (< 40% active network coverage) does NOT trigger missing-corridor-flow
+    const sparse = deriveDisruptions(
+      data,
+      { trips: { "O-N-04": { tripId: "O-N-04", serviceDate: WEEKDAY, delaySec: 0 } } },
+      { now: at(WEEKDAY, 30_000), trains: [], liveFresh: true },
+    );
+    expect(sparse.filter((d) => d.kind === "no-service")).toEqual([]);
+  });
 });
 
 describe("deriveDisruptions on the real schedule", () => {

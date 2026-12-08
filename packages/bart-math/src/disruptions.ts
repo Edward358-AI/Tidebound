@@ -1,11 +1,12 @@
 import type { StationId, Trip } from "@tidebound/bart-data";
 
 import { matchDisruptionAlerts } from "./disruption-alerts";
-import { getTransitIndex, resolveTripSchedule, type TransitIndex } from "./index-data";
+import { getTransitIndex, resolveTripSchedule, type ResolvedTrip, type TransitIndex } from "./index-data";
 import { getLineStationOrder } from "./line-order";
 import type { TrainPosition } from "./positions";
 import { isServiceActiveOnDate, toServiceClock } from "./time";
 import type { BartStaticData, RealtimeOverlay, ServiceClock } from "./types";
+import { resolveUnscheduledTrips } from "./unscheduled";
 
 /** A stretch of one line that is closed or running late (docs/DISRUPTIONS.md §4.2). */
 export interface Disruption {
@@ -88,6 +89,12 @@ export const DISRUPTION_THRESHOLDS = {
   /** Canceled closures look at trips due within ± this window. */
   liveWindowSec: 1800,
   minCanceledTrips: 2,
+  /** Missing-corridor-flow: require >=40% of active realtime rail trips present before treating absences as outages. */
+  minNetworkCoverageRatio: 0.4,
+  /** Missing-corridor-flow: include scheduled trips whose origin departure is within this many seconds ahead. */
+  missingFlowOriginGraceSec: 300,
+  /** Missing-corridor-flow: ignore scheduled trips within this many seconds of terminating (RT often drops last hop). */
+  missingFlowTerminalBufferSec: 120,
   /** Watcher: the trip-updates feed counts as fresh up to this age. */
   feedFreshMs: 30_000,
   /** Watcher: live marks outlast a stale feed by this long. */
@@ -486,6 +493,15 @@ function mergeIdenticalDirections(lines: LineGeometry, marks: Mark[]): Mark[] {
 
 // ---------------------------------------------------------------- closures from the live feed
 
+function isMatchingOverlayTrip(
+  overlay: RealtimeOverlay,
+  tripId: string,
+  serviceDate: string,
+): boolean {
+  const tu = overlay.trips[tripId];
+  return Boolean(tu && (tu.serviceDate === undefined || tu.serviceDate === serviceDate));
+}
+
 function canceledClosures(
   index: TransitIndex,
   lines: LineGeometry,
@@ -494,47 +510,151 @@ function canceledClosures(
   scheduled: readonly Mark[],
 ): Mark[] {
   const updates = Object.values(overlay.trips);
-  // Most feeds never cancel or skip anything: skip the walk over every trip.
-  if (!updates.some((u) => u.canceled || u.stopTimeUpdates?.some((s) => s.skipped))) return [];
+  const hasExplicitCancellations = updates.some(
+    (u) => u.canceled || u.stopTimeUpdates?.some((s) => s.skipped),
+  );
 
   const { serviceDate, timeSec } = clock;
   const from = timeSec - T.liveWindowSec;
   const to = timeSec + T.liveWindowSec;
+  const unmatched = new Set(overlay.unmatchedStopIds);
   const running = new Set(
     Object.entries(index.data.timetable.services)
       .filter(([, s]) => isServiceActiveOnDate(s, serviceDate))
       .map(([id]) => id),
   );
 
-  // `${lineId}:${dir}` → segment → [trips due, trips that ran it]
-  const counts = new Map<string, Map<number, [number, number]>>();
+  // Measure network-wide live coverage across currently active scheduled rail trips so sparse
+  // overlays never misinterpret missing feed entries as outages while genuine silent drops trigger.
+  let activeSched = 0;
+  let activeLive = 0;
+  const railTrips: Array<{ trip: Trip; lineId: string; dir: 0 | 1; alreadyActive: boolean }> = [];
   for (const trip of index.data.timetable.trips) {
     if (!running.has(trip.serviceId)) continue;
     const route = index.routeById.get(trip.routeId);
-    if (!route || route.kind !== "rail" || !route.realtime) continue;
+    if (!route || route.kind !== "rail" || !route.realtime || trip.stopTimes.length < 2) continue;
+
+    const firstDep = trip.stopTimes[0]![2];
+    const lastArr = trip.stopTimes[trip.stopTimes.length - 1]![1];
+    const alreadyActive =
+      firstDep <= timeSec + T.missingFlowOriginGraceSec &&
+      lastArr > timeSec + T.missingFlowTerminalBufferSec;
+
+    if (alreadyActive) {
+      const allUnmatched = trip.stopTimes.every(([pi]) => {
+        const stopId = index.platformByIndex[pi]?.stopId;
+        return stopId !== undefined && unmatched.has(stopId);
+      });
+      if (!allUnmatched) {
+        activeSched += 1;
+        if (isMatchingOverlayTrip(overlay, trip.id, serviceDate)) {
+          activeLive += 1;
+        }
+      }
+    }
+
+    railTrips.push({ trip, lineId: route.lineId, dir: route.directionId, alreadyActive });
+  }
+
+  const broadLiveCoverage =
+    activeSched >= T.minCanceledTrips &&
+    activeLive >= T.minCanceledTrips &&
+    activeLive / activeSched >= T.minNetworkCoverageRatio;
+
+  if (!hasExplicitCancellations && !broadLiveCoverage) return [];
+
+  // `${lineId}:${dir}` → segment → [trips due, trips that ran it]
+  const counts = new Map<string, Map<number, [number, number]>>();
+  const recordHop = (
+    key: string,
+    lineId: string,
+    dir: 0 | 1,
+    fromStn: StationId,
+    toStn: StationId,
+    ran: boolean,
+    creditOnlyIfDue = false,
+  ) => {
+    let segs = counts.get(key);
+    for (const seg of lines.segments(lineId, dir, fromStn, toStn)) {
+      if (creditOnlyIfDue) {
+        const c = segs?.get(seg);
+        if (c && ran) c[1] += 1;
+        continue;
+      }
+      if (!segs) counts.set(key, (segs = new Map()));
+      const c = segs.get(seg) ?? [0, 0];
+      c[0] += 1;
+      if (ran) c[1] += 1;
+      segs.set(seg, c);
+    }
+  };
+
+  const liveResolved: ResolvedTrip[] = [];
+  for (const { trip, lineId, dir, alreadyActive } of railTrips) {
     const stations = tripStations(index, trip);
-    let resolved: ReturnType<typeof resolveTripSchedule> | undefined;
+    const key = `${lineId}:${dir}`;
+    const hasUpdate = isMatchingOverlayTrip(overlay, trip.id, serviceDate);
+    if (broadLiveCoverage && !hasUpdate && !alreadyActive) continue;
+    let resolved: ResolvedTrip | undefined;
+    if (hasUpdate) {
+      resolved = resolveTripSchedule(trip, index, overlay, serviceDate);
+      if (!resolved.canceled) liveResolved.push(resolved);
+    }
     for (let k = 0; k + 1 < trip.stopTimes.length; k++) {
       const dep = trip.stopTimes[k]![2];
       if (dep < from || dep > to) continue;
-      if (overlay.trips[trip.id])
-        resolved ??= resolveTripSchedule(trip, index, overlay, serviceDate);
-      const ran =
-        !resolved ||
-        (!resolved.canceled && !resolved.stops[k]?.skipped && !resolved.stops[k + 1]?.skipped);
-      const key = `${route.lineId}:${route.directionId}`;
-      let segs = counts.get(key);
-      if (!segs) counts.set(key, (segs = new Map()));
-      for (const seg of lines.segments(
-        route.lineId,
-        route.directionId,
-        stations[k]!,
-        stations[k + 1]!,
-      )) {
-        const c = segs.get(seg) ?? [0, 0];
-        c[0] += 1;
-        if (ran) c[1] += 1;
-        segs.set(seg, c);
+      const platA = index.platformByIndex[trip.stopTimes[k]![0]]?.stopId;
+      const platB = index.platformByIndex[trip.stopTimes[k + 1]![0]]?.stopId;
+      if ((platA && unmatched.has(platA)) || (platB && unmatched.has(platB))) continue;
+      const ran = resolved
+        ? !resolved.canceled && !resolved.stops[k]?.skipped && !resolved.stops[k + 1]?.skipped
+        : !broadLiveCoverage;
+      recordHop(key, lineId, dir, stations[k]!, stations[k + 1]!, ran);
+    }
+  }
+
+  // Credit live hops of heavily delayed static trips and unscheduled ADDED shuttles whose live
+  // departure enters the window, so reroutes/delays covering a corridor never trigger false closures.
+  if (broadLiveCoverage) {
+    for (const rt of liveResolved) {
+      const key = `${rt.route.lineId}:${rt.route.directionId}`;
+      for (let k = 0; k + 1 < rt.stops.length; k++) {
+        const sA = rt.stops[k]!;
+        const sB = rt.stops[k + 1]!;
+        if (sA.skipped || sB.skipped || sA.departureSec < from || sA.departureSec > to) continue;
+        if (unmatched.has(sA.platformStopId) || unmatched.has(sB.platformStopId)) continue;
+        recordHop(key, rt.route.lineId, rt.route.directionId, sA.stationId, sB.stationId, true, true);
+      }
+    }
+
+    // ADDED shuttles omit routeId and may serve shared corridors (e.g. EMBR->DALY across lines);
+    // credit their forward hops on every realtime rail line/direction matching that station order.
+    const railRoutes = index.data.lines.filter((l) => l.kind === "rail" && l.realtime);
+    for (const rt of resolveUnscheduledTrips(index, overlay, clock)) {
+      const nonSkipped = rt.stops.filter((s) => !s.skipped);
+      for (const line of railRoutes) {
+        for (const dir of [0, 1] as const) {
+          let prevIdx: number | undefined;
+          let backward = false;
+          for (const s of nonSkipped) {
+            const p = lines.pos(line.id, dir, s.stationId);
+            if (p === undefined) continue;
+            if (prevIdx !== undefined && p < prevIdx) {
+              backward = true;
+              break;
+            }
+            prevIdx = p;
+          }
+          if (backward) continue;
+          const key = `${line.id}:${dir}`;
+          for (let k = 0; k + 1 < rt.stops.length; k++) {
+            const sA = rt.stops[k]!;
+            const sB = rt.stops[k + 1]!;
+            if (sA.skipped || sB.skipped || sA.departureSec < from || sA.departureSec > to) continue;
+            if (unmatched.has(sA.platformStopId) || unmatched.has(sB.platformStopId)) continue;
+            recordHop(key, line.id, dir, sA.stationId, sB.stationId, true, true);
+          }
+        }
       }
     }
   }

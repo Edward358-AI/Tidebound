@@ -246,9 +246,13 @@ regular days. On three Saturdays (Aug 22, Sep 5, Sep 19) it also marks a few str
 "until …", which is accurate.
 
 **Closures from the live feed.** On a line and direction, a hop is closed when 2 or more trips
-were due to cross it in [now − 30 min, now + 30 min] and every one of them is canceled or skips
-an end of the hop. The parser already reads canceled trips and skipped stops. Whether BART sends
-them is unknown. If it never does, this rule stays quiet.
+were due to cross it in [now − 30 min, now + 30 min] and every one of them either (a) is
+explicitly `canceled` or skips an end of the hop, or (b) silently drops out of the feed during a
+broad live update (`>= 40%` of already-started, still-running scheduled realtime rail trips present
+in `overlay.trips`, `firstDep <= timeSec + 300 && lastArr > timeSec + 120`, excluding eBART
+`unmatchedStopIds`) with zero live static, delayed, or matching unscheduled `ADDED` trains traversing
+that hop. Sparse overlays (`< 40%` coverage) still require explicit cancellations/skips so synthetic
+unit fixtures never false-alarm.
 
 **Delayed stretch.** Per line and direction, order the live-tracked trains (`realtime: true`)
 along the line. Find runs of trains next to each other, with no on-time train between them,
@@ -435,6 +439,5 @@ from the arrow, and whether the schedule-closure part is cached per few minutes.
 only at timetable boundaries.
 
 **Later:** offline mode (`OFFLINE.md`) could run the schedule-closure rule on the phone, since
-it needs only the timetable. A "no trains seen where the schedule expects several" rule could
-catch unannounced shutdowns. It's left out for now because of the false-alarm risk; revisit
-with logged data.
+it needs only the timetable. Missing-corridor-flow closures above were tuned and verified against the
+Dec 7 PM meltdown logs + all existing replay baselines with zero false positives.

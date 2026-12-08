@@ -14,6 +14,7 @@ import {
 import { evaluateMotionCurve, getSegmentMotionCurve, type SegmentMotionCurve } from "./kinematics";
 import { isServiceActiveOnDate, serviceClockToEpochSec, toServiceClock } from "./time";
 import type { BartStaticData, RealtimeOverlay, ServiceClock } from "./types";
+import { resolveUnscheduledTrip, resolveUnscheduledTrips } from "./unscheduled";
 
 export type TrainStatus = "AT_STATION" | "IN_TRANSIT";
 
@@ -697,9 +698,11 @@ export function deriveTrainPositions(
   const shouldHideUnconfirmed =
     Boolean(options?.hideUnconfirmedRealtime) && Object.keys(overlay.trips).length > 0;
 
-  const activeTrips = getActiveResolvedTrips(index, overlay, clock.serviceDate, {
+  const staticTrips = getActiveResolvedTrips(index, overlay, clock.serviceDate, {
     includeBus,
   });
+  const unscheduledTrips = resolveUnscheduledTrips(index, overlay, clock);
+  const activeTrips = unscheduledTrips.length > 0 ? [...staticTrips, ...unscheduledTrips] : staticTrips;
 
   const unmatched = new Set(overlay.unmatchedStopIds);
   const derived: DerivedSingleResult[] = [];
@@ -753,7 +756,10 @@ function resolveTripForClock(
   const clock = toServiceClock(now);
   const index = getTransitIndex(data);
   const trip = index.tripById.get(tripId);
-  if (!trip) return null;
+  if (!trip) {
+    const synthetic = resolveUnscheduledTrip(tripId, index, overlay, clock);
+    return synthetic ? { clock, index, resolved: synthetic } : null;
+  }
 
   const calendar = data.timetable.services[trip.serviceId];
   if (!calendar || !isServiceActiveOnDate(calendar, clock.serviceDate)) {

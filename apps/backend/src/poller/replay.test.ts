@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import {
   deriveDisruptions,
+  deriveLineHealth,
+  deriveTrainPosition,
   deriveTrainPositions,
+  deriveUpcomingStops,
   getTransitIndex,
   isGhostUnconfirmedLeg,
   planSync,
@@ -66,7 +69,12 @@ function expectFiniteNumber(value: number | undefined, label: string): void {
   expect(Number.isFinite(value), `${label} should be finite, got ${value}`).toBe(true);
 }
 
-const SCENARIOS = ["peak-disrupted", "steady-baseline", "post-midnight"] as const;
+const SCENARIOS = [
+  "peak-disrupted",
+  "steady-baseline",
+  "post-midnight",
+  "dec7-meltdown",
+] as const;
 
 describe("NDJSON feed replay", () => {
   const activeWatchers: DisruptionWatcher[] = [];
@@ -428,6 +436,93 @@ describe("NDJSON feed replay", () => {
         expect(rp.departureSec).toBeGreaterThanOrEqual(86_400);
         expect(rp.finalArrivalSec).toBeGreaterThanOrEqual(rp.departureSec);
       }
+    }
+  });
+
+  it("dec7-meltdown: synthesizes unscheduled ADDED short-turns, detects Green-line corridor loss, and avoids false closures on normal fixtures", () => {
+    // 1. Existing baseline/disrupted/post-midnight fixtures must emit ZERO no-service closures
+    for (const cleanName of ["steady-baseline", "peak-disrupted", "post-midnight", "evening-peak-sync"] as const) {
+      const { staticData: s, ticksFile: tf } = loadScenario(cleanName);
+      for (const tick of tf.ticks) {
+        const now = new Date(tick.receivedAtMs);
+        const overlay = parseTripUpdatesProtobuf(
+          decodeBase64(tick.tripUpdatesBase64),
+          s,
+          tick.receivedAtMs,
+        );
+        const trains = deriveTrainPositions(s, overlay, now, { hideUnconfirmedRealtime: true });
+        const disruptions = deriveDisruptions(s, overlay, { now, trains, liveFresh: true });
+        expect(
+          disruptions.filter((d) => d.kind === "no-service"),
+          `${cleanName} should not trigger false no-service closures`,
+        ).toEqual([]);
+      }
+    }
+
+    // 2. Dec 7 meltdown replay verifies ADDED trains + Green corridor loss
+    const { staticData, ticksFile } = loadScenario("dec7-meltdown");
+    const { store, watcher, setNowMs } = startWatcher(staticData, ticksFile.ticks[0]!.receivedAtMs);
+
+    for (let i = 0; i < ticksFile.ticks.length; i++) {
+      const tick = ticksFile.ticks[i]!;
+      const now = new Date(tick.receivedAtMs);
+      setNowMs(tick.receivedAtMs);
+      const overlay = parseTripUpdatesProtobuf(
+        decodeBase64(tick.tripUpdatesBase64),
+        staticData,
+        tick.receivedAtMs,
+      );
+      const alerts = [
+        ...parseAlertsProtobuf(decodeBase64(tick.alerts.base64), staticData),
+        ...parseLegacyElevatorsJson(tick.elevators.payload, staticData),
+      ];
+      const etdByStation = parseLegacyEtdJson(tick.etd.payload);
+
+      const trains = deriveTrainPositions(staticData, overlay, now, {
+        hideUnconfirmedRealtime: true,
+      });
+
+      // Trip 101170510 is ADDED in EMBR->MONT->BALB (drops EMBR by tick 1 yet stays continuously tracked)
+      const added101 = trains.find((t) => t.tripId === "101170510");
+      expect(added101, `tick ${i} missing ADDED 101170510`).toBeDefined();
+      expect(added101!.realtime).toBe(true);
+      expect(added101!.headsign).toBe("Balboa Park");
+      expect(deriveTrainPosition(staticData, overlay, "101170510", now)).toBeDefined();
+      const upcoming101 = deriveUpcomingStops(staticData, overlay, "101170510", now);
+      expect(upcoming101).not.toBeNull();
+      expect(upcoming101!.length).toBeGreaterThanOrEqual(5);
+
+      if (i >= 1) {
+        // 113170410 (19TH -> BALB) enters the approach window at tick 1
+        const added113 = trains.find((t) => t.tripId === "113170410");
+        expect(added113, `tick ${i} missing ADDED 113170410`).toBeDefined();
+        expect(added113!.realtime).toBe(true);
+        expect(added113!.headsign).toBe("Balboa Park");
+      }
+
+      // Unmatched eBART trip IDs (684..697) must NOT be synthesized as separate duplicate trains
+      for (const ebartId of ["684", "691", "693"]) {
+        expect(trains.find((t) => t.tripId === ebartId)).toBeUndefined();
+      }
+
+      const health = deriveLineHealth(staticData, overlay, now, { trains });
+      expect(health.every((h) => h.lineId && Number.isFinite(h.activeTrains))).toBe(true);
+
+      store.update((cur) => ({
+        ...cur,
+        version: cur.version + 1,
+        updatedAtMs: tick.receivedAtMs,
+        tripUpdatesUpdatedAtMs: tick.receivedAtMs,
+        etdUpdatedAtMs: tick.etd.receivedAtMs,
+        alertsUpdatedAtMs: tick.alerts.receivedAtMs,
+        overlay,
+        etdByStation,
+        alerts,
+      }));
+
+      const closures = watcher.current().filter((d) => d.kind === "no-service");
+      expect(closures.some((d) => d.lineId === "green" && d.directionId === 1)).toBe(true);
+      expect(closures.some((d) => d.lineId === "green" && d.directionId === 0)).toBe(true);
     }
   });
 });
