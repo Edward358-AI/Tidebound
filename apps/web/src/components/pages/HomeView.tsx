@@ -46,6 +46,7 @@ import {
 import { useClockNowMs, useElapsedTickSec, usePreferences } from "@/lib/preferences";
 import { subscribeSyncSession } from "@/lib/realtime";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
+import { maybeSaveCompletedSyncRide } from "@/lib/sync-ride-log";
 import { clearStoredRiderCredentials, readStoredRiderId } from "@/lib/sync-storage";
 import type { SyncSession } from "@/lib/types";
 import {
@@ -70,6 +71,7 @@ export function HomeView() {
   const {
     savedStations,
     addSavedStation,
+    fareCategory,
     activeSync,
     setActiveSync,
     clearActiveSync,
@@ -162,6 +164,22 @@ export function HomeView() {
   const validActiveSync =
     hydrated && activeSync && (nowMs <= 0 || activeSync.expiresAtMs > nowMs) ? activeSync : null;
   const activeSyncCode = validActiveSync ? validActiveSync.code.trim().toUpperCase() : null;
+
+  useEffect(() => {
+    if (SAMPLE_DATA_ONLY || !activeSyncSession?.itinerary) return;
+    const riderId = readStoredRiderId(activeSyncSession.code);
+    if (!riderId) return;
+    const myRider = activeSyncSession.riders.find((r) => r.id === riderId);
+    if (!myRider || (myRider.progress !== "ARRIVED" && myRider.progress !== "LIKELY_ARRIVED")) {
+      return;
+    }
+    void maybeSaveCompletedSyncRide({
+      session: activeSyncSession,
+      riderId,
+      fareCategory,
+      completedAtMs: activeSyncSession.updatedAtMs > 0 ? activeSyncSession.updatedAtMs : Date.now(),
+    });
+  }, [activeSyncSession, fareCategory]);
 
   useEffect(() => {
     if (!activeSyncCode) {

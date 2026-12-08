@@ -1,12 +1,13 @@
 "use client";
 
 import type { StationId } from "@tidebound/bart-data";
-import { toServiceClock } from "@tidebound/bart-math";
+import { toServiceClock, type RideLogEntry } from "@tidebound/bart-math";
 import { ChevronDown, ChevronUp, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
+import { RideReceiptCard } from "@/components/transit/RideReceiptCard";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { ChangedValue } from "@/components/ui/ChangedValue";
@@ -15,8 +16,14 @@ import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { useActiveTrip } from "@/lib/active-trip";
 import { getStationName, lineById } from "@/lib/bart-static";
-import { formatClockTime, formatDelay, formatDuration, formatTransferCue } from "@/lib/format";
+import { formatClockTime, formatDelay, formatTransferCue } from "@/lib/format";
 import { useClockNowMs, usePreferences } from "@/lib/preferences";
+import {
+  readRideLogbook,
+  removeRideLogEntry,
+  subscribeRideLogbook,
+  upsertRideLogEntry,
+} from "@/lib/ride-log-storage";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 
 import styles from "./ActiveTripView.module.css";
@@ -53,7 +60,7 @@ export function ActiveTripView() {
     endTrip,
     dismissCompleted,
   } = useActiveTrip();
-  const { defaultAlarmLeadMin, notificationPrefs } = usePreferences();
+  const { defaultAlarmLeadMin, notificationPrefs, showToast } = usePreferences();
   const nowMs = useClockNowMs();
 
   const [stopsExpanded, setStopsExpanded] = useState(false);
@@ -61,6 +68,21 @@ export function ActiveTripView() {
   const [pickedDest, setPickedDest] = useState<StationId | null>(null);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [savedReceipt, setSavedReceipt] = useState<RideLogEntry | null>(null);
+
+  const savedReceiptId = activeTrip?.savedReceiptId ?? null;
+  useEffect(() => {
+    if (!savedReceiptId) {
+      setSavedReceipt(null);
+      return;
+    }
+    const sync = () => {
+      const found = readRideLogbook().find((e) => e.id === savedReceiptId) ?? null;
+      setSavedReceipt(found);
+    };
+    sync();
+    return subscribeRideLogbook(sync);
+  }, [savedReceiptId]);
 
   if (!hydrated) {
     return (
@@ -122,72 +144,97 @@ export function ActiveTripView() {
     activeTrip.progress === "ARRIVED" ||
     activeTrip.progress === "LIKELY_ARRIVED";
 
-  // Completed summary (Slice 4 upgrades this into the full RideReceiptCard)
   if (activeTrip.planStatus === "COMPLETED") {
     const isLikely = activeTrip.progress === "LIKELY_ARRIVED";
-    const totalLegs = activeTrip.completedLegs.length || activeTrip.itinerary.legs.length;
-    const totalDuration =
+    const fallbackLegs =
       activeTrip.completedLegs.length > 0
-        ? Math.max(
-            0,
-            activeTrip.completedLegs[activeTrip.completedLegs.length - 1]!.actualArrivalSec -
-              activeTrip.completedLegs[0]!.actualDepartureSec,
-          )
+        ? activeTrip.completedLegs
+        : activeTrip.itinerary.legs.map((leg) => ({
+            lineId: leg.lineId,
+            routeId: leg.routeId,
+            tripId: leg.tripId,
+            headsign: leg.headsign,
+            originStationId: leg.originStationId,
+            destinationStationId: leg.destinationStationId,
+            scheduledDepartureSec: leg.scheduledDepartureSec,
+            actualDepartureSec: leg.departureSec,
+            scheduledArrivalSec: leg.scheduledArrivalSec,
+            actualArrivalSec: leg.arrivalSec,
+            departureDelaySec: leg.departureDelaySec,
+            arrivalDelaySec: leg.arrivalDelaySec,
+            stopCount: leg.stopCount,
+            intermediateStationIds: [],
+            distanceM: 0,
+          }));
+    const firstLeg = fallbackLegs[0];
+    const lastLeg = fallbackLegs[fallbackLegs.length - 1];
+    const fallbackDuration =
+      firstLeg && lastLeg
+        ? Math.max(0, lastLeg.actualArrivalSec - firstLeg.actualDepartureSec)
         : activeTrip.itinerary.durationSec;
+    const fallbackDistanceM = fallbackLegs.reduce((sum, l) => sum + l.distanceM, 0);
+    const baselineSchedArr =
+      activeTrip.initialScheduledArrivalSec ?? lastLeg?.scheduledArrivalSec ?? 0;
+    const fallbackDelaySec = lastLeg ? lastLeg.actualArrivalSec - baselineSchedArr : 0;
+
+    const receiptEntry: RideLogEntry = savedReceipt ?? {
+      id: activeTrip.savedReceiptId ?? `solo:${activeTrip.id}`,
+      version: 1,
+      mode: "solo",
+      serviceDate: activeTrip.serviceDate,
+      startedAtMs: activeTrip.startedAtMs,
+      completedAtMs: activeTrip.progressUpdatedAtMs,
+      originStationId: firstLeg?.originStationId ?? activeTrip.originStationId,
+      destinationStationId: lastLeg?.destinationStationId ?? activeTrip.destinationStationId,
+      legs: fallbackLegs,
+      totalDistanceM: fallbackDistanceM,
+      totalDurationSec: fallbackDuration,
+      totalDelaySec: fallbackDelaySec,
+      transferCount: Math.max(0, fallbackLegs.length - 1),
+      fareCents: activeTrip.itinerary.fareCents,
+      fareCategory: activeTrip.fareCategory,
+      completionKind: isLikely ? "likely-arrived" : "arrived",
+      source: "web-manual",
+    };
+
+    const handleRemoveReceipt = () => {
+      if (!savedReceipt) return;
+      const snapshot = savedReceipt;
+      removeRideLogEntry(snapshot.id);
+      setSavedReceipt(null);
+      showToast("Removed from logbook", {
+        actionLabel: "Undo",
+        onAction: () => {
+          upsertRideLogEntry(snapshot);
+          setSavedReceipt(snapshot);
+        },
+      });
+    };
 
     return (
       <div className={`container ${styles.page}`}>
-        <section className={styles.heroCard} aria-label="Completed trip summary">
-          <div className={styles.bannerTitle}>
-            <SignalGlyph tone="fine" size={10} />
-            <h1 className="type-heading">
-              {isLikely ? `Likely arrived at ${destName}` : `Arrived at ${destName}`}
-            </h1>
-          </div>
-          <p className="type-body" style={{ color: "var(--text-2)" }}>
-            {originName} → {destName} · {formatDuration(totalDuration)} · {totalLegs}{" "}
-            {totalLegs === 1 ? "leg" : "legs"}
-            {activeTrip.savedReceiptId ? " · Saved to logbook" : ""}
-          </p>
-
-          <div className={styles.actionsRow}>
-            <Button
-              variant="primary"
-              onClick={() => {
-                const href = `/plan?from=${activeTrip.destinationStationId}&to=${activeTrip.originStationId}&mode=now`;
-                dismissCompleted();
-                router.push(href);
-              }}
-            >
-              Plan return trip
-            </Button>
-            <ButtonLink href="/plan/logbook" variant="secondary">
-              View in logbook
-            </ButtonLink>
-            <Button variant="quiet" onClick={dismissCompleted}>
-              Done
-            </Button>
-          </div>
-
-          {isLikely && canUndoWindow && (
-            <div className={styles.quietRow}>
-              <Button
-                variant="quiet"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await markMissedStop();
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Actually missed my stop
-              </Button>
-            </div>
-          )}
-        </section>
+        <RideReceiptCard
+          entry={receiptEntry}
+          variant="completed"
+          savedToLogbook={Boolean(savedReceipt)}
+          canMissedStopUndo={canUndoWindow}
+          busy={busy}
+          onPlanReturn={() => {
+            const href = `/plan?from=${activeTrip.destinationStationId}&to=${activeTrip.originStationId}&mode=now`;
+            dismissCompleted();
+            router.push(href);
+          }}
+          onDone={dismissCompleted}
+          onRemove={savedReceipt ? handleRemoveReceipt : undefined}
+          onMissedStop={async () => {
+            setBusy(true);
+            try {
+              await markMissedStop();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
       </div>
     );
   }

@@ -1,4 +1,4 @@
-import type { StationId } from "@tidebound/bart-data";
+import type { Line, Station, StationId } from "@tidebound/bart-data";
 
 import type { ActiveTripSession } from "./active-trip";
 import { calculateFare, type FareCategoryKey } from "./fares";
@@ -459,10 +459,10 @@ export function buildSyncRideReceipt(
  * and dynamic rail-line progress over a local Ride Logbook.
  */
 export function computeLogbookStats(
-  data: BartStaticData,
+  data: { readonly stations: readonly Station[]; readonly lines: readonly Line[] },
   entries: readonly RideLogEntry[],
 ): LogbookStats {
-  const index = getTransitIndex(data);
+  const stationIds = new Set(data.stations.map((s) => s.id));
   const railLines = data.lines.filter((l) => l.kind === "rail");
 
   let totalDistanceM = 0;
@@ -513,16 +513,16 @@ export function computeLogbookStats(
     }
 
     for (const leg of entry.legs) {
-      if (index.stationById.has(leg.originStationId)) {
+      if (stationIds.has(leg.originStationId)) {
         visitedSet.add(leg.originStationId);
         stoppedSet.add(leg.originStationId);
       }
-      if (index.stationById.has(leg.destinationStationId)) {
+      if (stationIds.has(leg.destinationStationId)) {
         visitedSet.add(leg.destinationStationId);
         stoppedSet.add(leg.destinationStationId);
       }
       for (const midId of leg.intermediateStationIds) {
-        if (index.stationById.has(midId)) {
+        if (stationIds.has(midId)) {
           visitedSet.add(midId);
         }
       }

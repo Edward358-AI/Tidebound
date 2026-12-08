@@ -9,6 +9,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ActiveTripView } from "@/components/pages/ActiveTripView";
+import { readRideLogbook, upsertRideLogEntry } from "@/lib/ride-log-storage";
+
+const showToastMock = vi.fn();
 
 let mockActiveTrip: ActiveTripSession | null = null;
 const mockMarkBoarded = vi.fn();
@@ -32,6 +35,7 @@ vi.mock("@/lib/preferences", () => ({
   usePreferences: () => ({
     defaultAlarmLeadMin: 2,
     notificationPrefs: { enabled: false, stopAlarms: true, syncCritical: true, syncUpdates: true },
+    showToast: showToastMock,
   }),
   useClockNowMs: () => new Date("2026-12-04T08:25:00-08:00").getTime(),
 }));
@@ -181,5 +185,68 @@ describe("ActiveTripView", () => {
     fireEvent.click(screen.getByRole("button", { name: "End trip" }));
     fireEvent.click(screen.getByRole("button", { name: "Save & end" }));
     expect(mockEndTrip).toHaveBeenCalledWith({ savePartial: true });
+  });
+
+  it("renders RideReceiptCard on COMPLETED with Remove from logbook + undo toast", () => {
+    window.localStorage.clear();
+    showToastMock.mockReset();
+    const savedId = "solo:trip-completed-1";
+    upsertRideLogEntry({
+      id: savedId,
+      version: 1,
+      mode: "solo",
+      serviceDate: "20261204",
+      startedAtMs: 1_796_400_000_000,
+      completedAtMs: 1_796_401_500_000,
+      originStationId: "ROCK",
+      destinationStationId: "EMBR",
+      legs: [
+        {
+          lineId: "yellow",
+          routeId: "yellow-s",
+          tripId: "trip-view-1",
+          headsign: "SFO",
+          originStationId: "ROCK",
+          destinationStationId: "EMBR",
+          scheduledDepartureSec: 30_600,
+          actualDepartureSec: 30_600,
+          scheduledArrivalSec: 31_800,
+          actualArrivalSec: 31_800,
+          departureDelaySec: 0,
+          arrivalDelaySec: 0,
+          stopCount: 2,
+          intermediateStationIds: ["MCAR"],
+          distanceM: 16_093.44,
+        },
+      ],
+      totalDistanceM: 16_093.44,
+      totalDurationSec: 1_200,
+      totalDelaySec: 0,
+      transferCount: 0,
+      fareCents: 465,
+      fareCategory: "clipper",
+      completionKind: "arrived",
+      source: "web-manual",
+    });
+
+    mockActiveTrip = {
+      ...makeTrip(),
+      planStatus: "COMPLETED",
+      progress: "ARRIVED",
+      savedReceiptId: savedId,
+    };
+
+    render(<ActiveTripView />);
+    expect(screen.getByText("Arrived at Embarcadero")).toBeTruthy();
+    expect(screen.getByText("10.0 mi")).toBeTruthy();
+    expect(screen.getByText("$4.65")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove from logbook" }));
+    expect(readRideLogbook()).toHaveLength(0);
+    expect(showToastMock).toHaveBeenCalledWith(
+      "Removed from logbook",
+      expect.objectContaining({ actionLabel: "Undo" }),
+    );
+    window.localStorage.clear();
   });
 });

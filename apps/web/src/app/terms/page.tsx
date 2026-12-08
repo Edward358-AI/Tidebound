@@ -17,7 +17,7 @@ export const metadata: Metadata = buildPageMetadata({
   path: "/terms",
 });
 
-// Checked against the code on 2026-12-04; the maintainer approves it before launch (DESIGN.md
+// Checked against the code on 2026-12-08; the maintainer approves it before launch (DESIGN.md
 // §11.7).
 const SECTIONS: readonly LegalSection[] = [
   {
@@ -44,15 +44,24 @@ const SECTIONS: readonly LegalSection[] = [
     ),
   },
   {
-    heading: "Stop alarms",
+    heading: "Active trips, stop alarms, and ride logbook",
     body: (
-      <p>
-        Stop alarms are a convenience, not a guarantee. Without background alerts enabled in
-        Settings, they only run while the Tidebound tab stays open, and phones may pause background
-        tabs. Even with background push alerts enabled (including when added to your Home Screen on
-        iOS), delivery depends on network signal, your browser or device push service, and
-        BART&apos;s live feeds. Always keep track of your stop yourself.
-      </p>
+      <>
+        <p>
+          Active solo trips and your ride logbook (including both solo trips and locally saved past
+          Train Sync rides) are stored strictly on your device in local storage and are never
+          tracked, logged, or sent to Tidebound&apos;s servers. Because they live only in your
+          browser, clearing site data removes them unless you export a JSON copy in Settings.
+        </p>
+        <p>
+          Boarding reminders and exit stop alarms are a convenience, not a guarantee. Without
+          background alerts enabled in Settings, they only run while the Tidebound tab stays open,
+          and phones may pause background tabs. Even with background push alerts enabled (which send
+          only an anonymous trip, stop, alert kind, lead time, and push subscription for up to 4
+          hours), delivery depends on network signal, your browser or device push service, and
+          BART&apos;s live feeds. Always keep track of your train and stop yourself.
+        </p>
+      </>
     ),
   },
   {
@@ -61,7 +70,8 @@ const SECTIONS: readonly LegalSection[] = [
       <p>
         Anyone with a sync code can view the room&apos;s riders, stations, and plan—and up to 4
         riders can join unless the host locks the room—so share codes only with people you know. The
-        room&apos;s host can change room settings, remove riders, or end the sync. Tidebound only
+        room&apos;s host can change room settings, remove riders, or end the sync. Active Train Sync
+        rooms are ephemeral 4-hour server sessions with no server-side ride history. Tidebound only
         suggests trains; you&apos;re responsible for your own safety and plans when meeting someone.
       </p>
     ),
@@ -139,7 +149,7 @@ export default function TermsPage() {
     <AppShell>
       <LegalPage
         title="Terms"
-        updated="December 4, 2026"
+        updated="December 8, 2026"
         intro={
           <p>
             By using Tidebound, you agree to these terms. If you don&apos;t agree, please don&apos;t

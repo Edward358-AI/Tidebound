@@ -203,6 +203,54 @@ export const metaSchema = z.object({
   }),
 });
 
+export const rideLogLegSchema = z.object({
+  lineId: z.string().min(1),
+  routeId: z.string().min(1),
+  tripId: z.string().min(1),
+  headsign: z.string().min(1),
+  originStationId: stationIdSchema,
+  destinationStationId: stationIdSchema,
+  scheduledDepartureSec: z.number().finite(),
+  actualDepartureSec: z.number().finite(),
+  scheduledArrivalSec: z.number().finite(),
+  actualArrivalSec: z.number().finite(),
+  departureDelaySec: z.number().finite(),
+  arrivalDelaySec: z.number().finite(),
+  stopCount: z.number().int().nonnegative(),
+  intermediateStationIds: z.array(stationIdSchema),
+  distanceM: z.number().finite().nonnegative(),
+});
+
+export const rideLogEntrySchema = z.object({
+  id: z.string().min(1).max(200),
+  version: z.literal(1),
+  mode: z.enum(["solo", "sync"]),
+  syncRiderCount: z.number().int().positive().max(16).optional(),
+  serviceDate: gtfsDateSchema,
+  startedAtMs: z.number().finite(),
+  completedAtMs: z.number().finite(),
+  originStationId: stationIdSchema,
+  destinationStationId: stationIdSchema,
+  legs: z.array(rideLogLegSchema).min(1),
+  totalDistanceM: z.number().finite().nonnegative(),
+  totalDurationSec: z.number().finite().nonnegative(),
+  totalDelaySec: z.number().finite(),
+  transferCount: z.number().int().nonnegative(),
+  fareCents: z.number().int().nonnegative(),
+  fareCategory: z.string().min(1).max(32),
+  completionKind: z.enum(["arrived", "likely-arrived", "ended-early"]),
+  source: z.enum(["web-manual", "mobile-gps"]),
+});
+
+export const rideLogImportSchema = z.union([
+  z.array(rideLogEntrySchema),
+  z.object({
+    version: z.literal(1),
+    exportedAt: z.string().optional(),
+    entries: z.array(rideLogEntrySchema),
+  }),
+]);
+
 export type Platform = z.infer<typeof platformSchema>;
 export type Station = z.infer<typeof stationSchema>;
 export type LineRoute = z.infer<typeof lineRouteSchema>;

@@ -500,6 +500,105 @@ test.describe("Mobile layout & modal overlap audit", () => {
     await expect(page.getByRole("heading", { name: "No active trip" })).toBeVisible();
     await assertMobileLayoutHealthy(page, "Active trip (/trip empty)");
 
+    // Ride logbook (/plan/logbook) empty -> seeded rides + expanded Stations & lines + receipt
+    await page.goto("/plan/logbook", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Ride logbook" })).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Ride logbook (/plan/logbook empty)");
+
+    await page.evaluate(() => {
+      const sampleRides = [
+        {
+          id: "solo:e2e-1",
+          version: 1,
+          mode: "solo",
+          serviceDate: "20261206",
+          startedAtMs: 1796580000000,
+          completedAtMs: 1796581800000,
+          originStationId: "ROCK",
+          destinationStationId: "EMBR",
+          legs: [
+            {
+              lineId: "yellow",
+              routeId: "R-Y",
+              tripId: "T-E2E-1",
+              headsign: "SFO",
+              originStationId: "ROCK",
+              destinationStationId: "EMBR",
+              scheduledDepartureSec: 30600,
+              actualDepartureSec: 30600,
+              scheduledArrivalSec: 32100,
+              actualArrivalSec: 32160,
+              departureDelaySec: 0,
+              arrivalDelaySec: 60,
+              stopCount: 5,
+              intermediateStationIds: ["MCAR", "19TH", "12TH", "WOAK"],
+              distanceM: 16093.44,
+            },
+          ],
+          totalDistanceM: 16093.44,
+          totalDurationSec: 1560,
+          totalDelaySec: 60,
+          transferCount: 0,
+          fareCents: 465,
+          fareCategory: "clipper",
+          completionKind: "arrived",
+          source: "web-manual",
+        },
+        {
+          id: "sync:K7P4M2:20261205:r-1",
+          version: 1,
+          mode: "sync",
+          syncRiderCount: 2,
+          serviceDate: "20261205",
+          startedAtMs: 1796500000000,
+          completedAtMs: 1796501500000,
+          originStationId: "DBRK",
+          destinationStationId: "LAKE",
+          legs: [
+            {
+              lineId: "orange",
+              routeId: "R-O",
+              tripId: "T-E2E-2",
+              headsign: "Berryessa",
+              originStationId: "DBRK",
+              destinationStationId: "LAKE",
+              scheduledDepartureSec: 36000,
+              actualDepartureSec: 36000,
+              scheduledArrivalSec: 37200,
+              actualArrivalSec: 37500,
+              departureDelaySec: 0,
+              arrivalDelaySec: 300,
+              stopCount: 5,
+              intermediateStationIds: ["ASHB", "MCAR", "19TH", "12TH"],
+              distanceM: 8046.72,
+            },
+          ],
+          totalDistanceM: 8046.72,
+          totalDurationSec: 1500,
+          totalDelaySec: 300,
+          transferCount: 0,
+          fareCents: 345,
+          fareCategory: "clipper",
+          completionKind: "arrived",
+          source: "web-manual",
+        },
+      ];
+      window.localStorage.setItem("tidebound.rideLogbook", JSON.stringify(sampleRides));
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("15.0 mi")).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Ride logbook (/plan/logbook populated)");
+
+    await page.getByRole("button", { name: /Stations & lines/i }).click();
+    await expect(page.getByText("West Oakland")).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Ride logbook (/plan/logbook stations & lines expanded)");
+
+    await page.getByRole("button", { name: /Rockridge to Embarcadero/i }).click();
+    await expect(page.getByRole("link", { name: "Ride again" })).toBeVisible();
+    await assertMobileLayoutHealthy(page, "Ride logbook (/plan/logbook receipt expanded)");
+
+    await page.evaluate(() => window.localStorage.removeItem("tidebound.rideLogbook"));
+
     // Map (/map) peek -> half -> full -> selected train -> station quickview
     await page.goto("/map", { waitUntil: "domcontentloaded" });
     const panel = page.getByRole("complementary", { name: "Train map details" });

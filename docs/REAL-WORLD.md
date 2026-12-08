@@ -216,6 +216,25 @@ See [`OFFLINE.md`](OFFLINE.md).
   - Pass if the target phone receives the push notification (`"Did you make the train?"`) and
     subsequent nudges within 2 minutes are rate-limited.
 
+## Active trip & ride logbook (`ACTIVE-TRIP.md`)
+
+- [ ] **End-to-end guided solo trip across a transfer & Transbay Tube** 🚆
+  - Plan a multi-leg trip in `/plan`, tap **Start trip**, and ride it with `/trip` and `/map`
+    (checking `You` stays pinned at your origin until `"Leaving"`, then moves onto your train
+    arrow, while your next transfer leg stays highlighted under a single-line filter).
+  - Pass if offline check-ins inside the Tube commit locally with `~` estimates, live GTFS-RT
+    reconciles cleanly after emerging, and arrival transitions into a Ride Receipt with realistic
+    mileage and fare.
+- [ ] **`T - 10 min` pre-boarding & exit push alarms on locked phone** 🏠🚆
+  - Enable Background alerts in `/settings`, start a trip 15+ min ahead, lock the phone, and
+    confirm the `"Board in ~10 min"` push arrives and opens `/trip`; then tap **Boarded** and
+    confirm the boarding alarm cancels while the exit stop alarm fires at your lead time.
+- [ ] **Ride logbook persistence, Sync arrival logging, and JSON backup round-trip** 🏠🚆
+  - Finish both a solo trip and a Train Sync ride (`ARRIVED` / `LIKELY_ARRIVED`), confirm both
+    appear in `/plan/logbook` (with passed-through stations marked visited and zero friend names
+    or room codes stored), test **Remove** + reload on a completed Sync room (tombstone prevents
+    re-adding), and export/import the logbook JSON in `/settings#data`.
+
 ## Hosting
 
 - [ ] **The backend stays up for a whole day** 🏠

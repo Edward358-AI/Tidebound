@@ -401,6 +401,7 @@
             <code>deriveLineHealth</code> <code>T-39</code>,
             <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
             <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>,
+            <code>active-trip</code> &amp; <code>ride-log</code> (<code>docs/ACTIVE-TRIP.md</code>),
             <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
             <code>T-40</code>/<code>T-56</code>, departure gap/last-train cues <code>T-34</code>,
             timed transfer margins &amp; <code>TransferRisk</code> <code>T-35</code>, and
@@ -413,13 +414,14 @@
           <td class="state-done">
             Done (live BART feeds verified; <code>upcomingStops</code>,
             <code>DisruptionWatcher</code>, stuck-<code>"Leaving"</code> held-train detection,
-            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push +
-            <code>STATE_DIR</code> persistence, Train Sync v2 4-rider Host/check-in engine,
-            <code>T-43</code> gzip/CORS/snapshot caching + weak <code>ETag</code>/<code>304</code>,
-            <code>T-54</code>/<code>T-55</code> idle auto-pause, 0-observer skip/lazy catch-up &amp;
-            tiered TTL cleanup, <code>T-39</code> <code>lineHealth</code> on
-            <code>/v1/alerts</code>, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
-            departure cues, transfer margins &amp; <code>avoidElevatorOutages</code> routing)
+            <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push arrival +
+            <code>T-10m</code> boarding alarms + <code>STATE_DIR</code> persistence, Train Sync v2
+            4-rider Host/check-in engine, <code>T-43</code> gzip/CORS/snapshot caching + weak
+            <code>ETag</code>/<code>304</code>, <code>T-54</code>/<code>T-55</code> idle
+            auto-pause, 0-observer skip/lazy catch-up &amp; tiered TTL cleanup,
+            <code>T-39</code> <code>lineHealth</code> on <code>/v1/alerts</code>, and
+            <code>T-34</code>/<code>T-35</code>/<code>T-38</code> departure cues, transfer margins
+            &amp; <code>avoidElevatorOutages</code> routing)
           </td>
           <td>Dec 8, 2026</td>
         </tr>
@@ -433,9 +435,11 @@
             <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
             clock compensation, <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> + expiry
             copy, Train Sync v2 Slices A–D, <code>T-39</code> Line Health strip on
-            <code>/alerts</code>, <code>T-42</code> linear schematic strip on <code>/map</code>, and
+            <code>/alerts</code>, <code>T-42</code> linear schematic strip on <code>/map</code>,
             <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
-            trailing gaps, last-train/transfer-risk cues &amp; elevator-aware planning)
+            trailing gaps, last-train/transfer-risk cues &amp; elevator-aware planning, and Guided
+            Active Trip <code>/trip</code> + <code>/map</code> pin + on-device Ride Logbook
+            <code>/plan/logbook</code>)
           </td>
           <td>Dec 8, 2026</td>
         </tr>
@@ -1140,6 +1144,55 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 8, 2026</div>
   <ul>
+    <li>
+      Implemented Wave 4 · Option 3 — Guided Active Trip &amp; On-Device Ride Logbook
+      (<code>docs/ACTIVE-TRIP.md</code>, Slices 1–4, <code>neon</code> pending review):
+      <ul>
+        <li>
+          <strong>Slice 1 (<code>packages/bart-math</code>):</strong> added pure
+          <code>active-trip.ts</code> (<code>createActiveTripSession</code>,
+          <code>replanActiveTrip</code> with silent <code>&lt; 60 s</code> updates,
+          <code>&gt;= 180 s</code> rival hysteresis, <code>lockedTrip</code> downstream replanning,
+          <code>ASSUMED_MISSED</code> 75 s grace + rollback, <code>NO_SERVICE_REMAINING</code>,
+          post-midnight continuity, and 2 h / 03:00 AM stale auto-finalize) and
+          <code>ride-log.ts</code> (geodesic GTFS polyline <code>computeLegDistanceMeters</code>,
+          <code>buildSoloRideReceipt</code>, PII-free deterministic
+          <code>buildSyncRideReceipt</code>, and passing-through
+          <code>computeLogbookStats</code> usable with lightweight <code>{ stations, lines }</code>).
+        </li>
+        <li>
+          <strong>Slice 2 (<code>apps/backend</code>, <code>packages/bart-ui</code>,
+          <code>apps/web</code>):</strong> extended <code>POST /v1/push/alarms</code> with
+          backward-compatible <code>kind: "boarding"</code> (<code>T - 10 min</code>, 4 h ephemeral
+          TTL) and <code>returnPath: "trip"</code>; added <code>ActiveTripProvider</code>,
+          <code>/trip</code> live leg-by-leg guidance + check-ins + default-on auto boarding/exit
+          alarms, <code>/plan</code> <code>Start trip</code> + mutual-exclusivity gates with Train
+          Sync, and <code>/</code> Upcoming alerts integration.
+        </li>
+        <li>
+          <strong>Slice 3 (<code>/map</code> integration):</strong> added
+          <code>deriveMapActiveTripHighlight</code> (<code>map-style.ts</code>) reusing
+          <code>MapSyncHighlight</code> (cyan <code>You</code> pin at origin pre-<code>"Leaving"</code>
+          / on train arrow post-<code>"Leaving"</code>, chip-free transfer arrows,
+          <code>MISSED_STOP</code> pin), single-line filter bypass (<code>visibleTrains</code>) on
+          canvas + list view, compact Active Trip top strip (<code>"Back to trip ›"</code> + quick
+          focus), and <code>"Your active train"</code> / <code>"Your next leg"</code> detail labels
+          in <code>MapView.tsx</code>.
+        </li>
+        <li>
+          <strong>Slice 4 (Ride Receipt, Logbook, Sync logging, backup &amp; legal):</strong> added
+          <code>RideReceiptCard</code>, upgraded <code>/trip</code> <code>COMPLETED</code> view,
+          added lazy Train Sync arrival logging with <code>dismissedSyncReceipts</code> tombstones
+          (<code>SyncRoomView</code>, <code>HomeView</code>) keeping <code>timetable.json</code> out
+          of all cold HTML shells, added <code>/plan</code> <code>Plan | Logbook</code> switcher +
+          <code>"Recent rides"</code> strip + <code>/plan/logbook</code> (<code>LogbookView</code>
+          with dynamic 50-station passing-through grid and <code>All | Solo | Train Sync</code>
+          filters), added <code>/settings#data</code> Zod-validated JSON export/import/clear, and
+          updated <code>/privacy</code> and <code>/terms</code> (<code>§5.5</code>) plus
+          <code>docs/REAL-WORLD.md</code>.
+        </li>
+      </ul>
+    </li>
     <li>
       Implemented Wave 4 · Option 2 telemetry, map schematic, and doc-drift cleanup
       (<code>T-39</code>, <code>T-42</code>, <code>neon</code> pending review):

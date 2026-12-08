@@ -1,13 +1,21 @@
 "use client";
 
-import type { FareCategoryKey } from "@tidebound/bart-math";
+import { computeLogbookStats, type FareCategoryKey, type RideLogEntry } from "@tidebound/bart-math";
 import type { ThemeMode } from "@tidebound/bart-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { SavedStationsSheet } from "@/components/transit/SavedStationsSheet";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { allStations } from "@/lib/bart-static";
+import { allStations, railLines } from "@/lib/bart-static";
+import {
+  clearRideLogbook,
+  parseAndMergeRideLogbookImport,
+  readRideLogbook,
+  serializeRideLogbookExport,
+  subscribeRideLogbook,
+  writeRideLogbook,
+} from "@/lib/ride-log-storage";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import {
   cancelOfflineMapDownload,
@@ -184,6 +192,76 @@ export function SettingsView() {
   } | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [logbookEntries, setLogbookEntries] = useState<RideLogEntry[]>([]);
+  const [logbookFeedback, setLogbookFeedback] = useState<{ tone: "ok" | "err"; text: string } | null>(
+    null,
+  );
+  const [confirmClearLogbookOpen, setConfirmClearLogbookOpen] = useState(false);
+  const logbookFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const sync = () => setLogbookEntries(readRideLogbook());
+    sync();
+    return subscribeRideLogbook(sync);
+  }, []);
+
+  const logbookStats = useMemo(
+    () => computeLogbookStats({ stations: allStations, lines: railLines }, logbookEntries),
+    [logbookEntries],
+  );
+
+  const handleExportLogbookJson = () => {
+    if (logbookEntries.length === 0 || typeof document === "undefined") return;
+    const json = serializeRideLogbookExport(logbookEntries);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const today = new Date().toISOString().slice(0, 10);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `tidebound-logbook-${today}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Ride logbook exported");
+  };
+
+  const handleImportLogbookFile = async (file: File | null) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setLogbookFeedback({ tone: "err", text: "File is too large (max 5 MB)." });
+      if (logbookFileInputRef.current) logbookFileInputRef.current.value = "";
+      return;
+    }
+    try {
+      const text = await file.text();
+      const res = parseAndMergeRideLogbookImport(text, readRideLogbook());
+      if (!res.ok) {
+        setLogbookFeedback({ tone: "err", text: res.error });
+        return;
+      }
+      const next = writeRideLogbook(res.merged);
+      setLogbookEntries(next);
+      setLogbookFeedback({
+        tone: "ok",
+        text: `Added ${res.addedCount} ${res.addedCount === 1 ? "ride" : "rides"} (${res.skippedCount} ${res.skippedCount === 1 ? "duplicate" : "duplicates"} skipped)`,
+      });
+    } catch {
+      setLogbookFeedback({ tone: "err", text: "Could not read the selected file." });
+    } finally {
+      if (logbookFileInputRef.current) {
+        logbookFileInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleConfirmClearLogbook = () => {
+    setConfirmClearLogbookOpen(false);
+    clearRideLogbook();
+    setLogbookEntries([]);
+    setLogbookFeedback(null);
+    showToast("Ride logbook cleared");
+  };
   const [savedStationsSheetOpen, setSavedStationsSheetOpen] = useState(false);
 
   useEffect(() => {
@@ -473,6 +551,8 @@ export function SettingsView() {
     setImportError(null);
     setImportPreview(null);
     setPushFeedback(null);
+    setLogbookFeedback(null);
+    setConfirmClearLogbookOpen(false);
     showToast("Local data cleared");
   };
 
@@ -638,7 +718,7 @@ export function SettingsView() {
       </section>
 
       {/* 3. Offline & saved data */}
-      <section className={styles.section} aria-labelledby="settings-offline-heading">
+      <section id="data" className={styles.section} aria-labelledby="settings-offline-heading">
         <h2 id="settings-offline-heading" className={`type-subheading ${styles.sectionTitle}`}>
           Offline &amp; saved data
         </h2>
@@ -779,6 +859,72 @@ export function SettingsView() {
             Restore advisories ({dismissedAlerts.length})
           </Button>
         </div>
+
+        <div className={styles.divider} aria-hidden="true" />
+
+        <div className={styles.rowStack}>
+          <div className={styles.rowCopy}>
+            <span className="type-small-strong" style={{ color: "var(--text-1)" }}>
+              Ride logbook
+            </span>
+            <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+              {logbookStats.rideCount} {logbookStats.rideCount === 1 ? "ride" : "rides"} ·{" "}
+              {logbookStats.visitedCount} of {logbookStats.totalStations} stations
+            </span>
+          </div>
+          <input
+            ref={logbookFileInputRef}
+            type="file"
+            accept="application/json,.json"
+            aria-label="Import ride logbook JSON"
+            style={{ display: "none" }}
+            onChange={(e) => void handleImportLogbookFile(e.target.files?.[0] ?? null)}
+          />
+          <div className={styles.actionsRow}>
+            <Button
+              variant="secondary"
+              disabled={logbookEntries.length === 0}
+              onClick={handleExportLogbookJson}
+            >
+              Export JSON
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => logbookFileInputRef.current?.click()}
+            >
+              Import JSON
+            </Button>
+            {confirmClearLogbookOpen ? (
+              <>
+                <Button variant="primary" onClick={handleConfirmClearLogbook}>
+                  Confirm clear
+                </Button>
+                <Button variant="quiet" onClick={() => setConfirmClearLogbookOpen(false)}>
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="quiet"
+                disabled={logbookEntries.length === 0}
+                onClick={() => setConfirmClearLogbookOpen(true)}
+              >
+                Clear logbook
+              </Button>
+            )}
+          </div>
+          {logbookFeedback && (
+            <p
+              className="type-small"
+              role={logbookFeedback.tone === "err" ? "alert" : "status"}
+              style={{
+                color: logbookFeedback.tone === "err" ? "var(--signal-critical)" : "var(--text-1)",
+              }}
+            >
+              {logbookFeedback.text}
+            </p>
+          )}
+        </div>
       </section>
 
       {/* 4. Export / import (Base64) & reset */}
@@ -906,7 +1052,8 @@ export function SettingsView() {
               Reset local data
             </span>
             <p className="type-small" style={{ color: "var(--text-2)" }}>
-              Clear saved stations, alarms, active sync links, and alert settings on this device.
+              Clear saved stations, alarms, active trip, ride logbook, active sync links, and alert
+              settings on this device.
             </p>
           </div>
           {confirmResetOpen ? (

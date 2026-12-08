@@ -1,9 +1,9 @@
 "use client";
 
-import { READY_TOGGLE_COOLDOWN_MS } from "@tidebound/bart-math";
+import { READY_TOGGLE_COOLDOWN_MS, type RideLogEntry } from "@tidebound/bart-math";
 import { ERROR_COPY } from "@tidebound/bart-ui";
 import Link from "next/link";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { MergeDiagram } from "@/components/transit/MergeDiagram";
 import {
@@ -27,8 +27,14 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useActiveTrip } from "@/lib/active-trip";
 import { getStationName } from "@/lib/bart-static";
 import { formatClockTime, formatShareCode, formatTransferCue } from "@/lib/format";
-import { useClockNowMs } from "@/lib/preferences";
+import { useClockNowMs, usePreferences } from "@/lib/preferences";
+import { buildSyncReceiptId, readRideLogbook, subscribeRideLogbook } from "@/lib/ride-log-storage";
 import { SAMPLE_DATA_ONLY, SYNC_PREVIEW_LINKS } from "@/lib/sample-mode";
+import {
+  maybeSaveCompletedSyncRide,
+  removeSyncRideReceipt,
+  restoreSyncRideReceipt,
+} from "@/lib/sync-ride-log";
 import { deriveCheckinControlsState } from "@/lib/sync-view-model";
 import { decodeCarPosition, encodeCarPosition, useSyncRoom } from "@/lib/use-sync-room";
 
@@ -37,8 +43,10 @@ import styles from "./SyncRoomView.module.css";
 export function SyncRoomView({ code }: { code: string }) {
   const carSelectId = useId();
   const liveNowMs = useClockNowMs();
+  const { fareCategory, showToast } = usePreferences();
   const { hasActiveSoloTrip } = useActiveTrip();
   const room = useSyncRoom(code);
+  const [savedSyncReceipt, setSavedSyncReceipt] = useState<RideLogEntry | null>(null);
 
   const {
     normalized,
@@ -70,6 +78,53 @@ export function SyncRoomView({ code }: { code: string }) {
     heroSubtitle,
     heroNextSummary,
   } = room;
+
+  const myProgress = myRider?.progress;
+  const itineraryServiceDate = session?.itinerary?.serviceDate ?? null;
+  const sessionUpdatedAtMs = session?.updatedAtMs ?? 0;
+
+  useEffect(() => {
+    if (
+      SAMPLE_DATA_ONLY ||
+      !isRecognizedRider ||
+      !myRiderId ||
+      !session ||
+      !itineraryServiceDate ||
+      (myProgress !== "ARRIVED" && myProgress !== "LIKELY_ARRIVED")
+    ) {
+      setSavedSyncReceipt(null);
+      return;
+    }
+
+    let cancelled = false;
+    void maybeSaveCompletedSyncRide({
+      session,
+      riderId: myRiderId,
+      fareCategory,
+      completedAtMs: sessionUpdatedAtMs > 0 ? sessionUpdatedAtMs : Date.now(),
+    }).then((entry) => {
+      if (!cancelled) setSavedSyncReceipt(entry);
+    });
+
+    const syncFromStore = () => {
+      const id = buildSyncReceiptId(session.code, itineraryServiceDate, myRiderId);
+      const found = readRideLogbook().find((e) => e.id === id) ?? null;
+      if (!cancelled) setSavedSyncReceipt(found);
+    };
+    const unsub = subscribeRideLogbook(syncFromStore);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [
+    fareCategory,
+    isRecognizedRider,
+    itineraryServiceDate,
+    myProgress,
+    myRiderId,
+    session,
+    sessionUpdatedAtMs,
+  ]);
 
   if (loading) {
     return (
@@ -394,6 +449,23 @@ export function SyncRoomView({ code }: { code: string }) {
             }
             onOpenRoomSettings={() => room.setRoomSettingsOpen(true)}
             returnBusy={room.returnBusy}
+            savedToLogbook={Boolean(savedSyncReceipt)}
+            onRemoveFromLogbook={
+              savedSyncReceipt
+                ? () => {
+                    const snapshot = savedSyncReceipt;
+                    removeSyncRideReceipt(snapshot.id);
+                    setSavedSyncReceipt(null);
+                    showToast("Removed from logbook", {
+                      actionLabel: "Undo",
+                      onAction: () => {
+                        restoreSyncRideReceipt(snapshot);
+                        setSavedSyncReceipt(snapshot);
+                      },
+                    });
+                  }
+                : undefined
+            }
           />
 
           {session.lastChangeSummary &&

@@ -4,6 +4,7 @@ import type { StationId } from "@tidebound/bart-data";
 import { toServiceClock, type SyncAvailabilityResult } from "@tidebound/bart-math";
 import { formatSyncBreakReason } from "@tidebound/bart-ui";
 import { Check, Copy, MoreHorizontal, Share2, SlidersHorizontal } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button, ButtonLink, IconButton } from "@/components/ui/Button";
@@ -72,6 +73,8 @@ export function SyncStatusBanner({
   onReturnSync,
   onOpenRoomSettings,
   returnBusy = false,
+  savedToLogbook = false,
+  onRemoveFromLogbook,
 }: {
   session: SyncSession;
   myRiderId?: string | null;
@@ -82,6 +85,8 @@ export function SyncStatusBanner({
   onReturnSync?: () => void;
   onOpenRoomSettings?: () => void;
   returnBusy?: boolean;
+  savedToLogbook?: boolean;
+  onRemoveFromLogbook?: () => void;
 }) {
   const { copied, handleCopy } = useCopySyncLink(session.code);
   const spacedCode = formatShareCode(session.code);
@@ -315,11 +320,25 @@ export function SyncStatusBanner({
           )}
         </div>
       )}
-      {session.status === "COMPLETED" && onReturnSync && (
+      {session.status === "COMPLETED" && (onReturnSync || savedToLogbook) && (
         <div className={styles.bannerActions}>
-          <Button variant="primary" disabled={returnBusy} onClick={onReturnSync}>
-            {returnBusy ? "Starting return..." : "Sync the ride back"}
-          </Button>
+          {onReturnSync && (
+            <Button variant="primary" disabled={returnBusy} onClick={onReturnSync}>
+              {returnBusy ? "Starting return..." : "Sync the ride back"}
+            </Button>
+          )}
+          {savedToLogbook && (
+            <>
+              <Link href="/plan/logbook" className="type-small hairline-link">
+                Saved to logbook · View ›
+              </Link>
+              {onRemoveFromLogbook && (
+                <Button variant="quiet" onClick={onRemoveFromLogbook}>
+                  Remove
+                </Button>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

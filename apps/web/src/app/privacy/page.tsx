@@ -11,7 +11,7 @@ export const metadata: Metadata = buildPageMetadata({
   path: "/privacy",
 });
 
-// Checked against the code on 2026-12-04; the maintainer approves it before launch (DESIGN.md
+// Checked against the code on 2026-12-08; the maintainer approves it before launch (DESIGN.md
 // §11.7). A new storage key, server field, request, or third-party call means an edit here.
 const SECTIONS: readonly LegalSection[] = [
   {
@@ -38,6 +38,13 @@ const SECTIONS: readonly LegalSection[] = [
             alarm is muted
           </li>
           <li>
+            Your active solo trip and personal ride logbook (covering both solo trips and locally
+            saved past Train Sync rides, plus a small list of removed Sync receipt IDs so dismissed
+            rides aren&apos;t re-added). Active solo trips and your ride logbook stay strictly on
+            your device in local storage and are never tracked, logged, or sent to Tidebound&apos;s
+            servers
+          </li>
+          <li>
             For any active Train Sync: your rider ID, an ephemeral rider token for host or check-in
             actions, any check-ins queued while offline, and a temporary cached copy of the room for
             the current visit
@@ -48,10 +55,11 @@ const SECTIONS: readonly LegalSection[] = [
           </li>
         </ul>
         <p>
-          You can clear all local data at any time from Settings (Reset local data or Clear app
-          cache) or by clearing your browser&apos;s site data for Tidebound. If you export a backup
-          code in Settings, it encodes only your durable preferences locally on your device—it never
-          touches our server and excludes active sync tokens and live alarms.
+          You can clear all local data at any time from Settings (Reset local data, Clear logbook,
+          or Clear app cache) or by clearing your browser&apos;s site data for Tidebound. If you
+          export a settings backup code or ride logbook JSON file in Settings, it is generated
+          locally on your device—it never touches our server and excludes active sync tokens and
+          live alarms.
         </p>
         <p>
           Tidebound also caches its pages, code, BART&apos;s schedule, the last live delays and
@@ -80,12 +88,14 @@ const SECTIONS: readonly LegalSection[] = [
         <p>
           If you enable background alerts in Settings, your browser creates a random Web Push
           endpoint through your browser maker&apos;s push service (Apple, Google, or Mozilla). While
-          a stop alarm or Train Sync alert is active, our server keeps that push endpoint, its
-          encryption keys, your active notification category choices, and the active trip/stop or
-          sync code temporarily (up to 4 hours) so it can wake your device or installed home-screen
-          app when your stop approaches or your sync changes—even across routine server restarts.
-          Registrations are automatically deleted as soon as the alarm fires, you cancel or leave,
-          you disable background alerts, or within 4 hours.
+          a stop alarm (including optional 10-minute pre-boarding alerts and 1/2/5-minute exit stop
+          alarms for active solo trips) or Train Sync alert is active, our server keeps that push
+          endpoint, its encryption keys, your active notification category choices, and only the
+          anonymous alert parameters (trip ID, stop ID, alert kind, and lead time—or sync code)
+          temporarily (up to 4 hours) so it can wake your device or installed home-screen app when
+          your train or stop approaches or your sync changes—even across routine server restarts.
+          Registrations are automatically deleted as soon as the alarm fires, you cancel or end the
+          trip, you disable background alerts, or within 4 hours.
         </p>
         <p>
           When you start or join a Train Sync, the server holds that sync temporarily so live
@@ -190,14 +200,15 @@ export default function PrivacyPage() {
     <AppShell>
       <LegalPage
         title="Privacy"
-        updated="December 4, 2026"
+        updated="December 8, 2026"
         intro={
           <p>
-            Tidebound has no accounts, no ads, and no tracking cookies. Your settings stay on your
-            device, and page-view counts are aggregate and cookie-free. The only thing our server
-            holds about you is a Train Sync you start or join (or a temporary push registration if
-            you enable notifications), and it&apos;s deleted within 4 hours. This page explains the
-            details.
+            Tidebound has no accounts, no ads, and no tracking cookies. Your settings, active solo
+            trips, and ride logbook stay strictly on your device—never tracked or sent to our
+            server—and page-view counts are aggregate and cookie-free. The only thing our server
+            holds about you is an ephemeral Train Sync room you start or join (or a temporary push
+            registration if you enable background alerts), and it&apos;s deleted within 4 hours.
+            This page explains the details.
           </p>
         }
         sections={SECTIONS}

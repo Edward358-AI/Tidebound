@@ -9,6 +9,63 @@
   display: none;
 }
 
+.planSwitcherWrap {
+  max-width: 280px;
+}
+
+.emptyResultsStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.recentRidesCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background-color: var(--surface-1);
+}
+
+.recentRidesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recentRidesList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recentRideRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.recentRideRow:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.recentRideCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .activeTripBanner {
   display: flex;
   align-items: center;

@@ -6,6 +6,7 @@ import { timetable } from "@tidebound/bart-data/timetable";
 import { transfers } from "@tidebound/bart-data/transfers";
 import {
   buildSoloRideReceipt,
+  buildSyncRideReceipt,
   calculateAllFares,
   changeActiveTripDestination,
   deriveLineHealth,
@@ -23,6 +24,7 @@ import {
   toServiceClock,
   type ActiveTripSession,
   type BartStaticData,
+  type BuildSyncRideReceiptParams,
   type FareCategoryKey,
   type LineHealth,
   type RealtimeOverlay,
@@ -284,4 +286,10 @@ export function buildSoloRideReceiptOffline(
     completionKind,
     completedAtMs,
   });
+}
+
+export function buildSyncRideReceiptOffline(
+  params: BuildSyncRideReceiptParams,
+): RideLogEntry | null {
+  return buildSyncRideReceipt(staticData, params);
 }

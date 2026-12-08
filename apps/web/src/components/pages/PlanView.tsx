@@ -6,6 +6,7 @@ import {
   shiftGtfsDate,
   toServiceClock,
   type FareCategoryKey,
+  type RideLogEntry,
   type TripLeg,
 } from "@tidebound/bart-math";
 import { ERROR_COPY } from "@tidebound/bart-ui";
@@ -24,7 +25,7 @@ import { StationPicker } from "@/components/ui/StationPicker";
 import { useActiveTrip } from "@/lib/active-trip";
 import { ApiError, fetchTrips, isOfflineError } from "@/lib/api";
 import { FARE_CATEGORIES, getStationName, stationById } from "@/lib/bart-static";
-import { formatClockTime, formatOfflineEstimateNote, formatShareCode } from "@/lib/format";
+import { formatClockTime, formatDuration, formatOfflineEstimateNote, formatShareCode } from "@/lib/format";
 import { useLiveData, useLiveTrainDetail } from "@/lib/live-data";
 import { loadOfflineEngine } from "@/lib/offline-loader";
 import {
@@ -39,6 +40,7 @@ import {
   writeSpaSlice,
 } from "@/lib/page-state";
 import { useActiveSync, useClockNowMs, usePreferences } from "@/lib/preferences";
+import { readRideLogbook, subscribeRideLogbook } from "@/lib/ride-log-storage";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import { serverNowMs } from "@/lib/server-clock";
 import type { ItineraryWithWarnings, TrackedTrain } from "@/lib/types";
@@ -70,6 +72,11 @@ function parseTimeToSec(hhmm: string): number | undefined {
   if (!m) return undefined;
   return Number(m[1]) * 3600 + Number(m[2]) * 60;
 }
+
+const PLAN_TABS = [
+  { value: "plan", label: "Plan" },
+  { value: "logbook", label: "Logbook" },
+] as const;
 
 const MODE_OPTIONS = [
   { value: "now", label: "Leave now" },
@@ -139,6 +146,13 @@ export function PlanView() {
   } | null>(null);
   const [onlineTick, setOnlineTick] = useState(0);
   const [stateRestored, setStateRestored] = useState(false);
+  const [recentRides, setRecentRides] = useState<RideLogEntry[]>([]);
+
+  useEffect(() => {
+    const sync = () => setRecentRides(readRideLogbook().slice(0, 3));
+    sync();
+    return subscribeRideLogbook(sync);
+  }, []);
 
   useEffect(() => {
     const onOnline = () => setOnlineTick((t) => t + 1);
@@ -626,6 +640,17 @@ export function PlanView() {
         </Link>
       )}
 
+      <div className={styles.planSwitcherWrap}>
+        <SegmentedControl
+          ariaLabel="Plan and logbook views"
+          options={PLAN_TABS}
+          value="plan"
+          onChange={(val) => {
+            if (val === "logbook") router.push("/plan/logbook");
+          }}
+        />
+      </div>
+
       <h1 className={`type-title ${styles.pageHeading}`}>Plan a trip</h1>
 
       {/* Mobile route header — stacked From/To connector rail with inline swap and Edit sheet */}
@@ -708,9 +733,54 @@ export function PlanView() {
         {/* Results right 8 columns */}
         <section className={styles.resultsCol} aria-label="Trip results">
           {!fromStation || !toStation ? (
-            <p className="type-body" style={{ color: "var(--text-2)" }}>
-              Pick your origin and destination stations to see trips and fares.
-            </p>
+            <div className={styles.emptyResultsStack}>
+              <p className="type-body" style={{ color: "var(--text-2)" }}>
+                Pick your origin and destination stations to see trips and fares.
+              </p>
+              {recentRides.length > 0 && (
+                <div className={styles.recentRidesCard} role="region" aria-label="Recent rides">
+                  <div className={styles.recentRidesHeader}>
+                    <span className="type-small-strong">Recent rides</span>
+                    <Link href="/plan/logbook" className="type-small hairline-link">
+                      Open logbook ›
+                    </Link>
+                  </div>
+                  <ul className={styles.recentRidesList}>
+                    {recentRides.map((ride) => (
+                      <li key={ride.id} className={styles.recentRideRow}>
+                        <div className={styles.recentRideCopy}>
+                          <span className="type-small-strong">
+                            {getStationName(ride.originStationId)} →{" "}
+                            {getStationName(ride.destinationStationId)}
+                          </span>
+                          <span className="type-micro tnum" style={{ color: "var(--text-2)" }}>
+                            {formatDuration(ride.totalDurationSec)} ·{" "}
+                            {formatGtfsDateLabel(ride.serviceDate)}
+                          </span>
+                        </div>
+                        <Link
+                          href={`/plan?from=${ride.originStationId}&to=${ride.destinationStationId}&mode=now`}
+                          className="type-small-strong hairline-link"
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                              return;
+                            }
+                            e.preventDefault();
+                            setFromStation(ride.originStationId);
+                            setToStation(ride.destinationStationId);
+                            setMode("now");
+                            setLaterOffsetSec(0);
+                            setLaterFromSec(null);
+                          }}
+                        >
+                          Ride again
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           ) : sameStation ? (
             <p className="type-body" style={{ color: "var(--text-2)" }}>
               {ERROR_COPY.sameStations}
