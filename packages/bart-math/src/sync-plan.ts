@@ -1,5 +1,6 @@
 import type { StationId } from "@tidebound/bart-data";
 
+import { computeDepartureCorridorCueWithIndex } from "./departures";
 import {
   getActiveResolvedTrips,
   getTransferTimeSec,
@@ -10,8 +11,10 @@ import {
   type TransitIndex,
 } from "./index-data";
 import {
+  annotateLegsLastTrain,
   assembleItinerary,
   buildTripLeg,
+  buildTripTransfer,
   findLatestDeparturePareto,
   planTrip,
   type TripItinerary,
@@ -225,8 +228,16 @@ export function planSyncWithTransferCap(
   let bestMeetAsap: SyncItinerary | null = null;
   let fallbackFastest: SyncItinerary | null = null;
   let fallbackMeetAsap: SyncItinerary | null = null;
+  const backupMap = new Map<string, { meetTimeSec: number; sharedTripId: string | null }>();
   const consider = (candidate: SyncItinerary | null) => {
     if (!candidate) return;
+    const backupKey = `${candidate.meetTimeSec}|${candidate.sharedTripId ?? ""}`;
+    if (!backupMap.has(backupKey)) {
+      backupMap.set(backupKey, {
+        meetTimeSec: candidate.meetTimeSec,
+        sharedTripId: candidate.sharedTripId,
+      });
+    }
     if (!params.nexusHint && candidate.riders.some((rp) => hasBacktrackLoop(index, rp.legs))) {
       if (!fallbackFastest || isBetterSync(candidate, fallbackFastest)) {
         fallbackFastest = candidate;
@@ -852,18 +863,19 @@ export function planSyncWithTransferCap(
         const legEndIdx = params.destination ? destStopIdx : mIdx;
         const sharedLeg = buildTripLeg(rt, meetStop.stopIndex, activeStops[legEndIdx]!.stopIndex);
         const lockedApproachLeg = buildLockedAnchorLeg(locked, rider.origin);
-        const meetXfer: TripTransfer = {
-          stationId: nexusId,
-          fromPlatformStopId: locked.anchorStop.platformStopId,
-          fromPlatformCode: locked.anchorStop.platformCode,
-          toPlatformStopId: sharedLeg.originPlatformStopId,
-          toPlatformCode: sharedLeg.originPlatformCode,
-          fromRouteId: locked.rt.route.routeId,
-          toRouteId: rt.route.routeId,
-          minTransferSec: minXfer,
-          waitSec: wait,
-          marginSec: wait - minXfer,
-        };
+        const meetXfer = buildTripTransfer(
+          index,
+          {
+            destinationStationId: nexusId,
+            destinationPlatformStopId: locked.anchorStop.platformStopId,
+            destinationPlatformCode: locked.anchorStop.platformCode,
+            routeId: locked.rt.route.routeId,
+            arrivalSec: locked.anchorStop.arrivalSec,
+            arrivalDelaySec: locked.anchorStop.arrivalDelaySec,
+          },
+          sharedLeg,
+          BUS_XFER_OPTS,
+        )!;
         if (lockedApproachLeg) {
           riderDrafts.push({
             rider,
@@ -898,8 +910,6 @@ export function planSyncWithTransferCap(
         let bestUpstream: {
           uStop: ResolvedStop;
           lStop: ResolvedStop;
-          minXfer: number;
-          wait: number;
         } | null = null;
         const origStopIdx = findLockedOriginStopIndex(locked, rider.origin);
         for (const lStop of locked.stops) {
@@ -923,13 +933,13 @@ export function planSyncWithTransferCap(
             ) {
               continue;
             }
-            bestUpstream = { uStop, lStop, minXfer, wait };
+            bestUpstream = { uStop, lStop };
             break;
           }
           if (bestUpstream) break;
         }
         if (bestUpstream) {
-          const { uStop, lStop, minXfer, wait } = bestUpstream;
+          const { uStop, lStop } = bestUpstream;
           const legEndIdx = params.destination ? destStopIdx : mIdx;
           const sharedLeg = buildTripLeg(rt, uStop.stopIndex, activeStops[legEndIdx]!.stopIndex);
           const lockedApproachLeg =
@@ -938,18 +948,19 @@ export function planSyncWithTransferCap(
               : lStop.stopIndex === locked.anchorStop.stopIndex
                 ? buildLockedAnchorLeg(locked, rider.origin)
                 : null;
-          const xferAtU: TripTransfer = {
-            stationId: uStop.stationId,
-            fromPlatformStopId: lStop.platformStopId,
-            fromPlatformCode: lStop.platformCode,
-            toPlatformStopId: sharedLeg.originPlatformStopId,
-            toPlatformCode: sharedLeg.originPlatformCode,
-            fromRouteId: locked.rt.route.routeId,
-            toRouteId: rt.route.routeId,
-            minTransferSec: minXfer,
-            waitSec: wait,
-            marginSec: wait - minXfer,
-          };
+          const xferAtU = buildTripTransfer(
+            index,
+            {
+              destinationStationId: uStop.stationId,
+              destinationPlatformStopId: lStop.platformStopId,
+              destinationPlatformCode: lStop.platformCode,
+              routeId: locked.rt.route.routeId,
+              arrivalSec: lStop.arrivalSec,
+              arrivalDelaySec: lStop.arrivalDelaySec,
+            },
+            sharedLeg,
+            BUS_XFER_OPTS,
+          )!;
           riderDrafts.push({
             rider,
             approachLegs: lockedApproachLeg ? [lockedApproachLeg] : [],
@@ -1040,18 +1051,7 @@ export function planSyncWithTransferCap(
       const lastApproach = bestFeeder.approachLegs[bestFeeder.approachLegs.length - 1]!;
       const legEndIdx = params.destination ? destStopIdx : mIdx;
       const sharedLeg = buildTripLeg(rt, meetStop.stopIndex, activeStops[legEndIdx]!.stopIndex);
-      const meetXfer: TripTransfer = {
-        stationId: nexusId,
-        fromPlatformStopId: lastApproach.destinationPlatformStopId,
-        fromPlatformCode: lastApproach.destinationPlatformCode,
-        toPlatformStopId: sharedLeg.originPlatformStopId,
-        toPlatformCode: sharedLeg.originPlatformCode,
-        fromRouteId: lastApproach.routeId,
-        toRouteId: sharedLeg.routeId,
-        minTransferSec: bestFeeder.minTransferToSharedSec,
-        waitSec: bestFeeder.waitAtSharedSec,
-        marginSec: bestFeeder.waitAtSharedSec - bestFeeder.minTransferToSharedSec,
-      };
+      const meetXfer = buildTripTransfer(index, lastApproach, sharedLeg, BUS_XFER_OPTS)!;
       riderDrafts.push({
         rider,
         approachLegs: bestFeeder.approachLegs,
@@ -1398,19 +1398,70 @@ export function planSyncWithTransferCap(
 
   const finalFastest = bestFastest ?? fallbackFastest;
   const finalMeetAsap = bestMeetAsap ?? fallbackMeetAsap;
-  if (!finalFastest && !finalMeetAsap) return null;
-  if (!params.destination) {
-    return finalFastest ?? finalMeetAsap;
+  let winner: SyncItinerary | null = null;
+  if (finalFastest || finalMeetAsap) {
+    if (!params.destination) {
+      winner = finalFastest ?? finalMeetAsap;
+    } else if (request.priority !== "fastest") {
+      winner = finalMeetAsap ?? finalFastest;
+    } else {
+      const fast = finalFastest as SyncItinerary | null;
+      const asap = finalMeetAsap as SyncItinerary | null;
+      if (fast && asap) {
+        const fastFinal = Math.max(...fast.riders.map((r) => r.finalArrivalSec));
+        const asapFinal = Math.max(...asap.riders.map((r) => r.finalArrivalSec));
+        winner = fastFinal < asapFinal ? fast : asap;
+      } else {
+        winner = fast ?? asap;
+      }
+    }
   }
-  if (request.priority !== "fastest") {
-    return finalMeetAsap ?? finalFastest;
+  if (!winner) return null;
+
+  let nextBackupMeetTimeSec: number | null = null;
+  for (const opt of backupMap.values()) {
+    if (opt.meetTimeSec <= winner.meetTimeSec) continue;
+    const isDistinct = winner.sharedTripId
+      ? opt.sharedTripId !== winner.sharedTripId
+      : opt.meetTimeSec >= winner.meetTimeSec + 180;
+    if (!isDistinct) continue;
+    if (nextBackupMeetTimeSec === null || opt.meetTimeSec < nextBackupMeetTimeSec) {
+      nextBackupMeetTimeSec = opt.meetTimeSec;
+    }
   }
-  const fast = finalFastest as SyncItinerary | null;
-  const asap = finalMeetAsap as SyncItinerary | null;
-  if (fast && asap) {
-    const fastFinal = Math.max(...fast.riders.map((r) => r.finalArrivalSec));
-    const asapFinal = Math.max(...asap.riders.map((r) => r.finalArrivalSec));
-    return fastFinal < asapFinal ? fast : asap;
+  if (nextBackupMeetTimeSec === null && winner.sharedTripId) {
+    const sharedTrip = index.tripById.get(winner.sharedTripId);
+    const sharedRoute = sharedTrip ? index.routeById.get(sharedTrip.routeId) : undefined;
+    if (sharedRoute) {
+      const cue = computeDepartureCorridorCueWithIndex(index, overlay, {
+        stationId: winner.meetStationId,
+        serviceDate: params.serviceDate,
+        lineId: sharedRoute.lineId,
+        directionId: sharedRoute.directionId,
+        departureSec: winner.meetTimeSec,
+        tripId: winner.sharedTripId,
+        ...(params.destination ? { toStationId: params.destination } : {}),
+        includeBus,
+      });
+      if (cue.nextAfterSec !== null) {
+        nextBackupMeetTimeSec = winner.meetTimeSec + cue.nextAfterSec;
+      }
+    }
   }
-  return fast ?? asap;
+
+  return {
+    ...winner,
+    nextBackupMeetTimeSec,
+    riders: winner.riders.map((rp) => {
+      const annotatedLegs = annotateLegsLastTrain(index, overlay, params.serviceDate, rp.legs);
+      return {
+        ...rp,
+        legs: annotatedLegs,
+        approachLegs: annotatedLegs.slice(0, rp.approachLegs.length),
+        sharedLeg: rp.sharedLeg
+          ? (annotatedLegs[rp.approachLegs.length] ?? rp.sharedLeg)
+          : null,
+      };
+    }),
+  };
 }

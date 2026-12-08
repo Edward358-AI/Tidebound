@@ -305,7 +305,7 @@
     <div class="eyebrow">Tidebound · Plan of Record</div>
     <h1>Tidebound Implementation Plan</h1>
     <p class="meta">
-      Last updated December 7, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
+      Last updated December 8, 2026 · Canonical copy lives in the repo at <code>docs/PLAN.md</code>;
       this page renders the same content from <code>docs/plan.html</code>. The original August 10
       plan is preserved in git history.
     </p>
@@ -399,11 +399,13 @@
             Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> /
             <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
             <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
-            <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>, and
+            <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>,
             <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
-            <code>T-40</code>/<code>T-56</code>)
+            <code>T-40</code>/<code>T-56</code>, departure gap/last-train cues <code>T-34</code>,
+            timed transfer margins &amp; <code>TransferRisk</code> <code>T-35</code>, and
+            <code>avoidTransferStations</code> elevator filtering <code>T-38</code>)
           </td>
-          <td><code>05a217a</code> / <code>1ad9ed0</code> · Dec 5, 2026</td>
+          <td><code>05a217a</code> / <code>neon</code> · Dec 8, 2026</td>
         </tr>
         <tr>
           <td>Phase 1c: backend engine</td>
@@ -413,10 +415,11 @@
             <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push +
             <code>STATE_DIR</code> persistence, Train Sync v2 4-rider Host/check-in engine,
             <code>T-43</code> gzip/CORS/snapshot caching + weak <code>ETag</code>/<code>304</code>,
-            and <code>T-54</code>/<code>T-55</code> idle auto-pause, 0-observer skip/lazy catch-up,
-            &amp; tiered TTL cleanup)
+            <code>T-54</code>/<code>T-55</code> idle auto-pause, 0-observer skip/lazy catch-up &amp;
+            tiered TTL cleanup, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
+            departure cues, transfer margins &amp; <code>avoidElevatorOutages</code> routing)
           </td>
-          <td>Dec 6, 2026</td>
+          <td>Dec 8, 2026</td>
         </tr>
         <tr>
           <td>Phase 2: web portal (<code>apps/web</code>)</td>
@@ -426,10 +429,11 @@
             fixes, shared-track offsets, peak crowding, map disruptions <code>T-29</code>,
             <code>Held (+Nm)</code> <code>T-32</code>, offline mode
             <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
-            clock compensation, and <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> +
-            expiry copy; Train Sync v2 Slices A–D)
+            clock compensation, <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> + expiry
+            copy, Train Sync v2 Slices A–D, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
+            trailing gaps, last-train/transfer-risk cues &amp; elevator-aware planning)
           </td>
-          <td>Dec 6, 2026</td>
+          <td>Dec 8, 2026</td>
         </tr>
         <tr>
           <td>Web deploy</td>
@@ -1130,6 +1134,63 @@
   </ul>
 
   <h2>12. Decision log</h2>
+  <div class="log-date">Dec 8, 2026</div>
+  <ul>
+    <li>
+      Implemented Wave 4 transit intelligence (<code>T-34</code>, <code>T-35</code>,
+      <code>T-38</code>, <code>neon</code> pending review):
+      <ul>
+        <li>
+          <strong><code>T-34</code> (Departure trailing gaps &amp; last-train cues):</strong> added
+          pure <code>isLastTrain</code>, <code>computeDepartureCorridorCue</code>,
+          <code>computeDepartureCorridorCueWithIndex</code>, and <code>isLargeTrailingGap</code>
+          (<code>TRAILING_GAP_MIN_SEC = 900</code>,
+          <code>TRAILING_GAP_HEADWAY_MULTIPLIER = 1.5</code>) in
+          <code>packages/bart-math/src/departures.ts</code> (including post-midnight
+          <code>&gt; 86,400</code> s service continuity); populated <code>isLastTrain</code>,
+          <code>nextAfterSec</code>, and <code>scheduledHeadwaySec</code> on
+          <code>ScheduledDeparture</code> and <code>ResolvedDeparture</code>, wired them through
+          <code>/v1/departures/:station</code>, <code>api.ts</code>, and
+          <code>offline-engine.ts</code>, and surfaced <code>Next after: +Nm</code> and
+          <code>Last train tonight</code> (plus screen-reader labels) on
+          <code>DepartureBoard</code>.
+        </li>
+        <li>
+          <strong><code>T-35</code> (Timed transfer margins, risk cues &amp; Train Sync backup
+          times):</strong> added <code>getTransferInfo</code> / <code>TransferRuleInfo</code>
+          (<code>index-data.ts</code>), <code>buildTripTransfer</code> /
+          <code>annotateLegsLastTrain</code> / <code>TransferRisk</code>
+          (<code>planner.ts</code>), <code>transferMarginSec</code>,
+          <code>isCrossPlatform</code>, <code>isTimedTransfer</code>,
+          <code>incomingDelaySec</code>, and <code>risk</code> on <code>TripTransfer</code>,
+          <code>isLastTrain</code> on <code>TripLeg</code>, and
+          <code>nextBackupMeetTimeSec</code> on <code>SyncItinerary</code>
+          (<code>sync-plan.ts</code>, <code>sync-replan.ts</code>); surfaced
+          <code>Cross-platform · N min margin</code>, <code>Tight · 1 min</code>,
+          <code>At risk — incoming train +Nm late</code>, <code>Last train tonight</code>, and
+          <code>Next backup sync: &lt;time&gt;</code> via <code>formatTransferCue</code> on
+          <code>ItineraryCard</code>, <code>MergeDiagram</code>, and <code>SyncRoomView</code>.
+        </li>
+        <li>
+          <strong><code>T-38</code> (Elevator-aware trip routing &amp; scoped outage
+          banners):</strong> added <code>avoidTransferStations</code> /
+          <code>avoidElevatorOutages</code> preference with graceful fallback to
+          <code>planTrip</code> (<code>planner.ts</code>), wired
+          <code>avoidElevatorOutages</code> through <code>POST /v1/trip</code>
+          (<code>v1-schemas.ts</code>, <code>transit.ts</code>), <code>api.ts</code>,
+          <code>page-state.ts</code>, and <code>PlanView</code> (<code>Avoid elevator
+          outages</code> toggle); fixed <code>offline-engine.ts</code>
+          (<code>planTripsOffline</code>) previously dropping <code>"elevator"</code> alerts
+          offline; and rendered deduplicated <code>Elevator out at &lt;Station&gt;</code> links
+          (<code>/alerts?station=&lt;id&gt;&amp;type=elevator</code>) on
+          <code>ItineraryCard</code>, <code>DeparturesView</code>, and
+          <code>StationDetailView</code> (via <code>hideElevatorBanner</code> on
+          <code>DepartureBoard</code>).
+        </li>
+      </ul>
+    </li>
+  </ul>
+
   <div class="log-date">Dec 7, 2026</div>
   <ul>
     <li>

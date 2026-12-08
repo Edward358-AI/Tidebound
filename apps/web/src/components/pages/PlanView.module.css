@@ -240,6 +240,22 @@
   outline-offset: 2px;
 }
 
+.checkboxRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.checkboxInput {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--text-1);
+  cursor: pointer;
+}
+
 .resultsCol {
   min-width: 0;
 }

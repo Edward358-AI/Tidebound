@@ -1,5 +1,6 @@
 import type { StationId } from "@tidebound/bart-data";
 
+import { computeDepartureCorridorCueWithIndex, type DepartureCorridorCue } from "./departures";
 import {
   getActiveResolvedTrips,
   getTransitIndex,
@@ -52,6 +53,7 @@ export interface ResolvedDeparture {
   tripId: string;
   routeId: string;
   lineId: string;
+  directionId: 0 | 1;
   headsign: string;
   destinationStationId: StationId;
   departureSec: number;
@@ -64,6 +66,9 @@ export interface ResolvedDeparture {
   realtime: boolean;
   /** Confidence score in `(0, 1]`. */
   confidence: number;
+  isLastTrain: boolean;
+  nextAfterSec: number | null;
+  scheduledHeadwaySec: number | null;
 }
 
 interface CandidateMatch {
@@ -246,11 +251,13 @@ function toResolvedDeparture(
   match: CandidateMatch,
   runnerUpCost: number,
   maxTimeDiffSec: number,
+  cue: DepartureCorridorCue,
 ): ResolvedDeparture {
   return {
     tripId: match.trip.trip.id,
     routeId: match.trip.route.routeId,
     lineId: match.trip.route.lineId,
+    directionId: match.trip.route.directionId,
     headsign: match.trip.destinationName,
     destinationStationId: match.terminusStationId,
     departureSec: match.stop.departureSec,
@@ -261,6 +268,9 @@ function toResolvedDeparture(
     platformMatched: match.platformMatched,
     realtime: match.trip.realtime,
     confidence: computeConfidence(match, runnerUpCost, maxTimeDiffSec),
+    isLastTrain: cue.isLastTrain,
+    nextAfterSec: cue.nextAfterSec,
+    scheduledHeadwaySec: cue.scheduledHeadwaySec,
   };
 }
 
@@ -381,7 +391,15 @@ export function resolveDeparture(
 
   const best = candidates[0]!;
   const runnerUpCost = candidates[1]?.cost ?? Infinity;
-  return toResolvedDeparture(best, runnerUpCost, maxTimeDiffSec);
+  const cue = computeDepartureCorridorCueWithIndex(index, overlay, {
+    stationId: params.stationId,
+    serviceDate: clock.serviceDate,
+    lineId: best.trip.route.lineId,
+    directionId: best.trip.route.directionId,
+    departureSec: best.stop.departureSec,
+    tripId: best.trip.trip.id,
+  });
+  return toResolvedDeparture(best, runnerUpCost, maxTimeDiffSec, cue);
 }
 
 /**
@@ -471,6 +489,14 @@ export function resolveDepartures(
         runnerUpCost = alt.cost;
       }
     }
-    return toResolvedDeparture(chosen, runnerUpCost, maxTimeDiffSec);
+    const cue = computeDepartureCorridorCueWithIndex(index, overlay, {
+      stationId: params.stationId,
+      serviceDate: clock.serviceDate,
+      lineId: chosen.trip.route.lineId,
+      directionId: chosen.trip.route.directionId,
+      departureSec: chosen.stop.departureSec,
+      tripId: chosen.trip.trip.id,
+    });
+    return toResolvedDeparture(chosen, runnerUpCost, maxTimeDiffSec, cue);
   });
 }

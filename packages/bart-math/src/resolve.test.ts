@@ -119,6 +119,26 @@ describe("resolveDeparture / resolveDepartures (synthetic fixtures)", () => {
     expect(resolved[1]?.tripId).toBe("Y-N-B2");
     expect(resolved[2]).toBeNull();
   });
+
+  it("populates directionId, isLastTrain, nextAfterSec, and scheduledHeadwaySec on resolved departures", () => {
+    const now = { serviceDate: SYNTHETIC_WEEKDAY, timeSec: 40_020 };
+    const overlay = {
+      trips: { "Y-S-16": { tripId: "Y-S-16", canceled: true } },
+    };
+    // Y-S-15 is at EMBR at 40020 (0 min); with Y-S-16 canceled it becomes last train tonight.
+    const resolved = resolveDepartures(data, overlay, {
+      stationId: "EMBR",
+      now,
+      estimates: [
+        { minutes: 0, platformCode: "1", destinationStationId: "DALY", lineId: "yellow" },
+      ],
+    });
+    expect(resolved[0]?.tripId).toBe("Y-S-15");
+    expect(resolved[0]?.directionId).toBe(1);
+    expect(resolved[0]?.isLastTrain).toBe(true);
+    expect(resolved[0]?.nextAfterSec).toBeNull();
+    expect(resolved[0]?.scheduledHeadwaySec).toBe(900);
+  });
 });
 
 describe("resolveDepartures (real BART dataset invariants)", () => {

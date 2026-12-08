@@ -73,6 +73,12 @@ export interface EnrichedDeparture {
   fromSchedule?: boolean;
   /** True when computed locally in offline fallback mode. */
   estimated?: boolean;
+  /** True when no later service-day train exists on this corridor. */
+  isLastTrain?: boolean;
+  /** Seconds until the next same-corridor departure (`null` if last train). */
+  nextAfterSec?: number | null;
+  /** Median scheduled headway in seconds on this corridor. */
+  scheduledHeadwaySec?: number | null;
 }
 
 export interface ItineraryWithWarnings extends TripItinerary {

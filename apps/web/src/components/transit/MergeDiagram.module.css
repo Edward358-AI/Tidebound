@@ -107,3 +107,35 @@
   color: var(--text-1);
   font-weight: 500;
 }
+
+.cuesRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.lastTrainBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-2);
+  border: 1px solid var(--signal-attention);
+  color: var(--signal-attention);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.transferCue {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.backupCue {
+  color: var(--text-2);
+  white-space: nowrap;
+}

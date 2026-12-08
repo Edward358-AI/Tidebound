@@ -103,6 +103,8 @@ export interface SyncItinerary {
   totalWaitSec: number;
   withinPadding: boolean;
   scoreSec: number;
+  /** Next later meet time (seconds since midnight) if a backup sync option exists on this corridor. */
+  nextBackupMeetTimeSec?: number | null;
   riders: SyncRiderPlan[];
   request: SyncRequestSnapshot;
 }

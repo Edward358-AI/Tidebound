@@ -172,12 +172,16 @@ interface RawBackendDeparture {
   resolved: {
     tripId: string;
     lineId: string;
+    directionId?: 0 | 1;
     destinationStationId: StationId;
     departureSec: number;
     scheduledDepartureSec: number;
     platformCode: string;
     platformMatched?: boolean;
     realtime: boolean;
+    isLastTrain?: boolean;
+    nextAfterSec?: number | null;
+    scheduledHeadwaySec?: number | null;
   } | null;
 }
 
@@ -249,6 +253,11 @@ export async function fetchDepartures(
       departureSec: r?.departureSec ?? 0,
       tripId: r?.tripId ?? null,
       realtime: r?.realtime ?? true,
+      ...(r?.isLastTrain !== undefined ? { isLastTrain: r.isLastTrain } : {}),
+      ...(r?.nextAfterSec !== undefined ? { nextAfterSec: r.nextAfterSec } : {}),
+      ...(r?.scheduledHeadwaySec !== undefined
+        ? { scheduledHeadwaySec: r.scheduledHeadwaySec }
+        : {}),
     };
   });
 
@@ -268,6 +277,11 @@ export async function fetchDepartures(
       tripId: s.tripId,
       realtime: s.realtime,
       fromSchedule: true,
+      ...(s.isLastTrain !== undefined ? { isLastTrain: s.isLastTrain } : {}),
+      ...(s.nextAfterSec !== undefined ? { nextAfterSec: s.nextAfterSec } : {}),
+      ...(s.scheduledHeadwaySec !== undefined
+        ? { scheduledHeadwaySec: s.scheduledHeadwaySec }
+        : {}),
     });
   }
 
@@ -320,6 +334,7 @@ export async function fetchTrips(params: {
   timeSec?: number;
   maxResults?: number;
   fareCategory?: FareCategoryKey;
+  avoidElevatorOutages?: boolean;
   signal?: AbortSignal;
 }): Promise<{ itineraries: ItineraryWithWarnings[]; snapshot: SnapshotMeta }> {
   const [res, fares] = await Promise.all([
@@ -337,6 +352,7 @@ export async function fetchTrips(params: {
         timeSec: params.timeSec,
         maxResults: params.maxResults ?? 4,
         fareCategory: params.fareCategory,
+        avoidElevatorOutages: params.avoidElevatorOutages,
       }),
     }),
     loadFareTable(),

@@ -105,6 +105,7 @@ export function PlanView() {
   const [laterOffsetSec, setLaterOffsetSec] = useState(0);
   const [laterFromSec, setLaterFromSec] = useState<number | null>(null);
   const [mobileFormOpen, setMobileFormOpen] = useState(false);
+  const [avoidElevatorOutages, setAvoidElevatorOutages] = useState(false);
   const [alarmLeg, setAlarmLeg] = useState<TripLeg | null>(null);
 
   const [liveItineraries, setLiveItineraries] = useState<ItineraryWithWarnings[]>([]);
@@ -159,6 +160,7 @@ export function PlanView() {
     setLaterOffsetSec(resolved.laterOffsetSec);
     setLaterFromSec(resolved.laterFromSec);
     setMobileFormOpen(resolved.mobileFormOpen);
+    setAvoidElevatorOutages(resolved.avoidElevatorOutages ?? false);
     setStateRestored(true);
     if (window.location.search) {
       window.history.replaceState(null, "", "/plan");
@@ -177,8 +179,10 @@ export function PlanView() {
       laterOffsetSec,
       laterFromSec,
       mobileFormOpen,
+      avoidElevatorOutages,
     });
   }, [
+    avoidElevatorOutages,
     dateInput,
     fromStation,
     laterFromSec,
@@ -204,6 +208,7 @@ export function PlanView() {
         setLaterOffsetSec(0);
         setLaterFromSec(null);
         setMobileFormOpen(false);
+        setAvoidElevatorOutages(false);
         setAlarmLeg(null);
       }),
     [],
@@ -258,6 +263,7 @@ export function PlanView() {
             timeSec: requestTimeSec,
             maxResults: 4,
             fareCategory,
+            avoidElevatorOutages,
           },
           resolved.overlay,
           serverNowMs(),
@@ -296,6 +302,7 @@ export function PlanView() {
       timeSec: requestTimeSec,
       maxResults: 4,
       fareCategory,
+      avoidElevatorOutages,
       signal: controller.signal,
     })
       .then((res) => {
@@ -325,6 +332,7 @@ export function PlanView() {
       controller.abort();
     };
   }, [
+    avoidElevatorOutages,
     dateInput,
     fareCategory,
     fromStation,
@@ -534,6 +542,21 @@ export function PlanView() {
         </select>
       </div>
 
+      <label className={styles.checkboxRow} htmlFor={`${idPrefix}-plan-avoid-elevators`}>
+        <input
+          id={`${idPrefix}-plan-avoid-elevators`}
+          type="checkbox"
+          checked={avoidElevatorOutages}
+          onChange={(e) => {
+            setAvoidElevatorOutages(e.target.checked);
+            setLaterOffsetSec(0);
+            setLaterFromSec(null);
+          }}
+          className={styles.checkboxInput}
+        />
+        <span className="type-small">Avoid elevator outages</span>
+      </label>
+
       {sameStation && (
         <p className="type-small" style={{ color: "var(--signal-critical)" }} role="alert">
           {ERROR_COPY.sameStations}
@@ -593,6 +616,7 @@ export function PlanView() {
               <Clock size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>
                 {summaryModeText} · {shortFareLabel}
+                {avoidElevatorOutages ? " · Avoid elevator outages" : ""}
               </span>
             </span>
             <span className={styles.mobileRouteEdit}>

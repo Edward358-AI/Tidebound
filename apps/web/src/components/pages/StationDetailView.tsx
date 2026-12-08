@@ -3,7 +3,7 @@
 import type { Station } from "@tidebound/bart-data";
 import { toServiceClock } from "@tidebound/bart-math";
 import { EMPTY_COPY } from "@tidebound/bart-ui";
-import { Bookmark, Check, Clock, Route } from "lucide-react";
+import { Accessibility, Bookmark, Check, Clock, Route } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -114,6 +114,15 @@ export function StationDetailView({
                 <LineTag key={lid} lineId={lid} variant="full" />
               ))}
             </div>
+            {elevatorOutages.length > 0 && (
+              <Link
+                href={`/alerts?station=${station.id}&type=elevator`}
+                className={styles.elevatorHeaderLink}
+              >
+                <Accessibility size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span className="type-small">Elevator out at {station.name}</span>
+              </Link>
+            )}
           </div>
 
           <Button
@@ -157,7 +166,7 @@ export function StationDetailView({
           aria-label="Departures"
         >
           <h2 className="type-subheading">Departures</h2>
-          <DepartureBoard stationId={station.id} />
+          <DepartureBoard stationId={station.id} hideElevatorBanner />
         </section>
 
         {/* 2. Elevators and escalators */}

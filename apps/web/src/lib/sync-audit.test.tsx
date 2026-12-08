@@ -619,4 +619,41 @@ describe("SYNC_AUDIT regressions (web)", () => {
     expect(html).toContain("Sync paused");
     expect(html).toContain("Resume sync");
   });
+
+  it("T-35: MergeDiagram surfaces Last train tonight, transfer risk/margin, and Next backup sync", () => {
+    const itin = makeSampleItinerary(30_600, 30_600);
+    itin.nextBackupMeetTimeSec = 31_500;
+    itin.riders[0]!.legs[0]!.isLastTrain = true;
+    itin.riders[0]!.transfers = [
+      {
+        stationId: "MCAR",
+        fromPlatformStopId: "K30-2",
+        fromPlatformCode: "2",
+        toPlatformStopId: "K30-4",
+        toPlatformCode: "4",
+        fromRouteId: "4",
+        toRouteId: "1",
+        minTransferSec: 0,
+        waitSec: 60,
+        marginSec: 60,
+        transferMarginSec: 60,
+        isCrossPlatform: true,
+        isTimedTransfer: true,
+        incomingDelaySec: 240,
+        risk: "at-risk",
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <MergeDiagram
+        itinerary={itin}
+        riderNames={["You", "Alex"]}
+        localRiderId="r1"
+        localProgress="WAITING"
+        localActiveLegIndex={0}
+      />,
+    );
+    expect(html).toContain("Last train tonight");
+    expect(html).toContain("At risk — incoming train +4m late");
+    expect(html).toContain("Next backup sync:");
+  });
 });

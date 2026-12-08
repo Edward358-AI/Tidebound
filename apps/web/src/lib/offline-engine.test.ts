@@ -1,5 +1,5 @@
 import { timetable } from "@tidebound/bart-data";
-import { EMPTY_OVERLAY, type RealtimeOverlay } from "@tidebound/bart-math";
+import { EMPTY_OVERLAY, toServiceClock, type RealtimeOverlay } from "@tidebound/bart-math";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -66,10 +66,71 @@ describe("offline estimation engine", () => {
     expect(typeof detail!.speedMps).toBe("number");
   });
 
+  it("propagates isLastTrain and trailing-gap cues onto offline departures", () => {
+    // 23:35 local on Monday -> has both trains with a next train and final trains of the night at EMBR
+    const baseClock = toServiceClock(new Date(nowMs));
+    const lateNightMs = nowMs + (23 * 3600 + 35 * 60 - baseClock.timeSec) * 1000;
+    const lateDeps = estimateDeparturesOffline("EMBR", EMPTY_OVERLAY, lateNightMs);
+    expect(lateDeps.length).toBeGreaterThan(0);
+    expect(lateDeps.some((d) => d.isLastTrain === true)).toBe(true);
+    expect(lateDeps.some((d) => typeof d.nextAfterSec === "number" && d.nextAfterSec > 0)).toBe(
+      true,
+    );
+  });
+
   it("plans offline trips with exact fares", () => {
     const trips = planTripsOffline({ origin: "FRMT", destination: "EMBR" }, EMPTY_OVERLAY, nowMs);
     expect(trips.length).toBeGreaterThan(0);
     expect(trips.every((t) => t.estimated)).toBe(true);
     expect(trips[0]!.allFares.clipper).toBeGreaterThan(0);
+  });
+
+  it("includes cached elevator alerts offline and honors avoidElevatorOutages (T-38)", () => {
+    const base = planTripsOffline(
+      { origin: "RICH", destination: "DALY", maxResults: 1 },
+      EMPTY_OVERLAY,
+      nowMs,
+    );
+    expect(base.length).toBeGreaterThan(0);
+    const defaultXfer = base[0]!.transfers[0]!.stationId;
+
+    const cachedAlerts = [
+      {
+        id: "elev-1",
+        source: "elevator" as const,
+        header: "Elevator advisory: MacArthur / transfer",
+        description: "Elevator out of service",
+        activePeriods: [],
+        affectedLineIds: [],
+        affectedStationIds: [defaultXfer],
+      },
+      {
+        id: "elev-other",
+        source: "elevator" as const,
+        header: "Elevator advisory: Antioch",
+        description: "Outage at ANTC",
+        activePeriods: [],
+        affectedLineIds: [],
+        affectedStationIds: ["ANTC"],
+      },
+    ];
+
+    const withWarning = planTripsOffline(
+      { origin: "RICH", destination: "DALY", maxResults: 1 },
+      EMPTY_OVERLAY,
+      nowMs,
+      cachedAlerts,
+    );
+    expect(withWarning[0]!.warnings.some((w) => w.id === "elev-1")).toBe(true);
+    expect(withWarning[0]!.warnings.some((w) => w.id === "elev-other")).toBe(false);
+
+    const avoided = planTripsOffline(
+      { origin: "RICH", destination: "DALY", maxResults: 1, avoidElevatorOutages: true },
+      EMPTY_OVERLAY,
+      nowMs,
+      cachedAlerts,
+    );
+    expect(avoided.length).toBeGreaterThan(0);
+    expect(avoided[0]!.transfers.some((t) => t.stationId === defaultXfer)).toBe(false);
   });
 });

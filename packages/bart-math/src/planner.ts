@@ -1,8 +1,10 @@
 import type { StationId } from "@tidebound/bart-data";
 
+import { computeDepartureCorridorCueWithIndex } from "./departures";
 import { calculateFare, type FareCategoryKey } from "./fares";
 import {
   getActiveResolvedTrips,
+  getTransferInfo,
   getTransferTimeSec,
   getTransitIndex,
   resolveTripSchedule,
@@ -27,6 +29,10 @@ export interface PlanTripParams {
   fareCategory?: FareCategoryKey;
   includeBus?: boolean;
   minBusTransferBufferSec?: number;
+  /** Prefer alternate routes/transfers avoiding these stations when possible (origin/destination excluded). */
+  avoidTransferStations?: readonly StationId[];
+  /** When true, avoids `avoidTransferStations` unless no alternative exists. */
+  avoidElevatorOutages?: boolean;
 }
 
 export interface TripLeg {
@@ -51,7 +57,11 @@ export interface TripLeg {
   arrivalDelaySec: number;
   stopCount: number;
   realtime: boolean;
+  /** True when no later service-day train serves this leg's corridor and alighting station. */
+  isLastTrain?: boolean;
 }
+
+export type TransferRisk = "comfortable" | "tight" | "at-risk";
 
 export interface TripTransfer {
   stationId: StationId;
@@ -64,6 +74,16 @@ export interface TripTransfer {
   minTransferSec: number;
   waitSec: number;
   marginSec: number;
+  /** Live margin in seconds (`marginSec`). */
+  transferMarginSec?: number;
+  /** True for same-platform or timed cross-platform BART transfers. */
+  isCrossPlatform?: boolean;
+  /** True when `transfers.json` marks this pair as a `minTransferTimeSec: 0` timed hold transfer. */
+  isTimedTransfer?: boolean;
+  /** Incoming train arrival delay in seconds (`>= 0`). */
+  incomingDelaySec?: number;
+  /** Risk classification accounting for BART's ~1-min hold cutoff and incoming delays. */
+  risk?: TransferRisk;
 }
 
 export interface TripItinerary {
@@ -158,6 +178,85 @@ export function buildTripLeg(
   };
 }
 
+/** Build a `TripTransfer` with timed/cross-platform metadata and incoming-delay risk classification. */
+export function buildTripTransfer(
+  index: TransitIndex,
+  prev: Pick<
+    TripLeg,
+    | "destinationStationId"
+    | "destinationPlatformStopId"
+    | "destinationPlatformCode"
+    | "routeId"
+    | "arrivalSec"
+    | "arrivalDelaySec"
+  >,
+  next: Pick<
+    TripLeg,
+    "originPlatformStopId" | "originPlatformCode" | "routeId" | "departureSec"
+  >,
+  opts?: { minBusTransferBufferSec?: number },
+): TripTransfer | null {
+  const info = getTransferInfo(
+    index,
+    prev.destinationPlatformStopId,
+    next.originPlatformStopId,
+    prev.routeId,
+    next.routeId,
+    opts,
+  );
+  if (!info) return null;
+  const waitSec = next.departureSec - prev.arrivalSec;
+  const marginSec = waitSec - info.minTransferSec;
+  if (marginSec < 0) return null;
+
+  const incomingDelaySec = Math.max(0, prev.arrivalDelaySec);
+  const atRisk =
+    (incomingDelaySec >= 60 &&
+      ((info.isTimedTransfer && (marginSec <= 120 || incomingDelaySec >= 180)) ||
+        (!info.isTimedTransfer && marginSec < 120))) ||
+    (!info.isTimedTransfer && marginSec < 60);
+  const risk: TransferRisk = atRisk ? "at-risk" : marginSec < 120 ? "tight" : "comfortable";
+
+  return {
+    stationId: prev.destinationStationId,
+    fromPlatformStopId: prev.destinationPlatformStopId,
+    fromPlatformCode: prev.destinationPlatformCode,
+    toPlatformStopId: next.originPlatformStopId,
+    toPlatformCode: next.originPlatformCode,
+    fromRouteId: prev.routeId,
+    toRouteId: next.routeId,
+    minTransferSec: info.minTransferSec,
+    waitSec,
+    marginSec,
+    transferMarginSec: marginSec,
+    isCrossPlatform: info.isCrossPlatform,
+    isTimedTransfer: info.isTimedTransfer,
+    incomingDelaySec,
+    risk,
+  };
+}
+
+/** Annotate each leg with `isLastTrain` using the full service-day corridor scan. */
+export function annotateLegsLastTrain(
+  index: TransitIndex,
+  overlay: RealtimeOverlay,
+  serviceDate: string,
+  legs: readonly TripLeg[],
+): TripLeg[] {
+  return legs.map((leg) => {
+    const cue = computeDepartureCorridorCueWithIndex(index, overlay, {
+      stationId: leg.originStationId,
+      serviceDate,
+      lineId: leg.lineId,
+      directionId: leg.directionId,
+      departureSec: leg.departureSec,
+      tripId: leg.tripId,
+      toStationId: leg.destinationStationId,
+    });
+    return { ...leg, isLastTrain: cue.isLastTrain };
+  });
+}
+
 /** Assemble a `TripItinerary` from ordered legs, returning `null` if any transfer rule fails. */
 export function assembleItinerary(
   index: TransitIndex,
@@ -176,36 +275,11 @@ export function assembleItinerary(
     ? { minBusTransferBufferSec: opts.minBusTransferBufferSec }
     : undefined;
   for (let i = 0; i < legs.length - 1; i++) {
-    const prev = legs[i]!;
-    const next = legs[i + 1]!;
-    const minTransferSec = getTransferTimeSec(
-      index,
-      prev.destinationPlatformStopId,
-      next.originPlatformStopId,
-      prev.routeId,
-      next.routeId,
-      xferOpts,
-    );
-    if (minTransferSec === null) {
+    const xfer = buildTripTransfer(index, legs[i]!, legs[i + 1]!, xferOpts);
+    if (!xfer) {
       return null;
     }
-    const waitSec = next.departureSec - prev.arrivalSec;
-    const marginSec = waitSec - minTransferSec;
-    if (marginSec < 0) {
-      return null;
-    }
-    transfers.push({
-      stationId: prev.destinationStationId,
-      fromPlatformStopId: prev.destinationPlatformStopId,
-      fromPlatformCode: prev.destinationPlatformCode,
-      toPlatformStopId: next.originPlatformStopId,
-      toPlatformCode: next.originPlatformCode,
-      fromRouteId: prev.routeId,
-      toRouteId: next.routeId,
-      minTransferSec,
-      waitSec,
-      marginSec,
-    });
+    transfers.push(xfer);
   }
 
   const first = legs[0]!;
@@ -366,7 +440,7 @@ export function findLatestDeparturePareto(
   minDepSec: number,
   maxArrSec: number,
   maxTransfers: number,
-  opts?: { minBusTransferBufferSec?: number },
+  opts?: { minBusTransferBufferSec?: number; avoidTransferStations?: ReadonlySet<StationId> },
 ): TripLeg[][] {
   if (origin === destination || minDepSec > maxArrSec) {
     return [];
@@ -427,7 +501,7 @@ export function findLatestDeparturePareto(
 
     const nextByStation = new Map<StationId, ReverseState[]>();
     for (const st of prevRound.values()) {
-      if (st.stationId === origin) continue;
+      if (st.stationId === origin || opts?.avoidTransferStations?.has(st.stationId)) continue;
       const list = nextByStation.get(st.stationId);
       if (list) list.push(st);
       else nextByStation.set(st.stationId, [st]);
@@ -554,7 +628,7 @@ export function findEarliestArrival(
   minDepSec: number,
   maxArrSec: number,
   maxTransfers: number,
-  opts?: { minBusTransferBufferSec?: number },
+  opts?: { minBusTransferBufferSec?: number; avoidTransferStations?: ReadonlySet<StationId> },
 ): TripLeg[] | null {
   if (origin === destination || minDepSec > maxArrSec) {
     return null;
@@ -615,7 +689,7 @@ export function findEarliestArrival(
 
     const prevByStation = new Map<StationId, ForwardState[]>();
     for (const st of prevRound.values()) {
-      if (st.stationId === destination) continue;
+      if (st.stationId === destination || opts?.avoidTransferStations?.has(st.stationId)) continue;
       const list = prevByStation.get(st.stationId);
       if (list) list.push(st);
       else prevByStation.set(st.stationId, [st]);
@@ -783,87 +857,118 @@ export function planTrip(
   }
 
   const activeTrips = getActiveResolvedTrips(index, overlay, params.serviceDate, { includeBus });
-  const xferOpts = params.minBusTransferBufferSec
-    ? { minBusTransferBufferSec: params.minBusTransferBufferSec }
-    : undefined;
-  const results: TripItinerary[] = [];
+  const avoidSet =
+    params.avoidElevatorOutages && params.avoidTransferStations?.length
+      ? new Set(
+          params.avoidTransferStations.filter(
+            (id) => id !== params.origin && id !== params.destination,
+          ),
+        )
+      : undefined;
 
-  if (mode === "departAt") {
-    let cursor = params.timeSec;
-    const endBound = params.timeSec + searchWindowSec;
-    while (results.length < maxResults && cursor <= endBound) {
-      const legs = findEarliestArrival(
+  const runSearch = (avoidStations: ReadonlySet<StationId> | undefined): TripItinerary[] => {
+    const xferOpts =
+      params.minBusTransferBufferSec || (avoidStations && avoidStations.size > 0)
+        ? {
+            ...(params.minBusTransferBufferSec
+              ? { minBusTransferBufferSec: params.minBusTransferBufferSec }
+              : {}),
+            ...(avoidStations && avoidStations.size > 0
+              ? { avoidTransferStations: avoidStations }
+              : {}),
+          }
+        : undefined;
+    const results: TripItinerary[] = [];
+
+    if (mode === "departAt") {
+      let cursor = params.timeSec;
+      const endBound = params.timeSec + searchWindowSec;
+      while (results.length < maxResults && cursor <= endBound) {
+        const legs = findEarliestArrival(
+          index,
+          activeTrips,
+          params.origin,
+          params.destination,
+          cursor,
+          endBound,
+          maxTransfers,
+          xferOpts,
+        );
+        if (!legs) break;
+        const itinerary = assembleItinerary(
+          index,
+          params.serviceDate,
+          params.origin,
+          params.destination,
+          legs,
+          fareCategory,
+          xferOpts,
+        );
+        if (!itinerary) break;
+
+        // Drop previously found departures strictly dominated by a later departure
+        // arriving at the exact same (or earlier) time with no more transfers.
+        while (results.length > 0) {
+          const last = results[results.length - 1]!;
+          if (
+            last.arrivalSec >= itinerary.arrivalSec &&
+            last.transferCount >= itinerary.transferCount
+          ) {
+            results.pop();
+          } else {
+            break;
+          }
+        }
+        results.push(itinerary);
+        cursor = itinerary.departureSec + 1;
+      }
+      return results.map((it) => ({
+        ...it,
+        legs: annotateLegsLastTrain(index, overlay, params.serviceDate, it.legs),
+      }));
+    }
+
+    // mode === "arriveBy"
+    let upperArr = params.timeSec;
+    const minDep = params.timeSec - searchWindowSec;
+    while (results.length < maxResults && upperArr >= minDep) {
+      const pareto = findLatestDeparturePareto(
         index,
         activeTrips,
         params.origin,
         params.destination,
-        cursor,
-        endBound,
+        minDep,
+        upperArr,
         maxTransfers,
         xferOpts,
       );
-      if (!legs) break;
+      const best = pareto[pareto.length - 1];
+      if (!best) break;
       const itinerary = assembleItinerary(
         index,
         params.serviceDate,
         params.origin,
         params.destination,
-        legs,
+        best,
         fareCategory,
         xferOpts,
       );
       if (!itinerary) break;
 
-      // Drop previously found departures strictly dominated by a later departure
-      // arriving at the exact same (or earlier) time with no more transfers.
-      while (results.length > 0) {
-        const last = results[results.length - 1]!;
-        if (
-          last.arrivalSec >= itinerary.arrivalSec &&
-          last.transferCount >= itinerary.transferCount
-        ) {
-          results.pop();
-        } else {
-          break;
-        }
-      }
       results.push(itinerary);
-      cursor = itinerary.departureSec + 1;
+      upperArr = itinerary.arrivalSec - 1;
     }
-    return results;
-  }
+    return results.map((it) => ({
+      ...it,
+      legs: annotateLegsLastTrain(index, overlay, params.serviceDate, it.legs),
+    }));
+  };
 
-  // mode === "arriveBy"
-  let upperArr = params.timeSec;
-  const minDep = params.timeSec - searchWindowSec;
-  while (results.length < maxResults && upperArr >= minDep) {
-    const pareto = findLatestDeparturePareto(
-      index,
-      activeTrips,
-      params.origin,
-      params.destination,
-      minDep,
-      upperArr,
-      maxTransfers,
-      xferOpts,
-    );
-    const best = pareto[pareto.length - 1];
-    if (!best) break;
-    const itinerary = assembleItinerary(
-      index,
-      params.serviceDate,
-      params.origin,
-      params.destination,
-      best,
-      fareCategory,
-      xferOpts,
-    );
-    if (!itinerary) break;
-
-    results.push(itinerary);
-    upperArr = itinerary.arrivalSec - 1;
+  if (avoidSet && avoidSet.size > 0) {
+    const clean = runSearch(avoidSet);
+    if (clean.length > 0) return clean;
   }
-  return results;
+  return runSearch(undefined);
 }
 
 /**
@@ -898,5 +1003,13 @@ export function reevaluateTripItinerary(
     newLegs,
     itinerary.fareCategory,
   );
-  return { itinerary: rebuilt, valid: rebuilt !== null };
+  return {
+    itinerary: rebuilt
+      ? {
+          ...rebuilt,
+          legs: annotateLegsLastTrain(index, overlay, itinerary.serviceDate, rebuilt.legs),
+        }
+      : null,
+    valid: rebuilt !== null,
+  };
 }

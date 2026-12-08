@@ -1,6 +1,7 @@
 import { transfers } from "@tidebound/bart-data";
 import { describe, expect, it } from "vitest";
 
+import { getTransitIndex } from "./index-data";
 import { planTrip, reevaluateTripItinerary } from "./planner";
 import {
   createSyntheticData,
@@ -222,5 +223,101 @@ describe("planTrip (real BART dataset invariants)", () => {
     for (const itin of arriveBy) {
       expect(itin.arrivalSec).toBeLessThanOrEqual(targetArr);
     }
+  });
+
+  it("populates transferMarginSec, timed/cross-platform flags, at-risk warnings, and leg isLastTrain (T-35)", () => {
+    // 1. Timed cross-platform transfers from real BART transfers.json:
+    //    MacArthur southbound Yellow (1) <-> Orange (4), 19th St northbound Yellow (2) <-> Orange (3), Bay Fair Blue <-> Orange.
+    const idx = getTransitIndex(realData);
+    const crossRich = planTrip(realData, EMPTY_OVERLAY, {
+      origin: "RICH",
+      destination: "SFIA",
+      serviceDate,
+      timeSec: 10 * 3600,
+      maxResults: 2,
+    });
+    const mcarXfer = crossRich.flatMap((it) => it.transfers).find((t) => t.stationId === "MCAR");
+    expect(mcarXfer).toBeDefined();
+    expect(mcarXfer!.minTransferSec).toBe(0);
+    expect(mcarXfer!.isTimedTransfer).toBe(true);
+    expect(mcarXfer!.isCrossPlatform).toBe(true);
+    expect(mcarXfer!.transferMarginSec).toBe(mcarXfer!.marginSec);
+    expect(["comfortable", "tight", "at-risk"]).toContain(mcarXfer!.risk);
+
+    // 2. Incoming delay squeezing a timed transfer past ~1-min hold cutoff flags risk === "at-risk"
+    const synthData = createSyntheticData();
+    // O-S-04 arrives MCAR at 29400; Y-S-05 departs MCAR at 29940 (540s margin).
+    // Delay O-S-04 by +480s -> arrives 29880 (60s margin <= 120s, incomingDelaySec=480 >= 60) -> at-risk!
+    const delayed = planTrip(
+      synthData,
+      { trips: { "O-S-04": { tripId: "O-S-04", delaySec: 480 } } },
+      {
+        origin: "RICH",
+        destination: "EMBR",
+        serviceDate: SYNTHETIC_WEEKDAY,
+        timeSec: 28_800,
+        maxResults: 1,
+      },
+    );
+    expect(delayed).toHaveLength(1);
+    const xfer = delayed[0]!.transfers[0]!;
+    expect(xfer.isCrossPlatform).toBe(true);
+    expect(xfer.isTimedTransfer).toBe(true);
+    expect(xfer.incomingDelaySec).toBe(480);
+    expect(xfer.transferMarginSec).toBe(60);
+    expect(xfer.risk).toBe("at-risk");
+
+    // 3. Last train tonight on legs (synthetic Y-S-16 is last train from ROCK -> EMBR)
+    const lateSynth = planTrip(synthData, EMPTY_OVERLAY, {
+      origin: "ROCK",
+      destination: "EMBR",
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 39_600,
+      maxResults: 1,
+    });
+    expect(lateSynth).toHaveLength(1);
+    expect(lateSynth[0]!.legs[0]!.tripId).toBe("Y-S-16");
+    expect(lateSynth[0]!.legs[0]!.isLastTrain).toBe(true);
+    expect(idx.stationById.has("19TH")).toBe(true);
+  });
+
+  it("avoids transfer stations with elevator outages when avoidElevatorOutages is enabled (T-38)", () => {
+    // RICH -> DALY normally transfers at MCAR (timed cross-platform). Avoiding MCAR should route via 19TH or 12TH!
+    const baseline = planTrip(realData, EMPTY_OVERLAY, {
+      origin: "RICH",
+      destination: "DALY",
+      serviceDate,
+      timeSec: 10 * 3600,
+      maxResults: 1,
+    });
+    expect(baseline).toHaveLength(1);
+    const defaultXfer = baseline[0]!.transfers[0]?.stationId;
+    expect(defaultXfer).toBeDefined();
+
+    const avoided = planTrip(realData, EMPTY_OVERLAY, {
+      origin: "RICH",
+      destination: "DALY",
+      serviceDate,
+      timeSec: 10 * 3600,
+      maxResults: 1,
+      avoidElevatorOutages: true,
+      avoidTransferStations: [defaultXfer!],
+    });
+    expect(avoided).toHaveLength(1);
+    expect(avoided[0]!.transfers.some((t) => t.stationId === defaultXfer)).toBe(false);
+
+    // Falls back gracefully when NO clean alternative exists (and never excludes origin/destination)
+    const synthData = createSyntheticData();
+    const fallback = planTrip(synthData, EMPTY_OVERLAY, {
+      origin: "RICH",
+      destination: "EMBR",
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 28_800,
+      maxResults: 1,
+      avoidElevatorOutages: true,
+      avoidTransferStations: ["RICH", "MCAR", "BAYF", "EMBR"],
+    });
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0]!.transfers[0]!.stationId).toBe("MCAR");
   });
 });

@@ -43,6 +43,7 @@ export const tripBodySchema = z.object({
     .optional(),
   fareCategory: z.string().min(1).optional(),
   includeBus: z.boolean().optional(),
+  avoidElevatorOutages: z.boolean().optional(),
 });
 
 export const trainsQuerySchema = z.object({

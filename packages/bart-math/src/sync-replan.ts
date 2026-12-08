@@ -1,11 +1,18 @@
+import { computeDepartureCorridorCueWithIndex } from "./departures";
 import {
-  getTransferTimeSec,
+  getTransferInfo,
   getTransitIndex,
   mapStopUpdates,
   resolveTripSchedule,
   type TransitIndex,
 } from "./index-data";
-import { buildTripLeg, type TripLeg, type TripTransfer } from "./planner";
+import {
+  annotateLegsLastTrain,
+  buildTripLeg,
+  buildTripTransfer,
+  type TripLeg,
+  type TripTransfer,
+} from "./planner";
 import { planSync } from "./sync-plan";
 import { computeMeetAsapScore, scoreAndFinalizeSync } from "./sync-scoring";
 import {
@@ -267,17 +274,20 @@ export function replanSync(
     for (let i = 0; i < approachLegs.length - 1; i++) {
       const prev = approachLegs[i]!;
       const next = approachLegs[i + 1]!;
-      const minXfer = getTransferTimeSec(
-        index,
-        prev.destinationPlatformStopId,
-        next.originPlatformStopId,
-        prev.routeId,
-        next.routeId,
-        BUS_XFER_OPTS,
-      );
-      const waitSec = next.departureSec - prev.arrivalSec;
-      const marginSec = minXfer === null ? -1 : waitSec - minXfer;
-      if (minXfer === null || marginSec < 0) {
+      const builtXfer = buildTripTransfer(index, prev, next, BUS_XFER_OPTS);
+      if (builtXfer) {
+        approachTransfers.push(builtXfer);
+      } else {
+        const info = getTransferInfo(
+          index,
+          prev.destinationPlatformStopId,
+          next.originPlatformStopId,
+          prev.routeId,
+          next.routeId,
+          BUS_XFER_OPTS,
+        );
+        const waitSec = next.departureSec - prev.arrivalSec;
+        const marginSec = info === null ? -1 : waitSec - info.minTransferSec;
         reasons.push({
           riderId: oldRider.riderId,
           kind: "MISSED_TRANSFER",
@@ -286,19 +296,24 @@ export function replanSync(
           marginSec,
           message: `Missed transfer at ${prev.destinationStationId} onto trip ${next.tripId} (margin ${marginSec}s)`,
         });
+        approachTransfers.push({
+          stationId: prev.destinationStationId,
+          fromPlatformStopId: prev.destinationPlatformStopId,
+          fromPlatformCode: prev.destinationPlatformCode,
+          toPlatformStopId: next.originPlatformStopId,
+          toPlatformCode: next.originPlatformCode,
+          fromRouteId: prev.routeId,
+          toRouteId: next.routeId,
+          minTransferSec: info?.minTransferSec ?? 0,
+          waitSec,
+          marginSec,
+          transferMarginSec: marginSec,
+          isCrossPlatform: info?.isCrossPlatform ?? false,
+          isTimedTransfer: info?.isTimedTransfer ?? false,
+          incomingDelaySec: Math.max(0, prev.arrivalDelaySec),
+          risk: "at-risk",
+        });
       }
-      approachTransfers.push({
-        stationId: prev.destinationStationId,
-        fromPlatformStopId: prev.destinationPlatformStopId,
-        fromPlatformCode: prev.destinationPlatformCode,
-        toPlatformStopId: next.originPlatformStopId,
-        toPlatformCode: next.originPlatformCode,
-        fromRouteId: prev.routeId,
-        toRouteId: next.routeId,
-        minTransferSec: minXfer ?? 0,
-        waitSec,
-        marginSec,
-      });
     }
 
     const allTransfers = [...approachTransfers];
@@ -307,17 +322,21 @@ export function replanSync(
     if (itinerary.kind === "nexus-board" && approachLegs.length > 0 && sharedLeg) {
       const lastApp = approachLegs[approachLegs.length - 1]!;
       const xferStationId = lastApp.destinationStationId;
-      const minXfer = getTransferTimeSec(
-        index,
-        lastApp.destinationPlatformStopId,
-        sharedLeg.originPlatformStopId,
-        lastApp.routeId,
-        sharedLeg.routeId,
-        BUS_XFER_OPTS,
-      );
-      const waitSec = sharedLeg.departureSec - lastApp.arrivalSec;
-      const marginSec = minXfer === null ? -1 : waitSec - minXfer;
-      if (minXfer === null || marginSec < 0) {
+      const builtXfer = buildTripTransfer(index, lastApp, sharedLeg, BUS_XFER_OPTS);
+      if (builtXfer) {
+        meetWaitSec = xferStationId === itinerary.meetStationId ? builtXfer.waitSec : 0;
+        allTransfers.push(builtXfer);
+      } else {
+        const info = getTransferInfo(
+          index,
+          lastApp.destinationPlatformStopId,
+          sharedLeg.originPlatformStopId,
+          lastApp.routeId,
+          sharedLeg.routeId,
+          BUS_XFER_OPTS,
+        );
+        const waitSec = sharedLeg.departureSec - lastApp.arrivalSec;
+        const marginSec = info === null ? -1 : waitSec - info.minTransferSec;
         reasons.push({
           riderId: oldRider.riderId,
           kind: "MISSED_MEET_TRAIN",
@@ -326,20 +345,25 @@ export function replanSync(
           marginSec,
           message: `Missed shared train ${sharedLeg.tripId} at ${xferStationId} (margin ${marginSec}s)`,
         });
+        meetWaitSec = xferStationId === itinerary.meetStationId ? waitSec : 0;
+        allTransfers.push({
+          stationId: xferStationId,
+          fromPlatformStopId: lastApp.destinationPlatformStopId,
+          fromPlatformCode: lastApp.destinationPlatformCode,
+          toPlatformStopId: sharedLeg.originPlatformStopId,
+          toPlatformCode: sharedLeg.originPlatformCode,
+          fromRouteId: lastApp.routeId,
+          toRouteId: sharedLeg.routeId,
+          minTransferSec: info?.minTransferSec ?? 0,
+          waitSec,
+          marginSec,
+          transferMarginSec: marginSec,
+          isCrossPlatform: info?.isCrossPlatform ?? false,
+          isTimedTransfer: info?.isTimedTransfer ?? false,
+          incomingDelaySec: Math.max(0, lastApp.arrivalDelaySec),
+          risk: "at-risk",
+        });
       }
-      meetWaitSec = xferStationId === itinerary.meetStationId ? waitSec : 0;
-      allTransfers.push({
-        stationId: xferStationId,
-        fromPlatformStopId: lastApp.destinationPlatformStopId,
-        fromPlatformCode: lastApp.destinationPlatformCode,
-        toPlatformStopId: sharedLeg.originPlatformStopId,
-        toPlatformCode: sharedLeg.originPlatformCode,
-        fromRouteId: lastApp.routeId,
-        toRouteId: sharedLeg.routeId,
-        minTransferSec: minXfer ?? 0,
-        waitSec,
-        marginSec,
-      });
     } else if (
       itinerary.kind === "nexus-board" &&
       approachLegs.length === 0 &&
@@ -372,17 +396,29 @@ export function replanSync(
         lockedAnchorArrSec = oldRider.arrivalAtMeetSec;
       } else {
         lockedAnchorArrSec = anchorStop.arrivalSec;
-        const minXfer = getTransferTimeSec(
-          index,
-          anchorStop.platformStopId,
-          sharedLeg.originPlatformStopId,
-          resolvedLocked.route.routeId,
-          sharedLeg.routeId,
-          BUS_XFER_OPTS,
-        );
-        const waitSec = sharedLeg.departureSec - lockedAnchorArrSec;
-        const marginSec = minXfer === null ? -1 : waitSec - minXfer;
-        if (minXfer === null || marginSec < 0) {
+        const anchorPrev = {
+          destinationStationId: itinerary.meetStationId,
+          destinationPlatformStopId: anchorStop.platformStopId,
+          destinationPlatformCode: anchorStop.platformCode,
+          routeId: resolvedLocked.route.routeId,
+          arrivalSec: lockedAnchorArrSec,
+          arrivalDelaySec: anchorStop.arrivalDelaySec,
+        };
+        const builtXfer = buildTripTransfer(index, anchorPrev, sharedLeg, BUS_XFER_OPTS);
+        if (builtXfer) {
+          meetWaitSec = builtXfer.waitSec;
+          allTransfers.push(builtXfer);
+        } else {
+          const info = getTransferInfo(
+            index,
+            anchorStop.platformStopId,
+            sharedLeg.originPlatformStopId,
+            resolvedLocked.route.routeId,
+            sharedLeg.routeId,
+            BUS_XFER_OPTS,
+          );
+          const waitSec = sharedLeg.departureSec - lockedAnchorArrSec;
+          const marginSec = info === null ? -1 : waitSec - info.minTransferSec;
           reasons.push({
             riderId: oldRider.riderId,
             kind: "MISSED_MEET_TRAIN",
@@ -391,20 +427,25 @@ export function replanSync(
             marginSec,
             message: `Missed shared train ${sharedLeg.tripId} at ${itinerary.meetStationId} (margin ${marginSec}s)`,
           });
+          meetWaitSec = waitSec;
+          allTransfers.push({
+            stationId: itinerary.meetStationId,
+            fromPlatformStopId: anchorStop.platformStopId,
+            fromPlatformCode: anchorStop.platformCode,
+            toPlatformStopId: sharedLeg.originPlatformStopId,
+            toPlatformCode: sharedLeg.originPlatformCode,
+            fromRouteId: resolvedLocked.route.routeId,
+            toRouteId: sharedLeg.routeId,
+            minTransferSec: info?.minTransferSec ?? 0,
+            waitSec,
+            marginSec,
+            transferMarginSec: marginSec,
+            isCrossPlatform: info?.isCrossPlatform ?? false,
+            isTimedTransfer: info?.isTimedTransfer ?? false,
+            incomingDelaySec: Math.max(0, anchorStop.arrivalDelaySec),
+            risk: "at-risk",
+          });
         }
-        meetWaitSec = waitSec;
-        allTransfers.push({
-          stationId: itinerary.meetStationId,
-          fromPlatformStopId: anchorStop.platformStopId,
-          fromPlatformCode: anchorStop.platformCode,
-          toPlatformStopId: sharedLeg.originPlatformStopId,
-          toPlatformCode: sharedLeg.originPlatformCode,
-          fromRouteId: resolvedLocked.route.routeId,
-          toRouteId: sharedLeg.routeId,
-          minTransferSec: minXfer ?? 0,
-          waitSec,
-          marginSec,
-        });
       }
     }
 
@@ -412,17 +453,20 @@ export function replanSync(
     for (let i = 0; i < sharedLegs.length - 1; i++) {
       const prev = sharedLegs[i]!;
       const next = sharedLegs[i + 1]!;
-      const minXfer = getTransferTimeSec(
-        index,
-        prev.destinationPlatformStopId,
-        next.originPlatformStopId,
-        prev.routeId,
-        next.routeId,
-        BUS_XFER_OPTS,
-      );
-      const waitSec = next.departureSec - prev.arrivalSec;
-      const marginSec = minXfer === null ? -1 : waitSec - minXfer;
-      if (minXfer === null || marginSec < 0) {
+      const builtXfer = buildTripTransfer(index, prev, next, BUS_XFER_OPTS);
+      if (builtXfer) {
+        allTransfers.push(builtXfer);
+      } else {
+        const info = getTransferInfo(
+          index,
+          prev.destinationPlatformStopId,
+          next.originPlatformStopId,
+          prev.routeId,
+          next.routeId,
+          BUS_XFER_OPTS,
+        );
+        const waitSec = next.departureSec - prev.arrivalSec;
+        const marginSec = info === null ? -1 : waitSec - info.minTransferSec;
         reasons.push({
           riderId: oldRider.riderId,
           kind: "MISSED_TRANSFER",
@@ -431,19 +475,24 @@ export function replanSync(
           marginSec,
           message: `Missed shared transfer at ${prev.destinationStationId} onto trip ${next.tripId} (margin ${marginSec}s)`,
         });
+        allTransfers.push({
+          stationId: prev.destinationStationId,
+          fromPlatformStopId: prev.destinationPlatformStopId,
+          fromPlatformCode: prev.destinationPlatformCode,
+          toPlatformStopId: next.originPlatformStopId,
+          toPlatformCode: next.originPlatformCode,
+          fromRouteId: prev.routeId,
+          toRouteId: next.routeId,
+          minTransferSec: info?.minTransferSec ?? 0,
+          waitSec,
+          marginSec,
+          transferMarginSec: marginSec,
+          isCrossPlatform: info?.isCrossPlatform ?? false,
+          isTimedTransfer: info?.isTimedTransfer ?? false,
+          incomingDelaySec: Math.max(0, prev.arrivalDelaySec),
+          risk: "at-risk",
+        });
       }
-      allTransfers.push({
-        stationId: prev.destinationStationId,
-        fromPlatformStopId: prev.destinationPlatformStopId,
-        fromPlatformCode: prev.destinationPlatformCode,
-        toPlatformStopId: next.originPlatformStopId,
-        toPlatformCode: next.originPlatformCode,
-        fromRouteId: prev.routeId,
-        toRouteId: next.routeId,
-        minTransferSec: minXfer ?? 0,
-        waitSec,
-        marginSec,
-      });
     }
 
     const legs = [...approachLegs, ...sharedLegs];
@@ -514,7 +563,7 @@ export function replanSync(
     };
   });
 
-  const updatedItinerary = scoreAndFinalizeSync(
+  const updatedRaw = scoreAndFinalizeSync(
     index,
     itinerary.kind,
     itinerary.meetStationId,
@@ -525,6 +574,44 @@ export function replanSync(
     itinerary.request,
     drafts,
   );
+  let nextBackupMeetTimeSec: number | null =
+    itinerary.nextBackupMeetTimeSec !== undefined &&
+    itinerary.nextBackupMeetTimeSec !== null &&
+    itinerary.nextBackupMeetTimeSec > updatedRaw.meetTimeSec
+      ? itinerary.nextBackupMeetTimeSec
+      : null;
+  if (updatedRaw.sharedTripId) {
+    const sharedTrip = index.tripById.get(updatedRaw.sharedTripId);
+    const sharedRoute = sharedTrip ? index.routeById.get(sharedTrip.routeId) : undefined;
+    if (sharedRoute) {
+      const cue = computeDepartureCorridorCueWithIndex(index, newOverlay, {
+        stationId: updatedRaw.meetStationId,
+        serviceDate: itinerary.serviceDate,
+        lineId: sharedRoute.lineId,
+        directionId: sharedRoute.directionId,
+        departureSec: updatedRaw.meetTimeSec,
+        tripId: updatedRaw.sharedTripId,
+        ...(itinerary.destination ? { toStationId: itinerary.destination } : {}),
+        includeBus: itinerary.request.includeBus,
+      });
+      nextBackupMeetTimeSec = cue.nextAfterSec !== null ? updatedRaw.meetTimeSec + cue.nextAfterSec : null;
+    }
+  }
+  const updatedItinerary: SyncItinerary = {
+    ...updatedRaw,
+    nextBackupMeetTimeSec,
+    riders: updatedRaw.riders.map((rp) => {
+      const annotatedLegs = annotateLegsLastTrain(index, newOverlay, itinerary.serviceDate, rp.legs);
+      return {
+        ...rp,
+        legs: annotatedLegs,
+        approachLegs: annotatedLegs.slice(0, rp.approachLegs.length),
+        sharedLeg: rp.sharedLeg
+          ? (annotatedLegs[rp.approachLegs.length] ?? rp.sharedLeg)
+          : null,
+      };
+    }),
+  };
 
   const replanRequest: PlanSyncParams =
     options?.nowSec !== undefined

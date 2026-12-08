@@ -65,6 +65,9 @@ export function estimateDeparturesOffline(
       tripId: s.tripId,
       realtime: s.realtime,
       estimated: true,
+      isLastTrain: s.isLastTrain,
+      nextAfterSec: s.nextAfterSec,
+      scheduledHeadwaySec: s.scheduledHeadwaySec,
     };
   });
 }
@@ -113,12 +116,22 @@ export function planTripsOffline(
     timeSec?: number;
     maxResults?: number;
     fareCategory?: FareCategoryKey;
+    avoidElevatorOutages?: boolean;
   },
   overlay: RealtimeOverlay,
   nowMs: number,
   storedAlerts: readonly ServiceAlert[] = [],
 ): ItineraryWithWarnings[] {
   const clock = toServiceClock(new Date(nowMs));
+  const avoidTransferStations = params.avoidElevatorOutages
+    ? Array.from(
+        new Set(
+          storedAlerts
+            .filter((a) => a.source === "elevator")
+            .flatMap((a) => a.affectedStationIds),
+        ),
+      )
+    : undefined;
   const trips = planTrip(staticData, overlay, {
     origin: params.origin,
     destination: params.destination,
@@ -127,6 +140,8 @@ export function planTripsOffline(
     timeSec: params.timeSec ?? clock.timeSec,
     maxResults: params.maxResults ?? 4,
     fareCategory: params.fareCategory,
+    avoidElevatorOutages: params.avoidElevatorOutages,
+    avoidTransferStations,
   });
 
   const allFares = calculateAllFares(fares, params.origin, params.destination);
@@ -134,16 +149,18 @@ export function planTripsOffline(
   return trips.map((item, idx) => {
     const legKey = item.legs.map((l) => `${l.tripId}:${l.departureSec}`).join("|");
     const legLineIds = new Set(item.legs.map((l) => l.lineId));
-    const legStationIds = new Set<string>();
+    const legStationIds = new Set<string>([item.origin, item.destination]);
     for (const leg of item.legs) {
       legStationIds.add(leg.originStationId);
       legStationIds.add(leg.destinationStationId);
     }
     const warnings = storedAlerts.filter(
       (a) =>
-        a.source === "gtfs-rt" &&
-        (a.affectedLineIds.some((lid) => legLineIds.has(lid)) ||
-          a.affectedStationIds.some((sid) => legStationIds.has(sid))),
+        (a.source === "gtfs-rt" &&
+          a.affectedLineIds.length === 0 &&
+          a.affectedStationIds.length === 0) ||
+        a.affectedLineIds.some((lid) => legLineIds.has(lid)) ||
+        a.affectedStationIds.some((sid) => legStationIds.has(sid)),
     );
     return {
       ...item,

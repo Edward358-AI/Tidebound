@@ -708,4 +708,40 @@ describe("planSync & replanSync (real BART dataset invariants)", () => {
     expect(r1Plan.legs[0]!.tripId).toBe(candidateTrip.id);
     expect(r1Plan.legs[0]!.originStationId).toBe("SFIA");
   });
+
+  it("populates transferMarginSec/risk, leg isLastTrain, and nextBackupMeetTimeSec on syncs (T-35)", () => {
+    const data = createSyntheticData();
+    // Mid-morning cross-branch sync: has both transfers and a later backup sync (+15 min)
+    const sync = planSync(data, EMPTY_OVERLAY, {
+      riders: [
+        { id: "A", origin: "RICH" },
+        { id: "B", origin: "DUBL" },
+      ],
+      destination: "EMBR",
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 28_800,
+    });
+    expect(sync).not.toBeNull();
+    expect(sync!.nextBackupMeetTimeSec).not.toBeNull();
+    expect(sync!.nextBackupMeetTimeSec!).toBeGreaterThan(sync!.meetTimeSec);
+    const riderA = sync!.riders[0]!;
+    expect(riderA.transfers.length).toBeGreaterThanOrEqual(1);
+    expect(riderA.transfers[0]!.transferMarginSec).toBe(riderA.transfers[0]!.marginSec);
+    expect(["comfortable", "tight", "at-risk"]).toContain(riderA.transfers[0]!.risk);
+    expect(riderA.legs.every((l) => l.isLastTrain === false)).toBe(true);
+
+    // Last train of synthetic day (h=16, 39600 at ROCK / 39960 at DUBL) -> isLastTrain true & no backup sync
+    const lastSync = planSync(data, EMPTY_OVERLAY, {
+      riders: [
+        { id: "A", origin: "ROCK" },
+        { id: "B", origin: "19TH" },
+      ],
+      destination: "EMBR",
+      serviceDate: SYNTHETIC_WEEKDAY,
+      timeSec: 39_600,
+    });
+    expect(lastSync).not.toBeNull();
+    expect(lastSync!.riders[0]!.legs[0]!.isLastTrain).toBe(true);
+    expect(lastSync!.nextBackupMeetTimeSec).toBeNull();
+  });
 });

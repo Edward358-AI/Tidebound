@@ -5,8 +5,9 @@ import { getLineCssColor } from "@tidebound/bart-ui";
 import { useEffect, useState } from "react";
 
 import { ChangedValue } from "@/components/ui/ChangedValue";
+import { SignalGlyph } from "@/components/ui/SignalGlyph";
 import { getStationName, lineById } from "@/lib/bart-static";
-import { formatClockTime, formatSyncInstructionText } from "@/lib/format";
+import { formatClockTime, formatSyncInstructionText, formatTransferCue } from "@/lib/format";
 import { pickLocalRiderPlan } from "@/lib/sync-perspective";
 import type { SyncChangedFields, SyncSessionRider } from "@/lib/types";
 
@@ -343,6 +344,44 @@ export function MergeDiagram({
           </foreignObject>
         )}
       </svg>
+
+      {(localRider.legs.some((l) => l.isLastTrain) ||
+        localRider.transfers.some((t) => formatTransferCue(t) !== null) ||
+        itinerary.nextBackupMeetTimeSec != null) && (
+        <div className={styles.cuesRow}>
+          {localRider.legs.some((l) => l.isLastTrain) && (
+            <span className={styles.lastTrainBadge}>Last train tonight</span>
+          )}
+          {localRider.transfers.map((xfer, idx) => {
+            const cue = formatTransferCue(xfer);
+            if (!cue) return null;
+            return (
+              <span
+                key={`${xfer.stationId}-${idx}`}
+                className={`type-small ${styles.transferCue}`}
+                style={{
+                  color:
+                    cue.tone === "critical"
+                      ? "var(--signal-critical)"
+                      : cue.tone === "attention"
+                        ? "var(--signal-attention)"
+                        : "var(--text-2)",
+                }}
+              >
+                {cue.tone !== "muted" && <SignalGlyph tone={cue.tone} size={9} />}
+                <span>
+                  {getStationName(xfer.stationId)}: {cue.text}
+                </span>
+              </span>
+            );
+          })}
+          {itinerary.nextBackupMeetTimeSec != null && (
+            <span className={`type-small tnum ${styles.backupCue}`}>
+              Next backup sync: {formatClockTime(itinerary.nextBackupMeetTimeSec)}
+            </span>
+          )}
+        </div>
+      )}
 
       {showInstructions &&
         localRider.instructions.length > 0 &&

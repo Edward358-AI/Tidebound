@@ -215,6 +215,15 @@ export function createTransitRouter(ctx: V1Context): Router {
     }
 
     const snapshot = snapshotStore.get();
+    const avoidTransferStations = body.avoidElevatorOutages
+      ? Array.from(
+          new Set(
+            snapshot.alerts
+              .filter((a) => a.source === "elevator")
+              .flatMap((a) => a.affectedStationIds),
+          ),
+        )
+      : undefined;
     try {
       const itineraries = planTrip(staticData, snapshot.overlay, {
         origin,
@@ -227,6 +236,8 @@ export function createTransitRouter(ctx: V1Context): Router {
         searchWindowSec: body.searchWindowSec,
         fareCategory: body.fareCategory,
         includeBus: body.includeBus,
+        avoidElevatorOutages: body.avoidElevatorOutages,
+        avoidTransferStations,
       });
 
       res.json({

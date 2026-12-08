@@ -2,9 +2,9 @@
 
 import { formatCents, type FareCategoryKey, type TripLeg } from "@tidebound/bart-math";
 import { getLineCssColor } from "@tidebound/bart-ui";
-import { Bell, ChevronDown, ChevronUp } from "lucide-react";
+import { Accessibility, Bell, ChevronDown, ChevronUp } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { LineTag } from "@/components/ui/LineTag";
@@ -16,6 +16,7 @@ import {
   formatClockTime,
   formatDelay,
   formatDuration,
+  formatTransferCue,
 } from "@/lib/format";
 import type { ItineraryWithWarnings } from "@/lib/types";
 
@@ -36,6 +37,29 @@ export function ItineraryCard({
   const [faresOpen, setFaresOpen] = useState(false);
 
   const relevantWarnings = filterRelevantItineraryWarnings(itinerary.warnings);
+  const serviceWarnings = relevantWarnings.filter((a) => a.source !== "elevator");
+  const itineraryStationIds = useMemo(
+    () => new Set(itinerary.legs.flatMap((l) => [l.originStationId, l.destinationStationId])),
+    [itinerary.legs],
+  );
+  const affectedElevatorStationIds = useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const alert of itinerary.warnings) {
+      if (alert.source !== "elevator") continue;
+      for (const sid of alert.affectedStationIds) {
+        if (itineraryStationIds.has(sid) && !seen.has(sid)) {
+          seen.add(sid);
+          ids.push(sid);
+        }
+      }
+    }
+    return ids;
+  }, [itinerary.warnings, itineraryStationIds]);
+  const affectedElevatorSet = useMemo(
+    () => new Set(affectedElevatorStationIds),
+    [affectedElevatorStationIds],
+  );
   const transferLabel =
     itinerary.transferCount === 0
       ? "Direct"
@@ -71,6 +95,9 @@ export function ItineraryCard({
               <span className="type-small" style={{ color: "var(--text-2)" }}>
                 {transferLabel}
               </span>
+              {itinerary.legs.some((l) => l.isLastTrain) && (
+                <span className={styles.lastTrainBadge}>Last train</span>
+              )}
             </div>
           </div>
 
@@ -91,9 +118,24 @@ export function ItineraryCard({
         </span>
       </button>
 
-      {relevantWarnings.length > 0 && (
+      {(serviceWarnings.length > 0 || affectedElevatorStationIds.length > 0) && (
         <div className={styles.warningsList}>
-          {relevantWarnings.map((alert) => (
+          {affectedElevatorStationIds.map((sid) => (
+            <Link
+              key={`elev-${sid}`}
+              href={`/alerts?station=${sid}&type=elevator`}
+              className={styles.warningRow}
+            >
+              <Accessibility
+                size={13}
+                strokeWidth={1.75}
+                className={styles.elevatorIcon}
+                aria-hidden="true"
+              />
+              <span className="type-small">Elevator out at {getStationName(sid)}</span>
+            </Link>
+          ))}
+          {serviceWarnings.map((alert) => (
             <Link key={alert.id} href={`/alerts#${alert.id}`} className={styles.warningRow}>
               <SignalGlyph tone="muted" shape="triangle" size={10} />
               <span className="type-small">{formatAlertHeadline(alert)}</span>
@@ -114,7 +156,7 @@ export function ItineraryCard({
               const transfer = itinerary.transfers[idx];
               const isFirstLeg = idx === 0;
               const isLastLeg = idx === itinerary.legs.length - 1;
-              const tightTransfer = transfer && transfer.marginSec < 120;
+              const transferCue = transfer ? formatTransferCue(transfer) : null;
 
               return (
                 <Fragment key={`${leg.tripId}-${idx}`}>
@@ -129,19 +171,36 @@ export function ItineraryCard({
                         style={isBus ? undefined : { backgroundColor: lineColor }}
                       />
                     </div>
-                    <div className={styles.stationRow}>
-                      <div className={styles.stationInfo}>
-                        <span className="type-body-strong tnum">
-                          {prefix}
-                          {formatClockTime(leg.departureSec)}
-                        </span>
-                        <span className="type-body-strong">
-                          {getStationName(leg.originStationId)}
+                    <div className={styles.stationCol}>
+                      <div className={styles.stationRow}>
+                        <div className={styles.stationInfo}>
+                          <span className="type-body-strong tnum">
+                            {prefix}
+                            {formatClockTime(leg.departureSec)}
+                          </span>
+                          <span className="type-body-strong">
+                            {getStationName(leg.originStationId)}
+                          </span>
+                        </div>
+                        <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                          Platform {leg.originPlatformCode}
                         </span>
                       </div>
-                      <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
-                        Platform {leg.originPlatformCode}
-                      </span>
+                      {affectedElevatorSet.has(leg.originStationId) &&
+                        !(
+                          idx > 0 &&
+                          itinerary.legs[idx - 1]!.destinationStationId === leg.originStationId
+                        ) && (
+                          <Link
+                            href={`/alerts?station=${leg.originStationId}&type=elevator`}
+                            className={styles.elevatorLegWarning}
+                          >
+                            <Accessibility size={13} strokeWidth={1.75} aria-hidden="true" />
+                            <span className="type-small">
+                              Elevator out at {getStationName(leg.originStationId)}
+                            </span>
+                          </Link>
+                        )}
                     </div>
                   </div>
 
@@ -166,6 +225,9 @@ export function ItineraryCard({
                           <span className="type-small" style={{ color: "var(--text-3)" }}>
                             Scheduled time
                           </span>
+                        )}
+                        {leg.isLastTrain && (
+                          <span className={styles.lastTrainBadge}>Last train tonight</span>
                         )}
                         {onSetStopAlarm && (
                           <Button
@@ -194,20 +256,33 @@ export function ItineraryCard({
                       />
                       {transfer && <span className={styles.transferStroke} />}
                     </div>
-                    <div className={styles.stationRow}>
-                      <div className={styles.stationInfo}>
-                        <span className="type-body-strong tnum">
-                          {prefix}
-                          {formatClockTime(leg.arrivalSec)}
-                        </span>
-                        <span className="type-body-strong">
-                          {getStationName(leg.destinationStationId)}
-                        </span>
+                    <div className={styles.stationCol}>
+                      <div className={styles.stationRow}>
+                        <div className={styles.stationInfo}>
+                          <span className="type-body-strong tnum">
+                            {prefix}
+                            {formatClockTime(leg.arrivalSec)}
+                          </span>
+                          <span className="type-body-strong">
+                            {getStationName(leg.destinationStationId)}
+                          </span>
+                        </div>
+                        {transfer && (
+                          <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
+                            Platform {leg.destinationPlatformCode}
+                          </span>
+                        )}
                       </div>
-                      {transfer && (
-                        <span className="type-small tnum" style={{ color: "var(--text-2)" }}>
-                          Platform {leg.destinationPlatformCode}
-                        </span>
+                      {affectedElevatorSet.has(leg.destinationStationId) && (
+                        <Link
+                          href={`/alerts?station=${leg.destinationStationId}&type=elevator`}
+                          className={styles.elevatorLegWarning}
+                        >
+                          <Accessibility size={13} strokeWidth={1.75} aria-hidden="true" />
+                          <span className="type-small">
+                            Elevator out at {getStationName(leg.destinationStationId)}
+                          </span>
+                        </Link>
                       )}
                     </div>
                   </div>
@@ -223,15 +298,23 @@ export function ItineraryCard({
                           Change trains. {Math.max(1, Math.round(transfer.waitSec / 60))} min to
                           reach Platform {transfer.toPlatformCode}.
                         </p>
-                        {tightTransfer && (
+                        {transferCue && (
                           <p className={styles.tightTransfer}>
-                            <SignalGlyph tone="attention" size={9} />
+                            {transferCue.tone !== "muted" && (
+                              <SignalGlyph tone={transferCue.tone} size={9} />
+                            )}
                             <span
                               className="type-small"
-                              style={{ color: "var(--signal-attention)" }}
+                              style={{
+                                color:
+                                  transferCue.tone === "critical"
+                                    ? "var(--signal-critical)"
+                                    : transferCue.tone === "attention"
+                                      ? "var(--signal-attention)"
+                                      : "var(--text-2)",
+                              }}
                             >
-                              Tight connection: {Math.max(1, Math.floor(transfer.marginSec / 60))}{" "}
-                              min to spare
+                              {transferCue.text}
                             </span>
                           </p>
                         )}

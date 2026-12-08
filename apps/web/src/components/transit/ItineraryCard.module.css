@@ -113,6 +113,29 @@
   color: var(--text-1);
 }
 
+.elevatorIcon {
+  color: var(--signal-attention);
+  flex-shrink: 0;
+}
+
+.stationCol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.elevatorLegWarning {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  color: var(--signal-attention);
+}
+
+.elevatorLegWarning:hover {
+  text-decoration: underline;
+}
+
 .timeline {
   display: flex;
   flex-direction: column;
@@ -251,6 +274,20 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.lastTrainBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-2);
+  border: 1px solid var(--signal-attention);
+  color: var(--signal-attention);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .faresFooter {

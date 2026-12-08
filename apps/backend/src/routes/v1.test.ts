@@ -126,12 +126,22 @@ describe("REST /v1 routes", () => {
       const depRes = await fetch(`${baseUrl}/v1/departures/EMBR`);
       expect(depRes.status).toBe(200);
       const depBody = (await depRes.json()) as {
-        departures: Array<{ resolved: { tripId: string } | null }>;
+        departures: Array<{
+          resolved: {
+            tripId: string;
+            isLastTrain: boolean;
+            nextAfterSec: number | null;
+            scheduledHeadwaySec: number | null;
+          } | null;
+        }>;
         scheduled: unknown[];
         alerts: Array<{ id: string }>;
         snapshot: { ageMs: number; stale: boolean };
       };
       expect(depBody.departures[0]?.resolved?.tripId).toBe(embrTrip.tripId);
+      expect(typeof depBody.departures[0]?.resolved?.isLastTrain).toBe("boolean");
+      expect(depBody.departures[0]?.resolved).toHaveProperty("nextAfterSec");
+      expect(depBody.departures[0]?.resolved).toHaveProperty("scheduledHeadwaySec");
       expect(depBody.alerts.length).toBeGreaterThanOrEqual(1);
       expect(depBody.snapshot.ageMs).toBe(4_000);
       expect(depBody.snapshot.stale).toBe(false);
@@ -140,7 +150,13 @@ describe("REST /v1 routes", () => {
       // OAK has no ETD countdowns, so its board comes from the timetable.
       const oakBody = (await (await fetch(`${baseUrl}/v1/departures/OAKL`)).json()) as {
         departures: unknown[];
-        scheduled: Array<{ lineId: string; realtime: boolean; destinationStationId: string }>;
+        scheduled: Array<{
+          lineId: string;
+          realtime: boolean;
+          destinationStationId: string;
+          isLastTrain: boolean;
+          nextAfterSec: number | null;
+        }>;
       };
       expect(oakBody.departures).toEqual([]);
       expect(oakBody.scheduled.length).toBeGreaterThan(0);
@@ -148,6 +164,8 @@ describe("REST /v1 routes", () => {
         expect(d.lineId).toBe("grey");
         expect(d.realtime).toBe(false);
         expect(d.destinationStationId).toBe("COLS");
+        expect(typeof d.isLastTrain).toBe("boolean");
+        expect("nextAfterSec" in d).toBe(true);
       }
 
       const missingStnRes = await fetch(`${baseUrl}/v1/departures/XXXX`);
@@ -182,6 +200,68 @@ describe("REST /v1 routes", () => {
         body: JSON.stringify({ origin: "ROCK" }),
       });
       expect(badTripRes.status).toBe(400);
+
+      // 4b. POST /v1/trip avoidElevatorOutages prefers alternate transfer stations when available (T-38)
+      const baseXferRes = await fetch(`${baseUrl}/v1/trip`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          origin: "RICH",
+          destination: "DALY",
+          serviceDate,
+          timeSec: 10 * 3600,
+          mode: "departAt",
+          maxResults: 1,
+        }),
+      });
+      const baseXferBody = (await baseXferRes.json()) as {
+        itineraries: Array<{ transfers: Array<{ stationId: string }> }>;
+      };
+      const firstXferStn = baseXferBody.itineraries[0]?.transfers[0]?.stationId;
+      expect(firstXferStn).toBeDefined();
+
+      // Inject an elevator outage at `firstXferStn`
+      const prevAlerts = server.snapshotStore.get().alerts;
+      server.snapshotStore.update((cur) => ({
+        ...cur,
+        alerts: [
+          ...prevAlerts,
+          {
+            id: "elev-test-1",
+            source: "elevator",
+            header: `Elevator out at ${firstXferStn}`,
+            description: "Platform elevator out of service",
+            activePeriods: [],
+            affectedLineIds: [],
+            affectedStationIds: [firstXferStn!],
+          },
+        ],
+      }));
+      const avoidRes = await fetch(`${baseUrl}/v1/trip`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          origin: "RICH",
+          destination: "DALY",
+          serviceDate,
+          timeSec: 10 * 3600,
+          mode: "departAt",
+          maxResults: 1,
+          avoidElevatorOutages: true,
+        }),
+      });
+      expect(avoidRes.status).toBe(200);
+      const avoidBody = (await avoidRes.json()) as {
+        itineraries: Array<{
+          transfers: Array<{ stationId: string }>;
+          warnings: Array<{ id: string; source: string }>;
+        }>;
+      };
+      expect(avoidBody.itineraries).toHaveLength(1);
+      expect(avoidBody.itineraries[0]!.transfers.some((t) => t.stationId === firstXferStn)).toBe(
+        false,
+      );
+      server.snapshotStore.update((cur) => ({ ...cur, alerts: prevAlerts }));
 
       // 5. GET /v1/trains & GET /v1/trains/:tripId
       // With live TripUpdates present, GET /v1/trains keeps live trips and schedule-only lines

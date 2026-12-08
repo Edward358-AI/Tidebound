@@ -83,6 +83,7 @@ export interface PlanPageState {
   laterOffsetSec: number;
   laterFromSec: number | null;
   mobileFormOpen: boolean;
+  avoidElevatorOutages?: boolean;
 }
 
 export interface MapPageState {
@@ -439,6 +440,9 @@ export function resolvePlanInitialState(
         : 0,
     laterFromSec: sameTripAsSaved ? (saved?.laterFromSec ?? null) : null,
     mobileFormOpen: saved?.mobileFormOpen ?? false,
+    ...(saved?.avoidElevatorOutages !== undefined
+      ? { avoidElevatorOutages: saved.avoidElevatorOutages }
+      : {}),
     hasScheduledTimeOverride,
   };
 }

@@ -1,4 +1,4 @@
-import { formatServiceTime } from "@tidebound/bart-math";
+import { formatServiceTime, type TripTransfer } from "@tidebound/bart-math";
 
 import type { ServiceAlert, SnapshotMeta } from "./types";
 
@@ -272,4 +272,40 @@ export function splitAdvisoryTitle(title: string): { prefix: string | null; rest
     return { prefix: null, rest: trimmed };
   }
   return { prefix: rawPrefix, rest };
+}
+
+/** Format a transfer's timed/cross-platform margin or incoming-delay risk cue for ItineraryCard & Sync UI. */
+export function formatTransferCue(
+  transfer: Pick<
+    TripTransfer,
+    "marginSec" | "transferMarginSec" | "isCrossPlatform" | "incomingDelaySec" | "risk"
+  >,
+): { text: string; tone: "muted" | "attention" | "critical" } | null {
+  const marginSec = transfer.transferMarginSec ?? transfer.marginSec;
+  const marginMin = Math.max(1, Math.floor(marginSec / 60));
+  const incomingLateMin = Math.max(1, Math.round((transfer.incomingDelaySec ?? 0) / 60));
+  const risk = transfer.risk ?? (marginSec < 120 ? "tight" : "comfortable");
+
+  if (risk === "at-risk") {
+    return {
+      tone: "critical",
+      text:
+        (transfer.incomingDelaySec ?? 0) >= 60
+          ? `At risk — incoming train +${incomingLateMin}m late`
+          : `At risk — ${marginMin} min margin`,
+    };
+  }
+  if (risk === "tight") {
+    return {
+      tone: "attention",
+      text: `${transfer.isCrossPlatform ? "Cross-platform · " : ""}Tight · ${marginMin} min`,
+    };
+  }
+  if (transfer.isCrossPlatform) {
+    return {
+      tone: "muted",
+      text: `Cross-platform · ${marginMin} min margin`,
+    };
+  }
+  return null;
 }

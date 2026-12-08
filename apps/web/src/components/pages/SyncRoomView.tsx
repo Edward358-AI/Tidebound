@@ -25,7 +25,7 @@ import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { getStationName } from "@/lib/bart-static";
-import { formatClockTime, formatShareCode } from "@/lib/format";
+import { formatClockTime, formatShareCode, formatTransferCue } from "@/lib/format";
 import { useClockNowMs } from "@/lib/preferences";
 import { SAMPLE_DATA_ONLY, SYNC_PREVIEW_LINKS } from "@/lib/sample-mode";
 import { deriveCheckinControlsState } from "@/lib/sync-view-model";
@@ -623,6 +623,53 @@ export function SyncRoomView({ code }: { code: string }) {
                   changed={Boolean(session.changedFields?.departureTime)}
                   changeTriggerKey={triggerKey}
                 />
+                {(() => {
+                  const currentRiderPlan =
+                    activeItinerary?.riders.find((r) => r.riderId === myRiderId) ??
+                    activeItinerary?.riders[0];
+                  const nextXfer = currentRiderPlan?.transfers[displayLegIdx];
+                  const nextCue = nextXfer ? formatTransferCue(nextXfer) : null;
+                  const showXferCue = nextCue && nextCue.tone !== "muted";
+                  if (!activeDisplayLeg?.isLastTrain && !showXferCue) return null;
+                  return (
+                    <div
+                      className="type-small"
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "6px 10px",
+                        alignItems: "center",
+                        marginTop: 8,
+                      }}
+                    >
+                      {activeDisplayLeg?.isLastTrain && (
+                        <span
+                          style={{
+                            color: "var(--signal-attention)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          Last train tonight
+                        </span>
+                      )}
+                      {showXferCue && nextCue && (
+                        <span
+                          style={{
+                            color:
+                              nextCue.tone === "critical"
+                                ? "var(--signal-critical)"
+                                : "var(--signal-attention)",
+                          }}
+                        >
+                          {getStationName(nextXfer!.stationId)}: {nextCue.text}
+                          {session.itinerary?.nextBackupMeetTimeSec != null
+                            ? ` · Backup ${formatClockTime(session.itinerary.nextBackupMeetTimeSec)}`
+                            : ""}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

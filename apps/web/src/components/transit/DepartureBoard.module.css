@@ -157,7 +157,7 @@
 .rowMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 10px;
 }
 
 .boardCompact .rowLink,
@@ -182,10 +182,11 @@
 }
 
 .boardCompact .rowMeta {
-  gap: 6px;
+  gap: 4px 6px;
 }
 
-.platformChangedBadge {
+.platformChangedBadge,
+.lastTrainBadge {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -197,6 +198,7 @@
   line-height: 16px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .metaCompact {

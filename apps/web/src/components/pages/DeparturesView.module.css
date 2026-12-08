@@ -291,3 +291,20 @@
     gap: 12px;
   }
 }
+
+.elevatorHeaderLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 6px 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background-color: var(--surface-2);
+  color: var(--signal-attention);
+  text-decoration: none;
+}
+
+.elevatorHeaderLink:hover {
+  border-color: var(--border-strong);
+}

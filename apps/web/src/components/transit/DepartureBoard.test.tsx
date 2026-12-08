@@ -167,4 +167,72 @@ describe("DepartureBoard stale GTFS-RT vs live ETD countdown", () => {
     ).toBeTruthy();
     expect(screen.getAllByText(/Platform 2 \(changed\)/)).toHaveLength(1);
   });
+
+  it("renders Next after: +Nm trailing gaps and Last train tonight badges (T-34)", () => {
+    const rows: EnrichedDeparture[] = [
+      {
+        id: "dep-gap",
+        tripId: "T-GAP",
+        lineId: "yellow",
+        destinationStationId: "SFIA",
+        destinationName: "SF Airport",
+        platformCode: "1",
+        direction: "South",
+        minutes: 5,
+        isLeaving: false,
+        delaySec: 0,
+        departureSec: nowServiceSec + 300,
+        realtime: true,
+        isLastTrain: false,
+        nextAfterSec: 20 * 60,
+        scheduledHeadwaySec: 10 * 60,
+      },
+      {
+        id: "dep-last",
+        tripId: "T-LAST",
+        lineId: "yellow",
+        destinationStationId: "MLBR",
+        destinationName: "Millbrae",
+        platformCode: "1",
+        direction: "South",
+        minutes: 25,
+        isLeaving: false,
+        delaySec: 0,
+        departureSec: nowServiceSec + 1500,
+        realtime: true,
+        isLastTrain: true,
+        nextAfterSec: null,
+        scheduledHeadwaySec: 20 * 60,
+      },
+      {
+        id: "dep-normal",
+        tripId: "T-NRM-2",
+        lineId: "blue",
+        destinationStationId: "DALY",
+        destinationName: "Daly City",
+        platformCode: "1",
+        direction: "South",
+        minutes: 8,
+        isLeaving: false,
+        delaySec: 0,
+        departureSec: nowServiceSec + 480,
+        realtime: true,
+        isLastTrain: false,
+        nextAfterSec: 10 * 60,
+        scheduledHeadwaySec: 10 * 60,
+      },
+    ];
+
+    render(<DepartureBoard stationId="EMBR" departures={rows} />);
+
+    expect(screen.getByText("Next after: +20m")).toBeTruthy();
+    expect(screen.getByText("Last train tonight")).toBeTruthy();
+    expect(screen.queryByText("Next after: +10m")).toBeNull();
+    expect(
+      screen.getByLabelText("SF Airport Yellow train in 5 minutes, platform 1, next train 20 minutes after"),
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText("Millbrae Yellow train in 25 minutes, platform 1, last train tonight"),
+    ).toBeTruthy();
+  });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import type { StationId } from "@tidebound/bart-data";
-import { toServiceClock } from "@tidebound/bart-math";
+import { isLargeTrailingGap, toServiceClock } from "@tidebound/bart-math";
 import { EMPTY_COPY } from "@tidebound/bart-ui";
 import { Accessibility } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
@@ -27,6 +27,7 @@ export interface DepartureBoardProps {
   stationId: StationId;
   compact?: boolean;
   embedded?: boolean;
+  hideElevatorBanner?: boolean;
   departures?: readonly EnrichedDeparture[];
   loading?: boolean;
   onSelectTrain?: (tripId: string) => void;
@@ -36,6 +37,7 @@ export function DepartureBoard({
   stationId,
   compact = false,
   embedded = false,
+  hideElevatorBanner = false,
   departures,
   loading = false,
   onSelectTrain,
@@ -106,7 +108,7 @@ export function DepartureBoard({
         </p>
       ) : null}
 
-      {!compact && elevatorAlerts.length > 0 && (
+      {!compact && !hideElevatorBanner && elevatorAlerts.length > 0 && (
         <Link href={`/alerts?station=${stationId}&type=elevator`} className={styles.elevatorRow}>
           <Accessibility size={18} strokeWidth={1.5} aria-hidden="true" />
           <span className="type-small">
@@ -198,11 +200,21 @@ export function DepartureBoard({
                         const delayText = formatDelay(dep.delaySec);
                         const lineName = lineById.get(dep.lineId)?.name ?? dep.lineId;
                         const minsText = dep.estimated ? `~${minsLeft}` : String(minsLeft);
+                        const trailingGapMin =
+                          !dep.isLastTrain &&
+                          isLargeTrailingGap(dep.nextAfterSec, dep.scheduledHeadwaySec)
+                            ? Math.max(1, Math.round(dep.nextAfterSec! / 60))
+                            : null;
                         const ariaLabel =
                           (isLeaving
                             ? `${dep.destinationName} ${lineName} train leaving now, platform ${dep.platformCode}`
                             : `${dep.destinationName} ${lineName} train in ${dep.estimated ? "about " : ""}${minsLeft} minutes, platform ${dep.platformCode}`) +
                           (dep.platformChanged ? " (changed)" : "") +
+                          (dep.isLastTrain
+                            ? ", last train tonight"
+                            : trailingGapMin !== null
+                              ? `, next train ${trailingGapMin} minutes after`
+                              : "") +
                           (dep.fromSchedule
                             ? ", scheduled time"
                             : dep.estimated
@@ -252,6 +264,17 @@ export function DepartureBoard({
                                     style={{ color: "var(--signal-attention)" }}
                                   >
                                     {dep.estimated ? `~${delayText}` : delayText}
+                                  </span>
+                                )}
+                                {dep.isLastTrain && (
+                                  <span className={styles.lastTrainBadge}>Last train tonight</span>
+                                )}
+                                {trailingGapMin !== null && (
+                                  <span
+                                    className={`${metaClass} tnum`}
+                                    style={{ color: "var(--text-2)" }}
+                                  >
+                                    Next after: +{trailingGapMin}m
                                   </span>
                                 )}
                               </span>

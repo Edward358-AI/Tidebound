@@ -216,12 +216,18 @@ function ruleSpecificity(rule: TransferRule, fromRouteId: string, toRouteId: str
   return 0;
 }
 
+export interface TransferRuleInfo {
+  minTransferSec: number;
+  isTimedTransfer: boolean;
+  isCrossPlatform: boolean;
+}
+
 /**
- * Look up minimum required transfer time (in seconds) between two platforms
+ * Look up transfer timing and timed/cross-platform metadata between two platforms
  * and routes. Returns `null` if the transfer is forbidden or across distinct
  * stations with no explicit GTFS transfer rule.
  */
-export function getTransferTimeSec(
+export function getTransferInfo(
   index: TransitIndex,
   fromStopId: string,
   toStopId: string,
@@ -233,7 +239,7 @@ export function getTransferTimeSec(
     /** Extra margin added when transferring off a scheduled `kind === "bus"` leg. */
     minBusTransferBufferSec?: number;
   },
-): number | null {
+): TransferRuleInfo | null {
   const samePlatformSec = opts?.samePlatformSec ?? DEFAULT_SAME_PLATFORM_TRANSFER_SEC;
   const crossPlatformSec = opts?.crossPlatformSec ?? DEFAULT_CROSS_PLATFORM_TRANSFER_SEC;
   const busExtra =
@@ -257,7 +263,12 @@ export function getTransferTimeSec(
         return null;
       }
       if (bestRule.minTransferTimeSec !== undefined) {
-        return bestRule.minTransferTimeSec + busExtra;
+        const isTimedTransfer = bestRule.minTransferTimeSec === 0 && busExtra === 0;
+        return {
+          minTransferSec: bestRule.minTransferTimeSec + busExtra,
+          isTimedTransfer,
+          isCrossPlatform: isTimedTransfer || fromStopId === toStopId,
+        };
       }
     }
   }
@@ -267,8 +278,33 @@ export function getTransferTimeSec(
   if (!fromPlat || !toPlat || fromPlat.stationId !== toPlat.stationId) {
     return null;
   }
-  const base = fromStopId === toStopId ? samePlatformSec : crossPlatformSec;
-  return base + busExtra;
+  const samePlatform = fromStopId === toStopId;
+  return {
+    minTransferSec: (samePlatform ? samePlatformSec : crossPlatformSec) + busExtra,
+    isTimedTransfer: false,
+    isCrossPlatform: samePlatform,
+  };
+}
+
+/**
+ * Look up minimum required transfer time (in seconds) between two platforms
+ * and routes. Returns `null` if the transfer is forbidden or across distinct
+ * stations with no explicit GTFS transfer rule.
+ */
+export function getTransferTimeSec(
+  index: TransitIndex,
+  fromStopId: string,
+  toStopId: string,
+  fromRouteId: string,
+  toRouteId: string,
+  opts?: {
+    samePlatformSec?: number;
+    crossPlatformSec?: number;
+    /** Extra margin added when transferring off a scheduled `kind === "bus"` leg. */
+    minBusTransferBufferSec?: number;
+  },
+): number | null {
+  return getTransferInfo(index, fromStopId, toStopId, fromRouteId, toRouteId, opts)?.minTransferSec ?? null;
 }
 
 export function mapStopUpdates(

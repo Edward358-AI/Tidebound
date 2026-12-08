@@ -3,7 +3,7 @@
 import type { StationId } from "@tidebound/bart-data";
 import { toServiceClock } from "@tidebound/bart-math";
 import { EMPTY_COPY } from "@tidebound/bart-ui";
-import { Bookmark, ChevronDown, Clock } from "lucide-react";
+import { Accessibility, Bookmark, ChevronDown, Clock } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -14,7 +14,7 @@ import { LineTag } from "@/components/ui/LineTag";
 import { StationPicker } from "@/components/ui/StationPicker";
 import { getStationName, lineById, stationById } from "@/lib/bart-static";
 import { shouldOpenManageStationsSheet } from "@/lib/home-dashboard";
-import { useLiveDepartures } from "@/lib/live-data";
+import { useLiveData, useLiveDepartures } from "@/lib/live-data";
 import { MOCK_NOW_SEC, SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
 import {
   readPersistentSlice,
@@ -61,6 +61,7 @@ function SavedStationSummary({ stationId }: { stationId: StationId }) {
 
 export function DeparturesView() {
   const { hydrated, savedStations, addSavedStation, toggleSavedStation } = usePreferences();
+  const { alerts } = useLiveData();
 
   const [selectedStation, setSelectedStation] = useState<StationId | null>(null);
   const [stateRestored, setStateRestored] = useState(false);
@@ -295,7 +296,20 @@ export function DeparturesView() {
                   </Link>
                 </div>
               </div>
-              <DepartureBoard stationId={selectedStation} />
+              {alerts.some(
+                (a) => a.source === "elevator" && a.affectedStationIds.includes(selectedStation),
+              ) && (
+                <Link
+                  href={`/alerts?station=${selectedStation}&type=elevator`}
+                  className={styles.elevatorHeaderLink}
+                >
+                  <Accessibility size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="type-small">
+                    Elevator out at {getStationName(selectedStation)}
+                  </span>
+                </Link>
+              )}
+              <DepartureBoard stationId={selectedStation} hideElevatorBanner />
             </div>
           )}
         </section>
