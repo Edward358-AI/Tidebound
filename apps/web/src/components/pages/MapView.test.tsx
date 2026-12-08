@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { ActiveTripSession } from "@tidebound/bart-math";
 import { MapView } from "@/components/pages/MapView";
-import type { EnrichedDeparture, StopAlarm, TrackedTrain } from "@/lib/types";
+import type { MapSyncHighlight } from "@/lib/map-style";
+import type { EnrichedDeparture, StopAlarm, SyncSession, TrackedTrain } from "@/lib/types";
 
 let mockTrain: TrackedTrain | null = null;
 let mockAllTrain: TrackedTrain | null = null;
@@ -13,6 +15,9 @@ let mockExtraTrains: TrackedTrain[] = [];
 let mockNextDepartures: EnrichedDeparture[] = [];
 let lastDetailOptions: { enabled?: boolean; liveSocket?: boolean } | undefined;
 let mockStopAlarms: StopAlarm[] = [];
+let mockActiveTrip: ActiveTripSession | null = null;
+let mockActiveSync: { code: string; myRiderId?: string } | null = null;
+let mockCachedSyncSession: SyncSession | null = null;
 let mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
 const armStopAlarmMock = vi.fn();
 const updateStopAlarmMock = vi.fn();
@@ -25,6 +30,8 @@ let lastMapCanvasProps: {
   selectedTripId: string | null;
   selectedTrain?: TrackedTrain | null;
   followedTripId: string | null;
+  syncHighlight?: MapSyncHighlight | null;
+  focusStation?: { id: string; nonce: number } | null;
   resetZoomNonce?: number;
   onMapClick: (tripId: string | null) => void;
   onStationClick?: (stationId: string) => void;
@@ -47,6 +54,8 @@ vi.mock("@/components/transit/MapCanvas", () => ({
     selectedTripId: string | null;
     selectedTrain?: TrackedTrain | null;
     followedTripId: string | null;
+    syncHighlight?: MapSyncHighlight | null;
+    focusStation?: { id: string; nonce: number } | null;
     resetZoomNonce?: number;
     onMapClick: (tripId: string | null) => void;
     onStationClick?: (stationId: string) => void;
@@ -130,8 +139,47 @@ vi.mock("@/lib/preferences", () => ({
       disruptions: false,
     },
   }),
-  useActiveSync: () => null,
+  useActiveSync: () => mockActiveSync,
   useClockNowMs: () => mockNowMs,
+}));
+
+vi.mock("@/lib/active-trip", () => ({
+  useActiveTrip: () => ({
+    activeTrip: mockActiveTrip,
+    hydrated: true,
+    estimated: false,
+    startTrip: vi.fn(),
+    endTrip: vi.fn(),
+    dismissCompletedTrip: vi.fn(),
+    confirmBoarded: vi.fn(),
+    confirmArrived: vi.fn(),
+    undoMissedTrain: vi.fn(),
+    skipTrain: vi.fn(),
+    markMissedStop: vi.fn(),
+    replanMissedStop: vi.fn(),
+    changeDestination: vi.fn(),
+    replanAroundDisruption: vi.fn(),
+    toggleAutoAlarm: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/offline-store", () => ({
+  readStoredSyncSession: () => mockCachedSyncSession,
+  writeStoredSyncSession: vi.fn(),
+}));
+
+vi.mock("@/lib/api", () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  },
+  getSyncSession: vi.fn(async () => {
+    if (!mockCachedSyncSession) throw new Error("not found");
+    return { session: mockCachedSyncSession };
+  }),
 }));
 
 vi.mock("@/lib/push", () => ({
@@ -205,6 +253,9 @@ describe("MapView micro-location card copy", () => {
     mockNextDepartures = [];
     lastDetailOptions = undefined;
     mockStopAlarms = [];
+    mockActiveTrip = null;
+    mockActiveSync = null;
+    mockCachedSyncSession = null;
     mockNowMs = new Date("2026-12-06T10:00:00-08:00").getTime();
     armStopAlarmMock.mockReset();
     updateStopAlarmMock.mockReset();
@@ -859,5 +910,186 @@ describe("MapView micro-location card copy", () => {
     expect(screen.queryByLabelText("Linear line schematics")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Close station departures" })[0]).toBeTruthy();
     expect(screen.getAllByText("Embarcadero")[0]).toBeTruthy();
+  });
+
+  it("renders Active Trip top strip, train detail labels, line-filter bypass, and yields to active Train Sync", () => {
+    const leg0 = {
+      lineId: "yellow",
+      routeId: "R-1",
+      tripId: "T-MICRO",
+      headsign: "Antioch",
+      directionId: 0 as const,
+      originStationId: "EMBR",
+      originPlatformStopId: "EMBR_2",
+      originPlatformCode: "2",
+      originStopIndex: 0,
+      destinationStationId: "MCAR",
+      destinationPlatformStopId: "MCAR_1",
+      destinationPlatformCode: "1",
+      destinationStopIndex: 4,
+      scheduledDepartureSec: 36_000,
+      departureSec: 36_000,
+      scheduledArrivalSec: 36_900,
+      arrivalSec: 36_900,
+      departureDelaySec: 0,
+      arrivalDelaySec: 0,
+      stopCount: 4,
+      realtime: true,
+    };
+    const leg1 = {
+      lineId: "orange",
+      routeId: "R-O",
+      tripId: "T-XFER",
+      headsign: "Richmond",
+      directionId: 0 as const,
+      originStationId: "MCAR",
+      originPlatformStopId: "MCAR_3",
+      originPlatformCode: "3",
+      originStopIndex: 0,
+      destinationStationId: "DBRK",
+      destinationPlatformStopId: "DBRK_1",
+      destinationPlatformCode: "1",
+      destinationStopIndex: 2,
+      scheduledDepartureSec: 37_200,
+      departureSec: 37_200,
+      scheduledArrivalSec: 37_680,
+      arrivalSec: 37_680,
+      departureDelaySec: 0,
+      arrivalDelaySec: 0,
+      stopCount: 2,
+      realtime: true,
+    };
+    mockActiveTrip = {
+      id: "active-1",
+      version: 1,
+      serviceDate: "20261206",
+      startedAtMs: mockNowMs - 60_000,
+      originStationId: "EMBR",
+      destinationStationId: "DBRK",
+      fareCategory: "clipper",
+      itinerary: {
+        origin: "EMBR",
+        destination: "DBRK",
+        serviceDate: "20261206",
+        departureSec: 36_000,
+        arrivalSec: 37_680,
+        durationSec: 1_680,
+        transferCount: 1,
+        fareCents: 445,
+        fareCategory: "clipper",
+        legs: [leg0, leg1],
+        transfers: [
+          {
+            stationId: "MCAR",
+            fromPlatformStopId: "MCAR_1",
+            fromPlatformCode: "1",
+            toPlatformStopId: "MCAR_3",
+            toPlatformCode: "3",
+            fromRouteId: "R-1",
+            toRouteId: "R-O",
+            minTransferSec: 60,
+            waitSec: 300,
+            marginSec: 240,
+            isTimedTransfer: true,
+            isCrossPlatform: true,
+          },
+        ],
+      },
+      planStatus: "ON_TRACK",
+      autoAlarmEnabled: true,
+      progress: "BOARDED",
+      activeLegIndex: 0,
+      boardedTripId: "T-MICRO",
+      departedLegTripId: "T-MICRO",
+      previousBoardedTripId: null,
+      progressUpdatedAtMs: mockNowMs,
+      assumedMissedAtMs: null,
+      assumedMissedTripId: null,
+      undoDeadlineMs: null,
+      quietArrivalSuppressedUntilMs: null,
+      skippedTripId: null,
+      skippedOriginStationId: null,
+      skippedDepartureSec: null,
+      missedStopRecovery: null,
+      liveTrainStatus: null,
+      completedLegs: [],
+    };
+    mockTrain = makeTrain({ tripId: "T-MICRO", lineId: "yellow", headsign: "Antioch" });
+    mockExtraTrains = [
+      makeTrain({ tripId: "T-XFER", lineId: "orange", headsign: "Richmond", nextStationId: "MCAR" }),
+      makeTrain({
+        tripId: "T-BLUE",
+        lineId: "blue",
+        headsign: "Dublin/Pleasanton",
+        nextStationId: "BAYF",
+      }),
+    ];
+
+    const { rerender } = render(<MapView />);
+
+    // Active Trip top strip with "Back to trip ›" link to /trip
+    const strip = screen.getAllByRole("region", { name: "Active trip" })[0]!;
+    expect(strip).toBeTruthy();
+    const backLink = within(strip).getByRole("link", { name: /back to trip/i });
+    expect(backLink.getAttribute("href")).toBe("/trip");
+
+    // Selected-train detail card shows "Your active train" for boarded train
+    expect(screen.getAllByText("Your active train").length).toBeGreaterThan(0);
+
+    // Quick-focus button focuses and follows the active train
+    fireEvent.click(within(strip).getByRole("button", { name: /you/i }));
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-MICRO");
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-MICRO");
+
+    // Clicking the transfer train shows "Your next leg" in detail card
+    act(() => {
+      lastMapCanvasProps?.onMapClick("T-XFER");
+    });
+    mockDetailTrain = mockExtraTrains[0]!;
+    rerender(<MapView />);
+    expect(screen.getAllByText("Your next leg").length).toBeGreaterThan(0);
+
+    // Filtering to Blue line in list view still keeps Yellow active + Orange transfer trains visible
+    const activeChips = screen
+      .getAllByRole("button", { name: /^(Yellow|Orange|Blue|Green|Red)$/ })
+      .filter((btn) => btn.getAttribute("aria-pressed") === "true");
+    for (const chip of activeChips) fireEvent.click(chip);
+    fireEvent.click(screen.getAllByRole("button", { name: "Blue" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Show as list" })[0]!);
+    const list = screen.getAllByRole("list", { name: "Active trains" })[0]!;
+    expect(within(list).getByText("Toward Antioch")).toBeTruthy();
+    expect(within(list).getByText("Toward Richmond")).toBeTruthy();
+    expect(within(list).getByText("Toward Dublin/Pleasanton")).toBeTruthy();
+
+    // Quick-focus "Next leg" clears line filter, focuses and follows the transfer train
+    fireEvent.click(within(strip).getByRole("button", { name: "Next leg" }));
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-XFER");
+    expect(lastMapCanvasProps?.followedTripId).toBe("T-XFER");
+
+    // Defensive fallback: active Train Sync takes precedence over stale Active Trip
+    mockActiveSync = { code: "ABCD", myRiderId: "r-me" };
+    mockCachedSyncSession = {
+      code: "ABCD",
+      status: "ACTIVE",
+      destination: "POWL",
+      riders: [
+        {
+          id: "r-me",
+          role: "host",
+          label: "Me",
+          origin: "19TH",
+          ready: true,
+          progress: "WAITING",
+          activeLegIndex: 0,
+        },
+      ],
+      createdAtMs: Date.now() - 60_000,
+      updatedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 3_600_000,
+    } as unknown as SyncSession;
+    rerender(<MapView />);
+    expect(screen.getAllByRole("region", { name: "Active train sync" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("region", { name: "Active trip" })).toBeNull();
+    expect(lastMapCanvasProps?.syncHighlight?.stations[0]?.stationId).toBe("19TH");
   });
 });

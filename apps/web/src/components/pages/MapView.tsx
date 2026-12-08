@@ -40,6 +40,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { FilterChip } from "@/components/ui/FilterChip";
 import { LineTag } from "@/components/ui/LineTag";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useActiveTrip } from "@/lib/active-trip";
 import { ApiError, getSyncSession } from "@/lib/api";
 import {
   getStationName,
@@ -51,10 +52,12 @@ import {
 import { formatClockTime, formatDelay, formatEpochClockTime, formatShareCode } from "@/lib/format";
 import { useLiveData, useLiveDepartures, useLiveTrainDetail, useLiveTrains } from "@/lib/live-data";
 import {
+  deriveMapActiveTripHighlight,
   deriveMapSyncHighlight,
   resolveMapTrains,
   sliceUpcomingStopsFromNext,
   SYNC_HIGHLIGHT_COLORS,
+  visibleTrains,
 } from "@/lib/map-style";
 import { buildMapSyncUrl } from "@/lib/map-url";
 import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
@@ -162,6 +165,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
   const nowMs = useClockNowMs();
   const activeSync = useActiveSync();
   const activeSyncCode = initialSyncCode ?? activeSync?.code ?? null;
+  const { activeTrip } = useActiveTrip();
 
   const [selectedLineFilter, setSelectedLineFilter] = useState<string | null>(initialLine);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(initialTrain ?? null);
@@ -530,9 +534,14 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     [allTrains, detailedTrain, liveTrainSocket],
   );
 
+  const syncActive = Boolean(syncSession && syncSession.status !== "COMPLETED");
+  const activeTripRunning = !syncActive && Boolean(activeTrip && activeTrip.planStatus !== "COMPLETED");
+
   const syncHighlight = useMemo(
-    () => deriveMapSyncHighlight(syncSession, syncMyRiderId, mapTrains),
-    [syncSession, syncMyRiderId, mapTrains],
+    () =>
+      deriveMapSyncHighlight(syncSession, syncMyRiderId, mapTrains) ??
+      deriveMapActiveTripHighlight(activeTrip, mapTrains),
+    [syncSession, syncMyRiderId, activeTrip, mapTrains],
   );
 
   // Keep map UI, selections, and camera in SPA memory across route swaps; reload resets cleanly.
@@ -612,10 +621,19 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     });
   };
 
+  const highlightedTripIds = useMemo(
+    () => syncHighlight?.trains.map((t) => t.tripId) ?? [],
+    [syncHighlight],
+  );
+
   const filteredTrains = useMemo(
     () =>
-      selectedLineFilter ? allTrains.filter((t) => t.lineId === selectedLineFilter) : allTrains,
-    [allTrains, selectedLineFilter],
+      visibleTrains(
+        allTrains,
+        selectedLineFilter ? [selectedLineFilter] : [],
+        highlightedTripIds,
+      ),
+    [allTrains, selectedLineFilter, highlightedTripIds],
   );
 
   const followedTrain = useMemo(
@@ -753,6 +771,27 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     setDesktopCollapsed(false);
     setSheetSnap("half");
     setScrollToDetailNonce((n) => n + 1);
+  };
+
+  const focusMapTarget = (tripId: string | null, stationId: string | null) => {
+    setSelectedLineFilter(null);
+    if (tripId) {
+      handleSelectTrain(tripId, { follow: true });
+    } else if (stationId && stationById.has(stationId)) {
+      setSelectedStationId(stationId as StationId);
+      setSelectedTripId(null);
+      setSelectedDisruptionId(null);
+      setFollowedTripId(null);
+      setShowAlarm(false);
+      setPanelMode("focus");
+      setDesktopCollapsed(false);
+      setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
+      setScrollToDetailNonce((n) => n + 1);
+      setFocusStationReq((prev) => ({
+        id: stationId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    }
   };
 
   const handleSelectStation = (stationId: string) => {
@@ -1123,7 +1162,8 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     const delayLabel = formatDelay(selectedTrain.delaySec);
     const etaMin = Math.max(1, Math.round(selectedTrain.etaNextSec / 60));
     const syncTrainEntry = syncHighlight?.trains.find((t) => t.tripId === selectedTrain.tripId);
-    const riderById = syncSession ? new Map(syncSession.riders.map((r) => [r.id, r])) : null;
+    const riderById =
+      syncActive && syncSession ? new Map(syncSession.riders.map((r) => [r.id, r])) : null;
     const syncRidersAboard =
       syncTrainEntry && riderById
         ? syncTrainEntry.occupiedRiderIds
@@ -1136,6 +1176,14 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
             .map((id) => riderById.get(id))
             .filter((r): r is NonNullable<typeof r> => Boolean(r))
         : [];
+    const activeTripTrainLabel =
+      !syncActive && activeTripRunning && syncTrainEntry
+        ? syncTrainEntry.occupiedRiderIds.length > 0
+          ? "Your active train"
+          : syncTrainEntry.waitingRiderIds.length > 0
+            ? "Your next leg"
+            : null
+        : null;
 
     const nextPlatformDep =
       nextStationDepartures.find((d) => d.tripId === selectedTrain.tripId) ?? null;
@@ -1192,6 +1240,11 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
 
         <div className={styles.trainMeta}>
           <p className="type-body">{positionText}</p>
+          {activeTripTrainLabel && (
+            <p className="type-small-strong" style={{ color: "var(--text-1)" }}>
+              {activeTripTrainLabel}
+            </p>
+          )}
           {syncRidersAboard.length > 0 && (
             <p className="type-small-strong" style={{ color: "var(--text-1)" }}>
               Sync aboard:{" "}
@@ -1550,7 +1603,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
             })}
           </div>
 
-          {syncSession && syncSession.status !== "COMPLETED" && (
+          {syncActive && syncSession && (
             <div className={styles.syncStrip} role="region" aria-label="Active train sync">
               <div className={styles.syncStripHeader}>
                 <span className="type-small-strong tnum">
@@ -1587,27 +1640,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                       className={`${styles.syncRiderBtn} ${
                         isFocused ? styles.syncRiderBtnActive : ""
                       }`}
-                      onClick={() => {
-                        setSelectedLineFilter(null);
-                        if (boardedTrip) {
-                          handleSelectTrain(boardedTrip);
-                          setFollowedTripId(boardedTrip);
-                        } else if (stationById.has(targetStationId)) {
-                          setSelectedStationId(targetStationId as StationId);
-                          setSelectedTripId(null);
-                          setSelectedDisruptionId(null);
-                          setFollowedTripId(null);
-                          setShowAlarm(false);
-                          setPanelMode("focus");
-                          setDesktopCollapsed(false);
-                          setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
-                          setScrollToDetailNonce((n) => n + 1);
-                          setFocusStationReq((prev) => ({
-                            id: targetStationId,
-                            nonce: (prev?.nonce ?? 0) + 1,
-                          }));
-                        }
-                      }}
+                      onClick={() => focusMapTarget(boardedTrip, targetStationId)}
                     >
                       <span
                         className={styles.syncRiderDot}
@@ -1628,6 +1661,77 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               </div>
             </div>
           )}
+
+          {activeTripRunning && activeTrip && (() => {
+            const palette = SYNC_HIGHLIGHT_COLORS[resolvedTheme];
+            const occupiedTrip =
+              syncHighlight?.trains.find((t) => t.occupiedRiderIds.includes("self"))?.tripId ??
+              null;
+            const waitingTrip =
+              syncHighlight?.trains.find((t) => t.waitingRiderIds.includes("self"))?.tripId ??
+              null;
+            const waitingIsCurrentLeg = Boolean(
+              waitingTrip &&
+                waitingTrip === activeTrip.itinerary.legs[activeTrip.activeLegIndex]?.tripId,
+            );
+            const pinnedStation = syncHighlight?.stations[0]?.stationId ?? null;
+            const isArrived =
+              activeTrip.progress === "ARRIVED" || activeTrip.progress === "LIKELY_ARRIVED";
+            const isSelfFocused = occupiedTrip
+              ? selectedTripId === occupiedTrip && followedTripId === occupiedTrip
+              : Boolean(pinnedStation && selectedStationId === pinnedStation);
+            const isWaitingTripFocused = Boolean(
+              waitingTrip && selectedTripId === waitingTrip && followedTripId === waitingTrip,
+            );
+            return (
+              <div className={styles.syncStrip} role="region" aria-label="Active trip">
+                <div className={styles.syncStripHeader}>
+                  <span className="type-small-strong">
+                    Trip to {getStationName(activeTrip.destinationStationId)}
+                  </span>
+                  <Link href="/trip" className="type-small hairline-link">
+                    Back to trip ›
+                  </Link>
+                </div>
+                <div className={styles.syncRidersRow}>
+                  <button
+                    type="button"
+                    className={`${styles.syncRiderBtn} ${
+                      isSelfFocused ? styles.syncRiderBtnActive : ""
+                    }`}
+                    onClick={() => focusMapTarget(occupiedTrip, pinnedStation)}
+                  >
+                    <span
+                      className={styles.syncRiderDot}
+                      style={{ backgroundColor: palette.self }}
+                      aria-hidden="true"
+                    />
+                    <span className="type-small-strong">You</span>
+                    <span className="type-micro" style={{ color: "var(--text-2)" }}>
+                      {occupiedTrip
+                        ? "On train"
+                        : isArrived
+                          ? "Arrived"
+                          : getStationName(pinnedStation ?? activeTrip.originStationId)}
+                    </span>
+                  </button>
+                  {waitingTrip && (
+                    <button
+                      type="button"
+                      className={`${styles.syncRiderBtn} ${
+                        isWaitingTripFocused ? styles.syncRiderBtnActive : ""
+                      }`}
+                      onClick={() => focusMapTarget(waitingTrip, null)}
+                    >
+                      <span className="type-small-strong">
+                        {waitingIsCurrentLeg && !occupiedTrip ? "Your train" : "Next leg"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {showList ? (

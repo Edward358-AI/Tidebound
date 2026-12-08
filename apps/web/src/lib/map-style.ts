@@ -1,4 +1,4 @@
-import type { Disruption } from "@tidebound/bart-math";
+import type { ActiveTripSession, Disruption } from "@tidebound/bart-math";
 import {
   DARK_LINE_COLORS,
   getBasemapPalette,
@@ -274,6 +274,108 @@ export function deriveMapSyncHighlight(
 
   if (outTrains.length === 0 && stations.length === 0) return null;
   return { trains: outTrains, stations };
+}
+
+export function deriveMapActiveTripHighlight(
+  activeTrip: ActiveTripSession | null,
+  trains?: ReadonlyArray<Pick<TrackedTrain, "tripId">>,
+): MapSyncHighlight | null {
+  if (!activeTrip || activeTrip.planStatus === "COMPLETED") return null;
+
+  const presentTripIds = trains ? new Set(trains.map((t) => t.tripId)) : null;
+  const isPresent = (tripId: string | null | undefined): tripId is string =>
+    Boolean(tripId && (!presentTripIds || presentTripIds.has(tripId)));
+
+  const legIdx = activeTrip.activeLegIndex;
+  const legs = activeTrip.itinerary.legs;
+  const activeLeg = legs[legIdx];
+
+  if (activeTrip.progress === "ARRIVED" || activeTrip.progress === "LIKELY_ARRIVED") {
+    return {
+      trains: [],
+      stations: [
+        {
+          stationId: activeTrip.destinationStationId,
+          role: "self",
+          label: "You",
+          riderIds: ["self"],
+        },
+      ],
+    };
+  }
+
+  const seenTripIds = new Set<string>();
+  const outTrains: Array<MapSyncHighlight["trains"][number]> = [];
+  const addWaitingTrain = (tripId: string | null | undefined) => {
+    if (!isPresent(tripId) || seenTripIds.has(tripId)) return;
+    seenTripIds.add(tripId);
+    outTrains.push({
+      tripId,
+      role: "self",
+      occupiedRiderIds: [],
+      waitingRiderIds: ["self"],
+    });
+  };
+  const addDownstreamTransferTrains = () => {
+    for (const upcomingLeg of legs.slice(legIdx + 1)) {
+      addWaitingTrain(upcomingLeg.tripId);
+    }
+  };
+
+  if (activeTrip.progress === "MISSED_STOP") {
+    const overshotTripId =
+      activeTrip.boardedTripId ?? activeTrip.previousBoardedTripId ?? activeLeg?.tripId ?? null;
+    if (isPresent(overshotTripId)) {
+      seenTripIds.add(overshotTripId);
+      outTrains.push({
+        tripId: overshotTripId,
+        role: "self",
+        label: "You",
+        occupiedRiderIds: ["self"],
+        waitingRiderIds: [],
+      });
+      addDownstreamTransferTrains();
+      return { trains: outTrains, stations: [] };
+    }
+    const stationId =
+      activeTrip.missedStopRecovery?.overshootStationId ??
+      activeLeg?.destinationStationId ??
+      activeTrip.destinationStationId;
+    addDownstreamTransferTrains();
+    return {
+      trains: outTrains,
+      stations: [{ stationId, role: "self", label: "You", riderIds: ["self"] }],
+    };
+  }
+
+  const activeTripId = activeTrip.boardedTripId ?? activeLeg?.tripId ?? null;
+  const isAboardStatus =
+    activeTrip.progress === "BOARDED" || activeTrip.progress === "ARRIVAL_PROMPT";
+  if (
+    isAboardStatus &&
+    activeTripId &&
+    activeTrip.departedLegTripId === activeTripId &&
+    isPresent(activeTripId)
+  ) {
+    seenTripIds.add(activeTripId);
+    outTrains.push({
+      tripId: activeTripId,
+      role: "self",
+      label: "You",
+      occupiedRiderIds: ["self"],
+      waitingRiderIds: [],
+    });
+    addDownstreamTransferTrains();
+    return { trains: outTrains, stations: [] };
+  }
+
+  const waitStation = activeLeg?.originStationId ?? activeTrip.originStationId;
+  addWaitingTrain(isAboardStatus ? (activeTrip.boardedTripId ?? activeLeg?.tripId) : activeLeg?.tripId);
+  addDownstreamTransferTrains();
+  return {
+    trains: outTrains,
+    stations: [{ stationId: waitStation, role: "self", label: "You", riderIds: ["self"] }],
+  };
 }
 
 export interface MapOverlayState {

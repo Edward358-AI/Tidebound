@@ -1,4 +1,4 @@
-import type { Disruption } from "@tidebound/bart-math";
+import type { ActiveTripSession, Disruption } from "@tidebound/bart-math";
 import { DARK_TOKENS, LIGHT_LINE_COLORS, LIGHT_TOKENS } from "@tidebound/bart-ui";
 import { describe, expect, it } from "vitest";
 
@@ -11,6 +11,7 @@ import {
   calloutImageId,
   DELAY_BADGE_MIN_ZOOM,
   delayRingImageId,
+  deriveMapActiveTripHighlight,
   deriveMapSyncHighlight,
   parseCalloutImageId,
   parseDelayRingImageId,
@@ -1281,5 +1282,292 @@ describe("T-33 buildSelectedCorridorGeoJson & buildMapStyle corridor isolation",
     if (!etaLayer || etaLayer.type !== "symbol") throw new Error("expected symbol layer");
     expect(etaLayer.layout?.["text-allow-overlap"]).toBe(false);
     expect(etaLayer.layout?.["icon-allow-overlap"]).toBe(false);
+  });
+});
+
+function makeActiveTripFixture(overrides: Partial<ActiveTripSession> = {}): ActiveTripSession {
+  const leg0 = {
+    lineId: "yellow",
+    routeId: "R-Y",
+    tripId: "TRIP-LEG-0",
+    headsign: "Antioch",
+    directionId: 0 as const,
+    originStationId: "EMBR",
+    originPlatformStopId: "EMBR_2",
+    originPlatformCode: "2",
+    originStopIndex: 0,
+    destinationStationId: "MCAR",
+    destinationPlatformStopId: "MCAR_1",
+    destinationPlatformCode: "1",
+    destinationStopIndex: 4,
+    scheduledDepartureSec: 36_000,
+    departureSec: 36_000,
+    scheduledArrivalSec: 36_900,
+    arrivalSec: 36_900,
+    departureDelaySec: 0,
+    arrivalDelaySec: 0,
+    stopCount: 4,
+    realtime: true,
+  };
+  const leg1 = {
+    lineId: "orange",
+    routeId: "R-O",
+    tripId: "TRIP-LEG-1",
+    headsign: "Richmond",
+    directionId: 0 as const,
+    originStationId: "MCAR",
+    originPlatformStopId: "MCAR_3",
+    originPlatformCode: "3",
+    originStopIndex: 0,
+    destinationStationId: "DBRK",
+    destinationPlatformStopId: "DBRK_1",
+    destinationPlatformCode: "1",
+    destinationStopIndex: 2,
+    scheduledDepartureSec: 37_200,
+    departureSec: 37_200,
+    scheduledArrivalSec: 37_680,
+    arrivalSec: 37_680,
+    departureDelaySec: 0,
+    arrivalDelaySec: 0,
+    stopCount: 2,
+    realtime: true,
+  };
+  return {
+    id: "trip-1",
+    version: 1,
+    serviceDate: "20261206",
+    startedAtMs: 1_796_580_000_000,
+    originStationId: "EMBR",
+    destinationStationId: "DBRK",
+    fareCategory: "clipper",
+    itinerary: {
+      origin: "EMBR",
+      destination: "DBRK",
+      serviceDate: "20261206",
+      departureSec: 36_000,
+      arrivalSec: 37_680,
+      durationSec: 1_680,
+      transferCount: 1,
+      fareCents: 445,
+      fareCategory: "clipper",
+      legs: [leg0, leg1],
+      transfers: [
+        {
+          stationId: "MCAR",
+          fromPlatformStopId: "MCAR_1",
+          fromPlatformCode: "1",
+          toPlatformStopId: "MCAR_3",
+          toPlatformCode: "3",
+          fromRouteId: "R-Y",
+          toRouteId: "R-O",
+          minTransferSec: 60,
+          waitSec: 300,
+          marginSec: 240,
+          isTimedTransfer: true,
+          isCrossPlatform: true,
+        },
+      ],
+    },
+    planStatus: "ON_TRACK",
+    autoAlarmEnabled: true,
+    progress: "WAITING",
+    activeLegIndex: 0,
+    boardedTripId: null,
+    departedLegTripId: null,
+    previousBoardedTripId: null,
+    progressUpdatedAtMs: 1_796_580_000_000,
+    assumedMissedAtMs: null,
+    assumedMissedTripId: null,
+    undoDeadlineMs: null,
+    quietArrivalSuppressedUntilMs: null,
+    skippedTripId: null,
+    skippedOriginStationId: null,
+    skippedDepartureSec: null,
+    missedStopRecovery: null,
+    liveTrainStatus: null,
+    completedLegs: [],
+    ...overrides,
+  };
+}
+
+describe("deriveMapActiveTripHighlight (ACTIVE-TRIP §3)", () => {
+  const liveTrains = [{ tripId: "TRIP-LEG-0" }, { tripId: "TRIP-LEG-1" }];
+
+  it("returns null for null or COMPLETED sessions", () => {
+    expect(deriveMapActiveTripHighlight(null, liveTrains)).toBeNull();
+    expect(
+      deriveMapActiveTripHighlight(makeActiveTripFixture({ planStatus: "COMPLETED" }), liveTrains),
+    ).toBeNull();
+  });
+
+  it("pins You at leg.originStationId and highlights active + downstream transfer trains without text chips while unboarded or pre-Leaving", () => {
+    for (const progress of ["WAITING", "BOARDING_PROMPT", "ASSUMED_MISSED", "MISSED"] as const) {
+      const h = deriveMapActiveTripHighlight(makeActiveTripFixture({ progress }), liveTrains);
+      expect(h?.stations).toEqual([
+        { stationId: "EMBR", role: "self", label: "You", riderIds: ["self"] },
+      ]);
+      expect(h?.trains).toEqual([
+        { tripId: "TRIP-LEG-0", role: "self", occupiedRiderIds: [], waitingRiderIds: ["self"] },
+        { tripId: "TRIP-LEG-1", role: "self", occupiedRiderIds: [], waitingRiderIds: ["self"] },
+      ]);
+      expect(h?.trains.every((t) => t.label === undefined)).toBe(true);
+    }
+
+    // BOARDED / ARRIVAL_PROMPT before departedLegTripId latches stays pinned at origin station
+    for (const progress of ["BOARDED", "ARRIVAL_PROMPT"] as const) {
+      const preLeaving = deriveMapActiveTripHighlight(
+        makeActiveTripFixture({
+          progress,
+          boardedTripId: "TRIP-LEG-0",
+          departedLegTripId: null,
+        }),
+        liveTrains,
+      );
+      expect(preLeaving?.stations).toEqual([
+        { stationId: "EMBR", role: "self", label: "You", riderIds: ["self"] },
+      ]);
+      expect(preLeaving?.trains.map((t) => t.tripId)).toEqual(["TRIP-LEG-0", "TRIP-LEG-1"]);
+      expect(preLeaving?.trains.every((t) => t.label === undefined)).toBe(true);
+    }
+
+    // Filters out trains not present in live trains[]
+    const partial = deriveMapActiveTripHighlight(makeActiveTripFixture({ progress: "WAITING" }), [
+      { tripId: "TRIP-LEG-1" },
+    ]);
+    expect(partial?.trains.map((t) => t.tripId)).toEqual(["TRIP-LEG-1"]);
+  });
+
+  it("rides the You pin on the boarded train after departedLegTripId latches, highlights transfer train without a chip, and bypasses line filter", () => {
+    const boarded = makeActiveTripFixture({
+      progress: "BOARDED",
+      boardedTripId: "TRIP-LEG-0",
+      departedLegTripId: "TRIP-LEG-0",
+    });
+    const h = deriveMapActiveTripHighlight(boarded, liveTrains);
+    expect(h).toEqual({
+      trains: [
+        {
+          tripId: "TRIP-LEG-0",
+          role: "self",
+          label: "You",
+          occupiedRiderIds: ["self"],
+          waitingRiderIds: [],
+        },
+        {
+          tripId: "TRIP-LEG-1",
+          role: "self",
+          occupiedRiderIds: [],
+          waitingRiderIds: ["self"],
+        },
+      ],
+      stations: [],
+    });
+
+    const leg0Train: TrackedTrain = {
+      tripId: "TRIP-LEG-0",
+      routeId: "R-Y",
+      lineId: "yellow",
+      headsign: "Antioch",
+      directionId: 0,
+      lat: 37.804,
+      lng: -122.295,
+      bearingDeg: 45,
+      status: "IN_TRANSIT",
+      previousStationId: "EMBR",
+      nextStationId: "WOAK",
+      nextPlatformStopId: "WOAK_2",
+      nextPlatformCode: "2",
+      progress: 0.5,
+      delaySec: 0,
+      etaNextSec: 120,
+      realtime: true,
+      approximate: true,
+      upcomingStops: [],
+    };
+    const leg1Train: TrackedTrain = {
+      ...leg0Train,
+      tripId: "TRIP-LEG-1",
+      routeId: "R-O",
+      lineId: "orange",
+      headsign: "Richmond",
+      lat: 37.828,
+      lng: -122.267,
+    };
+    const otherBlueTrain: TrackedTrain = {
+      ...leg0Train,
+      tripId: "TRIP-BLUE",
+      lineId: "blue",
+      headsign: "Dublin/Pleasanton",
+    };
+
+    // Filtering to blue line keeps active yellow + transfer orange trains visible
+    const shown = visibleTrains(
+      [leg0Train, leg1Train, otherBlueTrain],
+      ["blue"],
+      h?.trains.map((t) => t.tripId),
+    );
+    expect(shown.map((t) => t.tripId)).toEqual(["TRIP-LEG-0", "TRIP-LEG-1", "TRIP-BLUE"]);
+
+    const fc = buildTrainsGeoJson("dark", {
+      trains: [leg0Train, leg1Train, otherBlueTrain],
+      activeLineIds: ["blue"],
+      selectedTripId: null,
+      followedTripId: null,
+      syncHighlight: h,
+    });
+    const f0 = fc.features.find((f) => f.properties.tripId === "TRIP-LEG-0");
+    const f1 = fc.features.find((f) => f.properties.tripId === "TRIP-LEG-1");
+    expect(f0?.properties.syncLabel).toBe("You");
+    expect(f0?.properties.syncColor).toBe(SYNC_HIGHLIGHT_COLORS.dark.self);
+    expect(f1?.properties.syncLabel).toBeUndefined();
+    expect(f1?.properties.syncColor).toBe(SYNC_HIGHLIGHT_COLORS.dark.self);
+  });
+
+  it("keeps You on the overshot train during MISSED_STOP and falls back to overshoot station when train disappears", () => {
+    const missedOnTrain = deriveMapActiveTripHighlight(
+      makeActiveTripFixture({
+        progress: "MISSED_STOP",
+        boardedTripId: null,
+        previousBoardedTripId: "TRIP-LEG-0",
+        missedStopRecovery: {
+          overshootStationId: "ROCK",
+          targetStationId: "MCAR",
+          returnLineId: "yellow",
+          returnHeadsign: "SF Airport",
+          returnPlatformCode: "1",
+          departureSec: 37_320,
+          arrivalSec: 37_500,
+        },
+      }),
+      liveTrains,
+    );
+    expect(missedOnTrain?.stations).toEqual([]);
+    expect(missedOnTrain?.trains[0]).toEqual({
+      tripId: "TRIP-LEG-0",
+      role: "self",
+      label: "You",
+      occupiedRiderIds: ["self"],
+      waitingRiderIds: [],
+    });
+
+    const missedTrainGone = deriveMapActiveTripHighlight(
+      makeActiveTripFixture({
+        progress: "MISSED_STOP",
+        boardedTripId: "TRIP-LEG-0",
+        missedStopRecovery: {
+          overshootStationId: "ROCK",
+          targetStationId: "MCAR",
+          returnLineId: "yellow",
+          returnHeadsign: "SF Airport",
+          returnPlatformCode: "1",
+          departureSec: 37_320,
+          arrivalSec: 37_500,
+        },
+      }),
+      [{ tripId: "TRIP-LEG-1" }],
+    );
+    expect(missedTrainGone?.stations).toEqual([
+      { stationId: "ROCK", role: "self", label: "You", riderIds: ["self"] },
+    ]);
   });
 });
