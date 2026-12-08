@@ -2761,4 +2761,46 @@ describe("REST /v1 routes", () => {
       await server.close();
     }
   });
+
+  it("includes data-derived lineHealth on GET /v1/alerts and respects ?lineId (T-39)", async () => {
+    const server = createBackendServer({
+      config: loadConfig({ PORT: "0", RAW_LOG_DIR: "off", SESSION_TTL_MS: "14400000" }),
+      staticData,
+      nowMs: () => baseEpochMs,
+      enablePoller: false,
+    });
+    const boundPort = await server.start(0);
+    const baseUrl = `http://127.0.0.1:${boundPort}`;
+
+    try {
+      server.snapshotStore.update((cur) => ({
+        ...cur,
+        version: 1,
+        updatedAtMs: baseEpochMs,
+        tripUpdatesUpdatedAtMs: baseEpochMs,
+        etdUpdatedAtMs: baseEpochMs,
+        alertsUpdatedAtMs: baseEpochMs,
+      }));
+
+      const resAll = await fetch(`${baseUrl}/v1/alerts`);
+      expect(resAll.status).toBe(200);
+      const bodyAll = (await resAll.json()) as {
+        lineHealth: Array<{ lineId: string; activeTrains: number; status: string; summary: string }>;
+      };
+      expect(Array.isArray(bodyAll.lineHealth)).toBe(true);
+      expect(bodyAll.lineHealth.length).toBe(
+        staticData.lines.filter((l) => l.kind === "rail").length,
+      );
+      expect(bodyAll.lineHealth.some((h) => h.lineId === "yellow")).toBe(true);
+
+      const resYellow = await fetch(`${baseUrl}/v1/alerts?lineId=yellow`);
+      expect(resYellow.status).toBe(200);
+      const bodyYellow = (await resYellow.json()) as {
+        lineHealth: Array<{ lineId: string }>;
+      };
+      expect(bodyYellow.lineHealth.map((h) => h.lineId)).toEqual(["yellow"]);
+    } finally {
+      await server.close();
+    }
+  });
 });

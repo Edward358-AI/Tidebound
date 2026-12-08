@@ -179,14 +179,11 @@ red-green colorblind vision without gray casing strokes.
 
 ### Themes
 
-- **Setting:** a one-click toggle in the header (§10.1) that flips between Dark and Light
-  with a 500ms crossfade (the maintainer's call, 2026-12-02; it replaced a Dark / Light /
-  Match system menu). The default is Dark, even when the device is set to light.
+- **Setting:** `/settings` offers Dark / Light / System (`prefers-color-scheme`), while the header quick-toggle (§10.1) flips between Dark and Light with a 500ms crossfade. The default is Dark.
 - **Storage:** the choice lives in `localStorage` (`tidebound.theme`), like every other
   preference.
 - **No flash:** a tiny inline script in `<head>` reads the setting and sets `data-theme` on
-  `<html>` before first paint. A stored `system` value (from the old menu) still resolves
-  through `prefers-color-scheme`, but the UI no longer offers it.
+  `<html>` before first paint (resolving `"system"` through `prefers-color-scheme`).
 - **Per theme:** set `color-scheme` (`dark` or `light`) and update
   `<meta name="theme-color">` to the theme's `--bg`.
 - **Map and SVG** code read colors from `tokens.ts` for the active theme and redraw when it
@@ -315,7 +312,7 @@ Alerts, and Sync render immediately.
 | A train leaves the board                            | Its row fades and collapses (`--dur-2`), and the rows below slide up (layout/FLIP animation).                                                                                                                |
 | Tab or segment change                               | The inverted fill slides to the new option (`--dur-2`, shared layout). Content crossfades.                                                                                                                   |
 | Sync status changes                                 | The banner's color and shape crossfade (`--dur-2`). **Every value that changed** (time, platform, station) gets an attention-colored underline for 1200ms that then fades, so riders see exactly what moved. |
-| New train positions                                 | Each train tweens linearly to its new position over the poll interval (10s), so trains glide instead of jumping. Snap instead if the tab was hidden or the jump is over 2 km.                                |
+| New train positions                                 | Each train forward dead-reckons along the track polyline (`T-40`), blending poll corrections smoothly over `1.5–6 s` and clamping overshoot at `nextStationId`. On tab wake (`> 15 s` gap) or jumps over 2 km, markers snap immediately with a 350ms micro-fade. |
 | New snapshot arrives (`snapshot.version` bump)      | The freshness dot brightens once (opacity 0.4 to 1, 600ms). This replaces a pulsing dot.                                                                                                                     |
 | Modal opens                                         | Scrim fades in over 160ms. The panel fades and scales from 0.98 to 1 over `--dur-2`.                                                                                                                         |
 | Hover / press                                       | Background and border colors change over `--dur-1`. Buttons scale to 0.98 while pressed.                                                                                                                     |
@@ -377,7 +374,7 @@ disruptions immediately without squeezing tool sub-pages (`/sync`, `/plan`, `/de
 `/alerts`, `/stations/*`); on sub-pages, the `Alerts` bottom tab continues to show an
 `--signal-attention` dot whenever undismissed live advisories exist.
 
-- Height 40px (wraps cleanly to 2 lines if needed on narrow phones), `surface-1` with a bottom hairline, `small` `--text-2`.
+- Height 40px (single-line truncated strip on mobile `< 768px`, wrapping cleanly on desktop if needed), `surface-1` with a bottom hairline, `small` `--text-2`.
 - Content: line tags for `affectedLineIds`, the alert header truncated cleanly, and a
   "Details" link to `/alerts#<id>`. With more than one advisory, it adds "and 2 more".
 - Dismissing it (×) hides that alert ID (stored in `localStorage`) until the alert changes.
@@ -393,7 +390,7 @@ disruptions immediately without squeezing tool sub-pages (`/sync`, `/plan`, `/de
   (`Tidebound` on `/`, `Train Sync`, `Plan`, `Departures`, `Stations`, `Live map`, `Alerts`,
   `Privacy`, `Terms`) so sub-pages do not repeat a large page `<h1>` + subtitle above content.
 - Right: the freshness pill (borderless `● Live` below `768px` when live/fine, expanding on
-  stale/offline), then the theme toggle (lucide `moon` in dark, `sun` in light; `aria-label`
+  stale/offline), notification bell link (`/notifications`), settings gear link (`/settings`), and the theme toggle (lucide `moon` in dark, `sun` in light; `aria-label`
   "Switch to light theme" or "Switch to dark theme"). One click flips the theme and the whole
   page crossfades over 500ms (`--ease-in-out`) through the View Transitions API. With reduced
   motion, or in browsers without view transitions, it switches instantly.
@@ -854,8 +851,7 @@ to `92dvh`, snap back to default height, or swipe down to dismiss).
    banner (with the compact `Code K7P 4M2` + copy button in its top-right), countdown, merge
    diagram, and session meta across mobile and desktop (keeping desktop's unified left column
    spacing).
-6. "Leave sync" (quiet button) unsubscribes and forgets the local rider ID. The session itself
-   expires on the server after 4 hours.
+6. "Leave sync" (quiet button) unsubscribes and forgets the local rider ID. Train Sync v2 (`docs/sync-rework.md`) supports up to 4 riders with Host lock/kick/destination-approval controls, `Now / +5m / +10m / Custom` readiness chips, server-authoritative boarding/missed-stop/arrival prompts, 1-tap car picker, `PAUSED` idle auto-pause with `Resume sync`, and `Return Sync` on completion; tiered room TTLs run 35m solo, 4h once 2+ riders join, and 25m post-completion.
 
 Store `{ code: riderId }` in `localStorage` so a refresh keeps the rider's identity. Both values
 are random; no personal data is stored.
@@ -1055,8 +1051,7 @@ the empty Departures page, and the station picker's no-results state ("Browse al
   floating `<N> trains` pill at top-left so narrow desktop viewports stay clear; mobile `< 768px`: a
   bottom sheet inside the map area that snaps to `peek` 76px [the
   default, keeping ~85% of the map clear], `half` 42% of the map, or `full` so even fully open it
-  stops at the header's bottom edge. The `peek` bar shows `<N> trains` plus quiet `Filter` and
-  `List` actions; tapping a train, `Filter`, or `List` raises to `half`, and deselecting drops back
+  stops at the header's bottom edge. The `peek` bar shows `<N> trains` plus quiet `Filter`, `Strip`, and `List` actions; tapping a train, `Filter`, `Strip`, or `List` raises to `half`, and deselecting drops back
   to `peek`. Drag anywhere near the handle or top header row (or flick up/down) and the full sheet
   content crossfades in dynamically as you drag, then locks to the target height on release; a tap
   on the handle or the keyboard steps through them. On phones the camera centers the network above
@@ -1065,8 +1060,8 @@ the empty Departures page, and the station picker's no-results state ("Browse al
   - A key under the count, `micro` `--text-2`: a `--text-1` train arrow pointing right ("Train and
     its direction"), a station ring ("Station"), plus swatches for "Delayed", "No service", and
     "Elevator out".
-  - A "Show as list" toggle that lists trains in text, for screen readers and keyboard users.
-  - **"Save offline map" control (`T-23`, [`docs/OFFLINE.md`](OFFLINE.md) §4.6):** sits above Privacy/Terms in the panel footer (`Save offline map (43.7 MB)` → progress bar with `Cancel` → `Offline map saved (…)` with `Remove`, plus a quiet iOS home-screen retention note when outside standalone mode). Map tiles try the online archive first and fall back per tile to the saved zoom 0–14 extract without loading the file into RAM.
+  - **"Show as list" (`List`) and "Line strip" (`Strip`, `T-42`) toggles:** list shows active trains in text; line strip draws a horizontally scrollable evenly-spaced linear schematic per rail line (derived from `MAP_LINE_STATION_ORDERS` in `map-geo.ts`, with both directions, headway gap tags, delay/held badges, and `T-29` disruption spans, with clickable trains and stations returning to map focus).
+  - **Offline map summary (`T-23`, [`docs/OFFLINE.md`](OFFLINE.md) §4.6):** the panel footer shows compact saved-map status linking to `/settings#settings-offline-heading`, where the Save/Cancel/Remove control and iOS home-screen retention note live. Map tiles try the online archive first and fall back per tile to the saved zoom 0–14 extract without loading the file into RAM.
   - Privacy and Terms links at the bottom.
 - **Train card** (when a train is selected):
   - The line tag and "Toward {headsign}".
@@ -1103,7 +1098,7 @@ the empty Departures page, and the station picker's no-results state ("Browse al
     that train. A click on empty map, Escape, or moving the map closes the list without
     changing the selection. With nothing selected, the panel says "Select a train or station to see
     live info." in `small` `--text-2`.
-- **The URL holds the state** (`/map?train=<tripId>&station=<id>&line=yellow`).
+- **URL state & SPA memory:** initial deep-link query params (`/map?train=<tripId>&station=<id>&line=yellow`, `/alerts?line=...`, `/plan?...`) hydrate on entry and strip cleanly via `window.history.replaceState` into in-memory SPA state (`page-state.ts`, persisting across in-app route swaps and resetting on hard reload). Keep `/map?sync=<code>` for shareable Sync map overlays.
 - **Controls:** zoom +/− icon buttons pinned to the bottom-right corner of the map (the top
   right on phones, where the sheet covers the bottom). The map page is exactly one screen tall, advisory bar or not, so
   the map and its controls never run below the fold. Keep the OpenStreetMap attribution in
@@ -1119,12 +1114,12 @@ the empty Departures page, and the station picker's no-results state ("Browse al
 ### 11.6 Alerts `/alerts`
 
 - Title "Alerts" (shown inline in the `48px` mobile top bar below `768px`).
+- **Line health strip (`T-39`):** compact tabular telemetry strip above the filters (from `deriveLineHealth` on `GET /v1/alerts`, or computed lazily offline via `offline-engine.ts`), listing each rail line's active train count, status (`On schedule`, `Scheduled`, `No trains running`, or discrepancy/delay summary such as `22m max gap (sched 10m), 3 delayed`), and toggling the line filter on click.
 - **Desktop (`>= 768px`):** segmented control (All, Service, Elevators) mapped to `source`, inline
   line filter chips, and an optional station picker inside bordered `AlertCard` containers.
 - **Mobile (`< 768px`):** a single compact top row with the `All | Service | Elevators` segmented
   control and a `Filter` button (showing the active count badge) that opens a `BottomSheet`
-  ("Filter alerts") for lines and stations, followed by hairline-separated flat alert rows. All
-  filters live in the URL.
+  ("Filter alerts") for lines and stations, followed by hairline-separated flat alert rows. Filters hydrate from query params into SPA memory (`page-state.ts`).
 - Cards are sorted with service alerts first, then by most recent.
 - "Checked at 5:41 pm" in `small` `--text-3`, taken from `snapshot`.
 - Empty state: "No alerts right now."
@@ -1139,6 +1134,7 @@ the empty Departures page, and the station picker's no-results state ("Browse al
 
 ### 11.7 System and legal pages
 
+- `/settings` (theme Dark/Light/System, stop-alarm default lead time, saved stations reorder/undo, and offline street map download/cancel/remove) and `/notifications` (active & historical stop alarms, lead-time editor, mute/cancel controls, and push preferences).
 - `/privacy` and `/terms`: drafted 2026-12-02 and checked against the live-wired code on
   2026-12-03 (what the browser stores, what each request and socket subscription sends, what
   a sync holds); the maintainer approves them before launch. Both are required before launch

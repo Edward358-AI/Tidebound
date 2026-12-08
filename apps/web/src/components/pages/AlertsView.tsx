@@ -16,6 +16,8 @@ import { StationPicker } from "@/components/ui/StationPicker";
 import { getStationName, railLines, stationById } from "@/lib/bart-static";
 import { formatEpochClockTime, splitAdvisoryTitle } from "@/lib/format";
 import { useLiveData } from "@/lib/live-data";
+import { loadOfflineEngine } from "@/lib/offline-loader";
+import { readStoredOverlay, resolveOfflineOverlay } from "@/lib/offline-store";
 import {
   readSpaSlice,
   resolveAlertsInitialState,
@@ -23,7 +25,9 @@ import {
   writeSpaSlice,
 } from "@/lib/page-state";
 import { usePreferences } from "@/lib/preferences";
-import type { PlannedAdvisory } from "@/lib/types";
+import { SAMPLE_DATA_ONLY } from "@/lib/sample-mode";
+import { serverNowMs } from "@/lib/server-clock";
+import type { LineHealth, PlannedAdvisory } from "@/lib/types";
 
 import styles from "./AlertsView.module.css";
 
@@ -37,8 +41,37 @@ const TYPE_OPTIONS = [
 
 export function AlertsView() {
   const searchParams = useSearchParams();
-  const { alerts, planned, snapshot, offline, alertsUpdatedAtMs } = useLiveData();
+  const {
+    alerts,
+    planned,
+    lineHealth = [],
+    snapshot,
+    offline,
+    alertsUpdatedAtMs,
+    storedOverlay,
+  } = useLiveData();
   const { hydrated, dismissedAlerts, dismissAlert } = usePreferences();
+  const [fallbackLineHealth, setFallbackLineHealth] = useState<readonly LineHealth[]>([]);
+
+  // If the user navigated here via SPA while offline or from an older backend without lineHealth,
+  // lazily compute Line Health on device without eagerly bundling timetable.json into /alerts.
+  useEffect(() => {
+    if (SAMPLE_DATA_ONLY || lineHealth.length > 0) return;
+    if (!offline && alertsUpdatedAtMs === null) return;
+    let cancelled = false;
+    void loadOfflineEngine()
+      .then((engine) => {
+        if (cancelled) return;
+        const resolved = resolveOfflineOverlay(storedOverlay ?? readStoredOverlay());
+        setFallbackLineHealth(engine.estimateLineHealthOffline(resolved.overlay, serverNowMs()));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [alertsUpdatedAtMs, lineHealth.length, offline, storedOverlay]);
+
+  const displayedLineHealth = lineHealth.length > 0 ? lineHealth : fallbackLineHealth;
 
   // Visiting /alerts acknowledges active service advisories so the mobile bottom-tab dot clears
   // until a new advisory arrives, while still keeping all alerts visible on this page.
@@ -143,6 +176,57 @@ export function AlertsView() {
           {checkedText}
         </p>
       </header>
+
+      {displayedLineHealth.length > 0 && (
+        <section className={styles.lineHealthSection} aria-labelledby="line-health-heading">
+          <div className={styles.lineHealthHeader}>
+            <h2
+              id="line-health-heading"
+              className="type-small-strong"
+              style={{ color: "var(--text-2)" }}
+            >
+              Line health
+            </h2>
+            <span className="type-micro" style={{ color: "var(--text-3)" }}>
+              Tap a line to filter
+            </span>
+          </div>
+          <div className={styles.lineHealthTable}>
+            {displayedLineHealth.map((row) => {
+              const active = lineFilter === row.lineId;
+              const trainCountLabel =
+                row.activeTrains === 1 ? "1 train" : `${row.activeTrains} trains`;
+              return (
+                <button
+                  key={row.lineId}
+                  type="button"
+                  aria-pressed={active}
+                  className={`${styles.lineHealthRow} ${active ? styles.lineHealthRowActive : ""}`}
+                  onClick={() => setLineFilter(active ? null : row.lineId)}
+                >
+                  <span className={styles.lineHealthLineCell}>
+                    <LineTag lineId={row.lineId} variant="full" />
+                  </span>
+                  <span className={`type-small tnum ${styles.lineHealthCountCell}`}>
+                    {trainCountLabel}
+                  </span>
+                  <span
+                    className={`type-small tnum ${styles.lineHealthSummaryCell} ${
+                      row.status === "gap" || row.status === "delayed"
+                        ? styles.lineHealthSummaryAttention
+                        : row.status === "no-service"
+                          ? styles.lineHealthSummaryMuted
+                          : ""
+                    }`}
+                  >
+                    {row.summary}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Mobile: 1 compact row [All | Service | Elevators] + Filter button opening a BottomSheet */}
       <div className={styles.mobileFiltersBlock}>

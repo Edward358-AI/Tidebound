@@ -33,6 +33,7 @@ import {
 
 import { DepartureBoard } from "@/components/transit/DepartureBoard";
 import { AlertCard } from "@/components/transit/AlertCard";
+import { LineSchematicStrip } from "@/components/transit/LineSchematicStrip";
 import { MapAttribution, MapCanvas, SHEET_HALF } from "@/components/transit/MapCanvas";
 import { StopAlarmCard } from "@/components/transit/StopAlarmCard";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -170,7 +171,13 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     initialTrain && initialFollow ? initialTrain : null,
   );
   const [showList, setShowList] = useState(false);
+  const [showStrip, setShowStrip] = useState(false);
   const [showAlarm, setShowAlarm] = useState(false);
+
+  const setPanelMode = (mode: "focus" | "list" | "strip") => {
+    setShowList(mode === "list");
+    setShowStrip(mode === "strip");
+  };
   const [showAllUpcomingStops, setShowAllUpcomingStops] = useState(false);
   const [editingAlarmTarget, setEditingAlarmTarget] = useState<{
     tripId: string;
@@ -293,6 +300,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       setSelectedDisruptionId(resolved.selectedDisruptionId);
       setFollowedTripId(resolved.followedTripId);
       setShowList(resolved.showList);
+      setShowStrip(Boolean(resolved.showStrip));
       setShowAlarm(resolved.showAlarm);
       setSheetSnap(resolved.sheetSnap);
       setDesktopCollapsed(resolved.desktopCollapsed);
@@ -308,7 +316,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
         setFollowedTripId(paramFollow ? paramTrain : null);
         setSelectedStationId(null);
         setSelectedDisruptionId(null);
-        setShowList(false);
+        setPanelMode("focus");
         setShowAlarm(false);
         setDesktopCollapsed(false);
         setSheetSnap("half");
@@ -318,7 +326,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
         setSelectedTripId(null);
         setSelectedDisruptionId(null);
         setFollowedTripId(null);
-        setShowList(false);
+        setPanelMode("focus");
         setShowAlarm(false);
         setDesktopCollapsed(false);
         setSheetSnap("half");
@@ -537,6 +545,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       selectedDisruptionId,
       followedTripId,
       showList,
+      showStrip,
       showAlarm,
       sheetSnap,
       desktopCollapsed,
@@ -554,6 +563,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     sheetSnap,
     showAlarm,
     showList,
+    showStrip,
     stateRestored,
     active,
   ]);
@@ -566,7 +576,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
         setSelectedStationId(null);
         setSelectedDisruptionId(null);
         setFollowedTripId(null);
-        setShowList(false);
+        setPanelMode("focus");
         setShowAlarm(false);
         setShowDisruptionsMenu(false);
         setFocusDisruptionReq(null);
@@ -593,6 +603,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
       selectedDisruptionId,
       followedTripId,
       showList,
+      showStrip,
       showAlarm,
       sheetSnap,
       desktopCollapsed,
@@ -738,7 +749,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     setSelectedStationId(null);
     setSelectedDisruptionId(null);
     setShowAlarm(false);
-    setShowList(false);
+    setPanelMode("focus");
     setDesktopCollapsed(false);
     setSheetSnap("half");
     setScrollToDetailNonce((n) => n + 1);
@@ -756,7 +767,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     setSelectedTripId(null);
     setSelectedDisruptionId(null);
     setShowAlarm(false);
-    setShowList(false);
+    setPanelMode("focus");
     setDesktopCollapsed(false);
     setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
     setScrollToDetailNonce((n) => n + 1);
@@ -773,7 +784,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     setSelectedStationId(null);
     setSelectedTripId(null);
     setShowAlarm(false);
-    setShowList(false);
+    setPanelMode("focus");
     setDesktopCollapsed(false);
     setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
     setScrollToDetailNonce((n) => n + 1);
@@ -784,7 +795,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
     setSelectedStationId(null);
     setSelectedTripId(null);
     setShowAlarm(false);
-    setShowList(false);
+    setPanelMode("focus");
     setShowDisruptionsMenu(false);
     setDesktopCollapsed(false);
     setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
@@ -1395,8 +1406,9 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
           <div className={styles.peekActions}>
             <Button
               variant="quiet"
+              className={styles.peekActionBtn}
               onClick={() => {
-                setShowList(false);
+                setPanelMode("focus");
                 setSheetSnap("half");
                 if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
               }}
@@ -1405,8 +1417,20 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
             </Button>
             <Button
               variant="quiet"
+              className={styles.peekActionBtn}
               onClick={() => {
-                setShowList(true);
+                setPanelMode("strip");
+                setSheetSnap("half");
+                if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
+              }}
+            >
+              Strip
+            </Button>
+            <Button
+              variant="quiet"
+              className={styles.peekActionBtn}
+              onClick={() => {
+                setPanelMode("list");
                 setSheetSnap("half");
                 if (mobileScrollRef.current) mobileScrollRef.current.scrollTop = 0;
               }}
@@ -1429,7 +1453,16 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               {filteredTrains.length} {filteredTrains.length === 1 ? "train" : "trains"} running
             </h1>
             <div className={styles.countActions}>
-              <Button variant="quiet" onClick={() => setShowList((v) => !v)}>
+              <Button
+                variant="quiet"
+                onClick={() => setPanelMode(showStrip ? "focus" : "strip")}
+              >
+                {showStrip ? "Map focus" : "Line strip"}
+              </Button>
+              <Button
+                variant="quiet"
+                onClick={() => setPanelMode(showList ? "focus" : "list")}
+              >
                 {showList ? "Show map focus" : "Show as list"}
               </Button>
               <IconButton
@@ -1565,7 +1598,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                           setSelectedDisruptionId(null);
                           setFollowedTripId(null);
                           setShowAlarm(false);
-                          setShowList(false);
+                          setPanelMode("focus");
                           setDesktopCollapsed(false);
                           setSheetSnap((prev) => (prev === "peek" ? "half" : prev));
                           setScrollToDetailNonce((n) => n + 1);
@@ -1607,10 +1640,7 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
                   type="button"
                   role="listitem"
                   className={`${styles.trainListRow} ${train.tripId === selectedTripId ? styles.trainListRowActive : ""}`}
-                  onClick={() => {
-                    handleSelectTrain(train.tripId);
-                    setShowList(false);
-                  }}
+                  onClick={() => handleSelectTrain(train.tripId)}
                 >
                   <LineTag lineId={train.lineId} variant="bar" />
                   <div className={styles.trainListText}>
@@ -1624,6 +1654,16 @@ export function MapView({ active = true }: { active?: boolean } = {}) {
               );
             })}
           </div>
+        ) : showStrip ? (
+          <LineSchematicStrip
+            trains={filteredTrains}
+            disruptions={visibleDisruptions}
+            activeLineIds={selectedLineFilter ? [selectedLineFilter] : undefined}
+            selectedTripId={selectedTripId}
+            selectedStationId={selectedStationId}
+            onSelectTrain={handleSelectTrain}
+            onSelectStation={handleSelectStation}
+          />
         ) : (
           <div ref={detailRef} className={styles.detailAnchor}>
             {followedTrain && selectedTripId !== followedTrain.tripId && (

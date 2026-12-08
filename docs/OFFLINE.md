@@ -223,7 +223,7 @@ land.
 
 MapLibre stretches zoom-14 tiles when the rider zooms in further, so streets stay readable.
 
-**The button (`T-23`).** It sits on the map page:
+**The control (`T-23`).** It lives on `/settings` (`#settings-offline-heading`), while `/map`'s panel footer shows a compact status summary linking directly to Settings:
 
 1. Before saving, it reads "Save offline map (… MB)" with the real size.
 2. While saving, it shows progress and a Cancel button.
@@ -252,8 +252,7 @@ MapLibre stretches zoom-14 tiles when the rider zooms in further, so streets sta
   auto-resume after phone sleep, and clean `Paused (X%)` recovery or >24 h stale cleanup on
   cold reload.
 - **Integrity & quota checks:** verifies `navigator.storage.estimate()` before starting, checks
-  byte length against `content-length` / `content-range`, and validates both the `"PMTiles"` magic
-  bytes and `PMTiles.getHeader()` before committing atomically to `offline-map-v1`.
+  byte length against `content-length` / `content-range`, validates `"PMTiles"` magic bytes inside `sw.js` (Tiers 1 & 2) and both magic bytes + `PMTiles.getHeader()` in the Tier 3 page fallback before committing atomically to `offline-map-v1`.
 
 **Drawing the map from it**
 

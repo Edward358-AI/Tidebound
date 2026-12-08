@@ -819,4 +819,45 @@ describe("MapView micro-location card copy", () => {
       expect(screen.getAllByTestId("train-provenance")[0]?.textContent).toBe(c.label);
     }
   });
+
+  it("toggles the linear schematic line strip, respects line filters, and selects trains back to focus view (T-42)", () => {
+    mockTrain = makeTrain({
+      tripId: "T-STRIP-1",
+      lineId: "yellow",
+      headsign: "Antioch",
+      previousStationId: "EMBR",
+      nextStationId: "WOAK",
+      delaySec: 240,
+    });
+    render(<MapView />);
+
+    // Clear any prior SPA filter carried from earlier test in this suite, then filter to Yellow.
+    const blueChip = screen
+      .getAllByRole("button", { name: "Blue" })
+      .find((btn) => btn.getAttribute("aria-pressed") === "true");
+    if (blueChip) fireEvent.click(blueChip);
+    fireEvent.click(screen.getAllByRole("button", { name: "Yellow" })[0]!);
+
+    const stripButtons = screen.getAllByRole("button", { name: /^(line )?strip$/i });
+    fireEvent.click(stripButtons[0]!);
+
+    const schematicsList = screen.getAllByLabelText("Linear line schematics")[0]!;
+    expect(schematicsList).toBeTruthy();
+    expect(within(schematicsList).getByRole("region", { name: /yellow line schematic/i })).toBeTruthy();
+    expect(within(schematicsList).queryByRole("region", { name: /blue line schematic/i })).toBeNull();
+
+    fireEvent.click(
+      within(schematicsList).getByRole("button", { name: /toward antioch, near west oakland/i }),
+    );
+    expect(screen.queryByLabelText("Linear line schematics")).toBeNull();
+    expect(lastMapCanvasProps?.selectedTripId).toBe("T-STRIP-1");
+
+    // Re-open strip and select a station -> switches back to station detail focus
+    fireEvent.click(screen.getAllByRole("button", { name: /^(line )?strip$/i })[0]!);
+    const reopened = screen.getAllByLabelText("Linear line schematics")[0]!;
+    fireEvent.click(within(reopened).getByRole("button", { name: "Embarcadero" }));
+    expect(screen.queryByLabelText("Linear line schematics")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Close station departures" })[0]).toBeTruthy();
+    expect(screen.getAllByText("Embarcadero")[0]).toBeTruthy();
+  });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   estimateDeparturesOffline,
+  estimateLineHealthOffline,
   estimateTrainDetailOffline,
   estimateTrainsOffline,
   planTripsOffline,
@@ -132,5 +133,11 @@ describe("offline estimation engine", () => {
     );
     expect(avoided.length).toBeGreaterThan(0);
     expect(avoided[0]!.transfers.some((t) => t.stationId === defaultXfer)).toBe(false);
+  });
+
+  it("estimates lineHealth offline from cached overlay (T-39)", () => {
+    const baseHealth = estimateLineHealthOffline(EMPTY_OVERLAY, nowMs);
+    expect(baseHealth.length).toBeGreaterThan(0);
+    expect(baseHealth.some((h) => h.lineId === "yellow" && h.activeTrains > 0)).toBe(true);
   });
 });

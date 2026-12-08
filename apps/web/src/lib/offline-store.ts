@@ -1,7 +1,7 @@
 import { EMPTY_OVERLAY, type RealtimeOverlay } from "@tidebound/bart-math";
 import { STORAGE_KEYS } from "@tidebound/bart-ui";
 
-import type { PlannedAdvisory, ServiceAlert, SnapshotMeta, SyncSession } from "./types";
+import type { LineHealth, PlannedAdvisory, ServiceAlert, SnapshotMeta, SyncSession } from "./types";
 
 /** After 30 minutes without live data, cached delays are dropped in favor of the timetable. */
 export const OVERLAY_MAX_AGE_MS = 30 * 60_000;
@@ -17,6 +17,7 @@ export interface StoredOverlayRecord {
 export interface StoredAlertsRecord {
   alerts: ServiceAlert[];
   planned: PlannedAdvisory[];
+  lineHealth?: LineHealth[];
   updatedAtMs: number | null;
   receivedAtMs: number;
 }
@@ -118,6 +119,7 @@ export function readStoredAlerts(): StoredAlertsRecord | null {
     return {
       alerts: parsed.alerts,
       planned: Array.isArray(parsed.planned) ? parsed.planned : [],
+      ...(Array.isArray(parsed.lineHealth) ? { lineHealth: parsed.lineHealth } : {}),
       updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : null,
       receivedAtMs: typeof parsed.receivedAtMs === "number" ? parsed.receivedAtMs : 0,
     };
@@ -131,10 +133,12 @@ export function writeStoredAlerts(
   planned: readonly PlannedAdvisory[],
   snapshot: SnapshotMeta,
   deviceNowMs: number = Date.now(),
+  lineHealth?: readonly LineHealth[],
 ): StoredAlertsRecord {
   const record: StoredAlertsRecord = {
     alerts: [...alerts],
     planned: [...planned],
+    ...(lineHealth ? { lineHealth: [...lineHealth] } : {}),
     updatedAtMs: snapshot.updatedAtMs,
     receivedAtMs: deviceNowMs,
   };

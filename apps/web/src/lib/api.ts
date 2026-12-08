@@ -21,6 +21,7 @@ import { serverNowMs } from "./server-clock";
 import type {
   EnrichedDeparture,
   ItineraryWithWarnings,
+  LineHealth,
   PlannedAdvisory,
   ServiceAlert,
   SnapshotMeta,
@@ -189,6 +190,8 @@ interface AlertsResponse {
   alerts: ServiceAlert[];
   /** Missing from backends deployed before planned advisories existed. */
   planned?: PlannedAdvisory[];
+  /** Missing from backends deployed before T-39 Line Health existed. */
+  lineHealth?: LineHealth[];
   snapshot: SnapshotMeta;
 }
 

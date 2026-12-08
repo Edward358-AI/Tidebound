@@ -398,6 +398,7 @@
           <td class="state-done">
             Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> /
             <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
+            <code>deriveLineHealth</code> <code>T-39</code>,
             <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
             <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>,
             <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
@@ -416,7 +417,8 @@
             <code>STATE_DIR</code> persistence, Train Sync v2 4-rider Host/check-in engine,
             <code>T-43</code> gzip/CORS/snapshot caching + weak <code>ETag</code>/<code>304</code>,
             <code>T-54</code>/<code>T-55</code> idle auto-pause, 0-observer skip/lazy catch-up &amp;
-            tiered TTL cleanup, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
+            tiered TTL cleanup, <code>T-39</code> <code>lineHealth</code> on
+            <code>/v1/alerts</code>, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
             departure cues, transfer margins &amp; <code>avoidElevatorOutages</code> routing)
           </td>
           <td>Dec 8, 2026</td>
@@ -430,7 +432,9 @@
             <code>Held (+Nm)</code> <code>T-32</code>, offline mode
             <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
             clock compensation, <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> + expiry
-            copy, Train Sync v2 Slices A–D, and <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
+            copy, Train Sync v2 Slices A–D, <code>T-39</code> Line Health strip on
+            <code>/alerts</code>, <code>T-42</code> linear schematic strip on <code>/map</code>, and
+            <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
             trailing gaps, last-train/transfer-risk cues &amp; elevator-aware planning)
           </td>
           <td>Dec 8, 2026</td>
@@ -1136,6 +1140,34 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 8, 2026</div>
   <ul>
+    <li>
+      Implemented Wave 4 · Option 2 telemetry, map schematic, and doc-drift cleanup
+      (<code>T-39</code>, <code>T-42</code>, <code>neon</code> pending review):
+      <ul>
+        <li>
+          <strong><code>T-39</code> (Line Health telemetry strip on <code>/alerts</code>):</strong>
+          added pure <code>deriveLineHealth</code> (<code>packages/bart-math/src/line-health.ts</code>)
+          computing active trains, live vs. scheduled max headway gaps (<code>&gt;= 180 s</code>
+          discrepancy), and delayed/held counts; wired <code>lineHealth</code> onto
+          <code>GET /v1/alerts</code>, <code>offline-store.ts</code>, lazy
+          <code>offline-engine.ts</code>, <code>live-data.tsx</code>, and the clickable Line
+          Health strip on <code>AlertsView.tsx</code>.
+        </li>
+        <li>
+          <strong><code>T-42</code> (Compact schematic linear line-strip view on <code>/map</code>):</strong>
+          added pure <code>buildLineSchematics</code> (<code>apps/web/src/lib/line-schematic.ts</code>)
+          over build-time <code>MAP_LINE_STATION_ORDERS</code>, <code>LineSchematicStrip.tsx</code>,
+          and Strip / List / Focus toggles in <code>MapView.tsx</code> and
+          <code>page-state.ts</code>.
+        </li>
+        <li>
+          <strong>Doc-drift sweep:</strong> synced <code>docs/DESIGN.md</code>,
+          <code>docs/OFFLINE.md</code>, <code>docs/DISRUPTIONS.md</code>, and
+          <code>AGENTS.md</code> with current routes, theme options, offline map controls, and map
+          layer stack.
+        </li>
+      </ul>
+    </li>
     <li>
       Implemented Wave 4 transit intelligence (<code>T-34</code>, <code>T-35</code>,
       <code>T-38</code>, <code>neon</code> pending review):

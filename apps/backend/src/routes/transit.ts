@@ -4,6 +4,7 @@ import {
   annotateHeldTrains,
   calculateAllFares,
   calculateFare,
+  deriveLineHealth,
   deriveScheduledDepartures,
   deriveTrainPosition,
   deriveTrainPositions,
@@ -327,12 +328,18 @@ export function createTransitRouter(ctx: V1Context): Router {
       snapshot.alertsUpdatedAtMs,
       ALERTS_STALE_SNAPSHOT_MS,
     );
-    if (sendNotModifiedIfMatch(req, res, `W/"alerts-${snapshot.version}"`, snapshotMeta.stale)) {
-      return;
-    }
     const lineFilter = parsed.data.lineId?.trim().toLowerCase();
     const stationFilter = parsed.data.stationId?.trim().toUpperCase();
     const sourceFilter = parsed.data.source;
+    const etagSuffix =
+      lineFilter || stationFilter || sourceFilter
+        ? `:${lineFilter ?? ""}:${stationFilter ?? ""}:${sourceFilter ?? ""}`
+        : "";
+    if (
+      sendNotModifiedIfMatch(req, res, `W/"alerts-${snapshot.version}${etagSuffix}"`, snapshotMeta.stale)
+    ) {
+      return;
+    }
 
     const alerts = snapshot.alerts.filter((alert) => {
       if (sourceFilter && alert.source !== sourceFilter) return false;
@@ -348,11 +355,29 @@ export function createTransitRouter(ctx: V1Context): Router {
       return true;
     });
 
+    const evalAt = new Date(now);
+    const rawTrains = deriveTrainPositions(staticData, snapshot.overlay, evalAt, {
+      lineId: lineFilter,
+      includeBus: false,
+      hideUnconfirmedRealtime: true,
+      etdPinnedStations: deps.etdPinnedStations?.(),
+      observedDepartures: deps.observedDepartures?.(),
+    });
+    const trains = annotateHeldTrains(rawTrains, deps.heldTrains?.());
+    const allLineHealth = deriveLineHealth(staticData, snapshot.overlay, evalAt, {
+      trains,
+      hideUnconfirmedRealtime: true,
+    });
+    const lineHealth = lineFilter
+      ? allLineHealth.filter((h) => h.lineId === lineFilter)
+      : allLineHealth;
+
     res.json({
       alerts,
       count: alerts.length,
       // Upcoming work from bart.gov's RSS. It carries no line or station data, so it's unfiltered.
       planned: snapshot.plannedAdvisories,
+      lineHealth,
       snapshot: snapshotMeta,
     });
   });

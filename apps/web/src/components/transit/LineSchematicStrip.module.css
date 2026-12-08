@@ -1,0 +1,192 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lineSection {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lineHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.lineHeaderLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.endpointsLabel {
+  color: var(--text-3);
+}
+
+.scrollViewport {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 6px 4px;
+}
+
+.trackCanvas {
+  position: relative;
+  height: 114px;
+}
+
+.laneGroup {
+  display: contents;
+}
+
+.spine {
+  position: absolute;
+  top: 52px;
+  height: 3px;
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.disruptionDelayed {
+  position: absolute;
+  top: 49px;
+  height: 9px;
+  border-radius: 5px;
+  background-color: var(--signal-attention);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.disruptionClosed {
+  position: absolute;
+  top: 50px;
+  height: 6px;
+  background-color: var(--bg);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--text-3) 0 4px,
+    transparent 4px 8px
+  );
+  pointer-events: none;
+}
+
+.stationBtn {
+  position: absolute;
+  top: 39px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 44px;
+  min-height: 32px;
+  padding: 8px 2px 2px;
+  background-color: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.stationBtn:hover {
+  color: var(--text-1);
+}
+
+.stationBtnSelected {
+  color: var(--text-1);
+}
+
+.stationDot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg);
+  border: 1.8px solid var(--text-1);
+  flex-shrink: 0;
+}
+
+.stationBtnSelected .stationDot {
+  border-width: 2.5px;
+}
+
+.stationCode {
+  font-size: 10px;
+  line-height: 12px;
+  letter-spacing: 0.01em;
+}
+
+.trainBtn {
+  position: absolute;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface-2);
+  color: var(--text-1);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.trainTop {
+  top: 4px;
+}
+
+.trainBottom {
+  top: 80px;
+}
+
+.trainBtnDelayed {
+  border-color: var(--signal-attention);
+  color: var(--signal-attention);
+}
+
+.trainBtnHeld {
+  border-color: var(--signal-critical);
+  color: var(--signal-critical);
+}
+
+.trainBtnSelected {
+  background-color: var(--surface-3);
+  border-width: 2px;
+}
+
+.gapBadge {
+  position: absolute;
+  transform: translateX(-50%);
+  color: var(--text-3);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gapTop {
+  top: 11px;
+}
+
+.gapBottom {
+  top: 87px;
+}

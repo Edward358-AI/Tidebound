@@ -149,8 +149,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 16px 8px;
+  gap: 8px;
+  padding: 0 12px 8px;
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -164,15 +164,20 @@
 .peekCountWrap {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .peekActions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+.peekActionBtn {
+  min-width: 36px;
+  padding-inline: 7px;
 }
 
 /* The default height. MapCanvas's SHEET_HALF keeps the camera's focus above it. */
@@ -240,9 +245,10 @@
 
 .countRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   touch-action: none;
   user-select: none;
   cursor: grab;

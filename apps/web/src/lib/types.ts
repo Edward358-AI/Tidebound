@@ -1,6 +1,8 @@
 import type { StationId } from "@tidebound/bart-data";
 import type {
   FareCategoryKey,
+  LineHealth,
+  LineHealthStatus,
   MissedStopRecovery,
   RiderLegStatus,
   RiderLiveTrainStatus,
@@ -13,6 +15,8 @@ import type {
   TrainPosition,
   TripItinerary,
 } from "@tidebound/bart-math";
+
+export type { LineHealth, LineHealthStatus };
 
 export interface SnapshotMeta {
   version: number;

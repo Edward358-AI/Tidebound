@@ -37,6 +37,7 @@ import { SAMPLE_DATA_ONLY } from "./sample-mode";
 import { noteServerTime, serverNowMs } from "./server-clock";
 import type {
   EnrichedDeparture,
+  LineHealth,
   PlannedAdvisory,
   ServiceAlert,
   SnapshotMeta,
@@ -46,6 +47,7 @@ import type {
 interface LiveDataContextValue {
   alerts: readonly ServiceAlert[];
   planned: readonly PlannedAdvisory[];
+  lineHealth: readonly LineHealth[];
   alertsUpdatedAtMs: number | null;
   snapshot: SnapshotMeta;
   offline: boolean;
@@ -92,6 +94,7 @@ const LiveDataContext = createContext<LiveDataContextValue | null>(null);
 export function LiveDataProvider({ children }: { children: ReactNode }) {
   const [alerts, setAlerts] = useState<readonly ServiceAlert[]>([]);
   const [planned, setPlanned] = useState<readonly PlannedAdvisory[]>([]);
+  const [lineHealth, setLineHealth] = useState<readonly LineHealth[]>([]);
   const [alertsUpdatedAtMs, setAlertsUpdatedAtMs] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<SnapshotMeta>(INITIAL_LIVE_SNAPSHOT);
   const [offline, setOffline] = useState(false);
@@ -110,6 +113,7 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       void import("./mock-data").then((m) => {
         if (cancelled) return;
         setAlerts(m.MOCK_ALERTS);
+        setLineHealth(m.MOCK_LINE_HEALTH);
         setSnapshot(m.MOCK_SNAPSHOT);
       });
       return () => {
@@ -121,6 +125,7 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
     if (cachedAlerts) {
       setAlerts(cachedAlerts.alerts);
       setPlanned(cachedAlerts.planned);
+      if (cachedAlerts.lineHealth) setLineHealth(cachedAlerts.lineHealth);
       setAlertsUpdatedAtMs(cachedAlerts.updatedAtMs);
     }
     const cachedOverlay = readStoredOverlay();
@@ -157,6 +162,16 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       }, OFFLINE_WARM_DELAY_MS);
     }
 
+    const refreshLineHealthOffline = () => {
+      void loadOfflineEngine()
+        .then((engine) => {
+          if (cancelled) return;
+          const resolved = resolveOfflineOverlay(readStoredOverlay());
+          setLineHealth(engine.estimateLineHealthOffline(resolved.overlay, serverNowMs()));
+        })
+        .catch(() => {});
+    };
+
     const scheduleNext = (delayMs: number) => {
       if (nextTimer !== null) window.clearTimeout(nextTimer);
       if (cancelled) return;
@@ -172,6 +187,9 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       }
       if (isNavigatorOffline()) {
         setOffline(true);
+        if (window.location.pathname.startsWith("/alerts")) {
+          refreshLineHealthOffline();
+        }
         scheduleNext(OFFLINE_RETRY_MS);
         return;
       }
@@ -190,11 +208,19 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
         const res = alertsRes.value;
         setAlerts(res.alerts);
         setPlanned(res.planned ?? []);
+        if (Array.isArray(res.lineHealth)) {
+          setLineHealth(res.lineHealth);
+        } else if (window.location.pathname.startsWith("/alerts")) {
+          refreshLineHealthOffline();
+        }
         setAlertsUpdatedAtMs(res.snapshot.updatedAtMs);
-        writeStoredAlerts(res.alerts, res.planned ?? [], res.snapshot);
+        writeStoredAlerts(res.alerts, res.planned ?? [], res.snapshot, undefined, res.lineHealth);
         reportSnapshot(res.snapshot, "alerts");
       } else if (!isAbortError(alertsRes.reason)) {
         anyFailed = true;
+        if (window.location.pathname.startsWith("/alerts")) {
+          refreshLineHealthOffline();
+        }
       }
 
       if (overlayRes.status === "fulfilled") {
@@ -241,6 +267,9 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
     };
     const onOffline = () => {
       setOffline(true);
+      if (window.location.pathname.startsWith("/alerts")) {
+        refreshLineHealthOffline();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
@@ -263,6 +292,7 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
     () => ({
       alerts,
       planned,
+      lineHealth,
       alertsUpdatedAtMs,
       snapshot,
       offline,
@@ -270,7 +300,16 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       reportSnapshot,
       setOffline,
     }),
-    [alerts, alertsUpdatedAtMs, offline, planned, reportSnapshot, snapshot, storedOverlay],
+    [
+      alerts,
+      alertsUpdatedAtMs,
+      lineHealth,
+      offline,
+      planned,
+      reportSnapshot,
+      snapshot,
+      storedOverlay,
+    ],
   );
 
   return <LiveDataContext.Provider value={value}>{children}</LiveDataContext.Provider>;

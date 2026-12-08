@@ -6,6 +6,7 @@ import { timetable } from "@tidebound/bart-data/timetable";
 import { transfers } from "@tidebound/bart-data/transfers";
 import {
   calculateAllFares,
+  deriveLineHealth,
   deriveScheduledDepartures,
   deriveTrainPosition,
   deriveTrainPositions,
@@ -14,6 +15,7 @@ import {
   toServiceClock,
   type BartStaticData,
   type FareCategoryKey,
+  type LineHealth,
   type RealtimeOverlay,
 } from "@tidebound/bart-math";
 
@@ -105,6 +107,12 @@ export function estimateUpcomingStopsOffline(
   nowMs: number,
 ): UpcomingStop[] {
   return deriveUpcomingStops(staticData, overlay, tripId, new Date(nowMs)) ?? [];
+}
+
+export function estimateLineHealthOffline(overlay: RealtimeOverlay, nowMs: number): LineHealth[] {
+  return deriveLineHealth(staticData, overlay, new Date(nowMs), {
+    hideUnconfirmedRealtime: true,
+  });
 }
 
 export function planTripsOffline(

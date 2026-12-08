@@ -93,6 +93,7 @@ export interface MapPageState {
   selectedDisruptionId: string | null;
   followedTripId: string | null;
   showList: boolean;
+  showStrip?: boolean;
   showAlarm: boolean;
   sheetSnap: MapSheetSnap;
   desktopCollapsed: boolean;
@@ -527,6 +528,7 @@ export function resolveMapInitialState(
     selectedDisruptionId: saved?.selectedDisruptionId ?? null,
     followedTripId: saved?.followedTripId ?? null,
     showList: saved?.showList ?? false,
+    ...(saved?.showStrip && !saved?.showList ? { showStrip: true } : {}),
     showAlarm: saved?.showAlarm ?? false,
     sheetSnap: saved?.sheetSnap ?? "peek",
     desktopCollapsed: saved?.desktopCollapsed ?? false,

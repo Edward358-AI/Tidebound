@@ -304,7 +304,7 @@ Everything that keeps a bad input from drawing a bad mark, in one place:
 | Bad input                                          | What happens                                                             |
 | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | Stale or missing trip updates                      | Live rules don't run. The last live marks stay up to 2 min, then clear.  |
-| One train with a strange delay                     | Needs 2 late trains in a row, or a held train for 5 minutes.             |
+| One train with a strange delay                     | Needs 2 late trains in a row, or a held train whose ETA slips ≥4 min over ≥3 min inside the 15-min window (T-32). |
 | Delay over 3 hours or earlier than −10 min         | Treated as feed noise: ignored by the rules, and no badge on that train. |
 | Lines with no live data (the OAK connector), buses | Left out of the live rules. Trains on them get no badge.                 |
 | Stops the feed couldn't match to our data          | Already `realtime: false` per train, so left out.                        |
@@ -349,29 +349,31 @@ includes them. Elevator alerts never attach to stretches.
   between two stations by mapping stations onto stitched tracks (`track-snap.ts`), keeping each
   feature's direction and `offset`. Closed stretches are cut out of the base `bart-lines` source via
   `splitLinesForClosures` (`closedBy: <disruption id>`) rather than masked with a background stripe,
-  which would show over land and water. `apps/web` keeps its own `getOrderedStationsForLine` so the
-  client never pulls full `BartStaticData` into its bundle.
+  which would show over land and water. `apps/web` uses build-time `MAP_LINE_STATION_ORDERS` (`apps/web/src/generated/map-geo.ts`) so the client never pulls full `BartStaticData` or `timetable.json` into its bundle.
 - **Chip wording (`disruptionLabel`).** Stations use their map label (the part before `"/"`), so
   e.g. `"24th Street"` or `"San Francisco International Airport"`. Canceled-trip closures read
   `"No trains A–B"` with no `"today"` or `"until"`. `"Held near X"` applies only to two-station
   stretches (where `X` is the station the train left); held trains inside longer delayed stretches
   use the run's delay label.
 - **Layers in `buildMapStyle`, bottom to top** (MapLibre symbol collision runs top-down, so labels
-  win over chips and chips over delay badges, while `bart-trains`/`bart-trains-top` stay last):
+  win over callouts/badges, while `bart-trains`/`bart-trains-top` stay last):
   - `bart-disruption-glow`: line on `bart-disruptions` (`LineString`), `signalAttention` (opacity
-    0.6, width 10→14, blur 6, matching `line-offset`, faded to 0.12 when filtered out)
-  - `bart-lines-casing` and `bart-lines`: filtered with `["!", ["has", "closedBy"]]`
+    0.55–0.65 below zoom 11, 0.5–0.6 above, width `11/14 + (sharedCount - 1) * 3/4`, blur 6, faded to 0.12 when filtered out)
+  - `bart-lines-casing` (when theme defines `--line-casing`) and `bart-lines`: filtered with `["!", ["has", "closedBy"]]`
+  - `bart-selected-corridor` (when a train is selected): remaining corridor highlighted at full opacity over dimmed base lines
   - `bart-disruption-ghost`: dashed line (`[2, 2]`, butt caps, opacity 0.35 faded to 0.1) on
     `bart-lines` filtered to `["has", "closedBy"]`
-  - `bart-stations`, `bart-stations-selected`
+  - `bart-stations`, `bart-station-selected` (selected station ring), `bart-sync-stations-ring` (active Train Sync pins)
   - `bart-elevator-badges`: symbol on `bart-stations` filtered to `elevatorStationIds`, 14 px badge
-    drawn on demand (`elevator:<surface2>:<text1>`), offset `[6, -6]`, allow-overlap and
+    drawn on demand (`elevator:<surface2>:<text1>`), offset `[8, -8]`, allow-overlap and
     ignore-placement true
   - `bart-train-delays`: symbol on `bart-trains` filtered to `["has", "delay"]` (live trains 3+ min
-    late), stretchable `chip:<surface2>:<signalAttention>` pill with `+N` text
+    late, `+N` pill, purple `--signal-attention` for late or pink `--signal-critical` when held)
+  - `bart-corridor-etas` (when a train is selected): stretchable upcoming-stop ETA pills along the corridor (`+Nm` highlighted)
+  - `bart-station-labels`
   - `bart-disruption-chips`: symbol on `bart-disruptions` (`Point`), filtered by `activeLineIds`
-    when filtering, stretchable `chip:<surface2>:<borderStrong>` pill
-  - `bart-station-labels`, `bart-trains`, `bart-trains-top`
+    when filtering, directional callout bubble (`calloutImageId(t.surface2, t.borderStrong, anchor)`)
+  - `bart-train-delay-rings`, `bart-trains`, `bart-trains-top` (kept last above symbols/rings)
 - **Style updates & tap priority.** `MapCanvas` keys style rebuilds on `activeLineIds.join(",")`,
   `JSON.stringify(disruptions)`, and `elevatorStationIds.join(",")` so 10 s train polls don't
   call `setStyle` needlessly. When a line filter is active, glow/ghost taps ignore filtered-out
