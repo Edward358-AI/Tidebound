@@ -17,6 +17,8 @@ export * from "./resolve";
 export * from "./sync";
 export * from "./sync-availability";
 export * from "./sync-progress";
+export * from "./active-trip";
+export * from "./ride-log";
 export * from "./line-order";
 export * from "./line-health";
 export * from "./disruptions";

@@ -644,6 +644,62 @@ export function evaluateRiderProgressTick(
     return { next: state, changed: false };
   }
 
+  if (
+    riderPlan.legs.length === 0 &&
+    state.progress !== "ARRIVED" &&
+    state.progress !== "MISSED" &&
+    state.progress !== "MISSED_STOP"
+  ) {
+    // Stationary rider already at destination/meet station
+    if (state.progress === "WAITING" || state.progress === "BOARDING_PROMPT") {
+      if (ctx.clock.timeSec >= itinerary.meetTimeSec - ARRIVAL_LEAD_SEC) {
+        return {
+          changed: true,
+          next: {
+            ...(state.skippedTripId ? clearSkipState(state) : state),
+            progress: "ARRIVAL_PROMPT",
+            progressUpdatedAtMs: ctx.nowMs,
+          },
+        };
+      }
+      if (state.skippedTripId) {
+        return { next: clearSkipState(state), changed: true };
+      }
+    } else if (
+      state.progress === "ARRIVAL_PROMPT" &&
+      !(
+        state.quietArrivalSuppressedUntilMs != null &&
+        ctx.nowMs < state.quietArrivalSuppressedUntilMs
+      ) &&
+      ctx.clock.timeSec >= itinerary.meetTimeSec + QUIET_ARRIVAL_AFTER_SEC
+    ) {
+      return {
+        changed: true,
+        next: {
+          ...state,
+          progress: "LIKELY_ARRIVED",
+          undoDeadlineMs: ctx.nowMs + UNDO_WINDOW_MS,
+          progressUpdatedAtMs: ctx.nowMs,
+        },
+      };
+    }
+    return { next: state, changed: false };
+  }
+
+  return evaluateLegProgressTick(data, overlay, riderPlan.legs, state, ctx);
+}
+
+/**
+ * Advance a single rider's live leg check-in state across an ordered list of `TripLeg`s.
+ * Shared by both Train Sync (`evaluateRiderProgressTick`) and solo Active Trips (`replanActiveTrip`).
+ */
+export function evaluateLegProgressTick(
+  data: BartStaticData,
+  overlay: RealtimeOverlay,
+  legs: readonly TripLeg[],
+  state: SyncRiderProgressState,
+  ctx: EvaluateRiderProgressContext,
+): EvaluateRiderProgressResult {
   if (state.progress === "ARRIVED" || state.progress === "MISSED") {
     if (state.skippedTripId) {
       return { next: clearSkipState(state), changed: true };
@@ -675,10 +731,8 @@ export function evaluateRiderProgressTick(
 
     if (recoveryTimedOut || noRecoveryTimedOut) {
       const legIdx =
-        riderPlan.legs.length > 0
-          ? Math.min(Math.max(0, state.activeLegIndex), riderPlan.legs.length - 1)
-          : 0;
-      const isFinalLeg = riderPlan.legs.length === 0 || legIdx >= riderPlan.legs.length - 1;
+        legs.length > 0 ? Math.min(Math.max(0, state.activeLegIndex), legs.length - 1) : 0;
+      const isFinalLeg = legs.length === 0 || legIdx >= legs.length - 1;
       if (isFinalLeg) {
         return {
           changed: true,
@@ -696,7 +750,7 @@ export function evaluateRiderProgressTick(
         };
       }
       const nextIdx = legIdx + 1;
-      const nextLeg = riderPlan.legs[nextIdx]!;
+      const nextLeg = legs[nextIdx]!;
       const targetOrigin = state.missedStopRecovery?.targetStationId ?? nextLeg.originStationId;
       const withinTransferPromptWindow =
         ctx.clock.timeSec >= nextLeg.departureSec - TRANSFER_LEAD_SEC &&
@@ -736,46 +790,13 @@ export function evaluateRiderProgressTick(
     return { next: state, changed: false };
   }
 
-  if (riderPlan.legs.length === 0) {
-    // Stationary rider already at destination/meet station
-    if (state.progress === "WAITING" || state.progress === "BOARDING_PROMPT") {
-      if (ctx.clock.timeSec >= itinerary.meetTimeSec - ARRIVAL_LEAD_SEC) {
-        return {
-          changed: true,
-          next: {
-            ...(state.skippedTripId ? clearSkipState(state) : state),
-            progress: "ARRIVAL_PROMPT",
-            progressUpdatedAtMs: ctx.nowMs,
-          },
-        };
-      }
-      if (state.skippedTripId) {
-        return { next: clearSkipState(state), changed: true };
-      }
-    } else if (
-      state.progress === "ARRIVAL_PROMPT" &&
-      !(
-        state.quietArrivalSuppressedUntilMs != null &&
-        ctx.nowMs < state.quietArrivalSuppressedUntilMs
-      ) &&
-      ctx.clock.timeSec >= itinerary.meetTimeSec + QUIET_ARRIVAL_AFTER_SEC
-    ) {
-      return {
-        changed: true,
-        next: {
-          ...state,
-          progress: "LIKELY_ARRIVED",
-          undoDeadlineMs: ctx.nowMs + UNDO_WINDOW_MS,
-          progressUpdatedAtMs: ctx.nowMs,
-        },
-      };
-    }
+  if (legs.length === 0) {
     return { next: state, changed: false };
   }
 
-  const legIdx = Math.min(Math.max(0, state.activeLegIndex), riderPlan.legs.length - 1);
-  const leg = riderPlan.legs[legIdx]!;
-  const isFinalLeg = legIdx === riderPlan.legs.length - 1;
+  const legIdx = Math.min(Math.max(0, state.activeLegIndex), legs.length - 1);
+  const leg = legs[legIdx]!;
+  const isFinalLeg = legIdx === legs.length - 1;
 
   if (state.progress === "WAITING" || state.progress === "BOARDING_PROMPT") {
     const previousExpired =
@@ -921,7 +942,7 @@ export function evaluateRiderProgressTick(
 
     if (!isFinalLeg) {
       const nextIdx = legIdx + 1;
-      const nextLeg = riderPlan.legs[nextIdx]!;
+      const nextLeg = legs[nextIdx]!;
       const withinTransferPromptWindow =
         ctx.clock.timeSec >= nextLeg.departureSec - TRANSFER_LEAD_SEC;
       const reachedTransfer =
