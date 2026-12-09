@@ -12,7 +12,7 @@ import { ActiveTripProvider, useActiveTrip } from "@/lib/active-trip";
 import { LiveDataProvider } from "@/lib/live-data";
 import { PreferencesProvider, usePreferences } from "@/lib/preferences";
 import { readRideLogbook } from "@/lib/ride-log-storage";
-import { resetServerClockForTest } from "@/lib/server-clock";
+import { resetServerClockForTest, noteServerTime } from "@/lib/server-clock";
 import type { StopAlarm } from "@/lib/types";
 
 const mockRegisterAlarmPush = vi.fn().mockResolvedValue({ id: "push-reg-1", expiresAtMs: 9_999_999_999_999 });
@@ -152,6 +152,7 @@ describe("ActiveTripProvider", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -286,5 +287,70 @@ describe("ActiveTripProvider", () => {
     await waitFor(() => expect(mockRegisterAlarmPush).toHaveBeenCalledTimes(1));
     await new Promise((r) => setTimeout(r, 80));
     expect(mockRegisterAlarmPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("forces fresh overlay fetches on 10s poll ticks (even when sim clock is paused) and bypasses cache on server clock rewind", async () => {
+    await import("@/lib/offline-engine");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const baseMs = epochMsForServiceSec(BASE_TIME_SEC);
+    vi.setSystemTime(baseMs);
+    mockFetchOverlay.mockClear();
+
+    const activeTripOverlayCalls = () =>
+      mockFetchOverlay.mock.calls.filter((args) => args.length === 0).length;
+
+    let api!: { trip: ReturnType<typeof useActiveTrip>; prefs: ReturnType<typeof usePreferences> };
+    render(
+      <PreferencesProvider>
+        <LiveDataProvider>
+          <ActiveTripProvider>
+            <Harness onReady={(a) => { api = a; }} />
+          </ActiveTripProvider>
+        </LiveDataProvider>
+      </PreferencesProvider>,
+    );
+
+    // Wait for initial async hydration (setTimeout is real since only Date/setInterval are faked)
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.trip.hydrated).toBe(true);
+
+    act(() => {
+      api.trip.startTrip(makeSampleItinerary(), "clipper");
+    });
+
+    // Initial runTick fetches overlay #1
+    await new Promise((r) => setTimeout(r, 50));
+    expect(activeTripOverlayCalls()).toBe(1);
+
+    // Quick user tap within OVERLAY_FRESH_MS without rewind reuses cachedLive (burst dedupe)
+    await act(async () => {
+      await api.trip.skipTrain();
+    });
+    expect(activeTripOverlayCalls()).toBe(1);
+
+    // Server clock rewinds backward (simulator reset) -> next user action must NOT reuse cachedLive
+    noteServerTime(
+      { version: 2, updatedAtMs: baseMs - 60_000, ageMs: 0, stale: false },
+      baseMs,
+    );
+    mockFetchOverlay.mockResolvedValueOnce({
+      overlay: { updatedAtMs: baseMs - 60_000, trips: {} },
+      snapshot: { version: 2, updatedAtMs: baseMs - 60_000, ageMs: 0, stale: false },
+    });
+    await act(async () => {
+      await api.trip.skipTrain();
+    });
+    expect(activeTripOverlayCalls()).toBe(2);
+
+    // Pause simulator clock so serverNowMs stays pinned at fetchedAtMs while 10s poll fires -> poll must still fetch fresh
+    noteServerTime(
+      { version: 3, updatedAtMs: baseMs - 60_000, ageMs: 0, stale: false },
+      baseMs + 10_000,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(activeTripOverlayCalls()).toBe(3);
   });
 });

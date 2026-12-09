@@ -153,7 +153,11 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
   stopAlarmsRef.current = stopAlarms;
   const storedOverlayRef = useRef(storedOverlay);
   storedOverlayRef.current = storedOverlay;
-  const lastLiveOverlayRef = useRef<{ overlay: RealtimeOverlay; fetchedAtMs: number } | null>(null);
+  const lastLiveOverlayRef = useRef<{
+    overlay: RealtimeOverlay;
+    fetchedAtMs: number;
+    fetchedWallMs: number;
+  } | null>(null);
   const boardingPushRef = useRef<{
     id: string | null;
     tripId: string;
@@ -272,35 +276,55 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
   const isRunning = Boolean(activeTripId && activePlanStatus && activePlanStatus !== "COMPLETED");
 
   // Resolve fresh overlay (live when online, cached offline overlay otherwise).
-  const resolveOverlayForAction = useCallback(async (): Promise<{
-    overlay: RealtimeOverlay;
-    feedsFresh: boolean;
-    estimated: boolean;
-  }> => {
-    if (SAMPLE_DATA_ONLY) {
-      return { overlay: EMPTY_OVERLAY, feedsFresh: false, estimated: false };
-    }
-    const now = serverNowMs();
-    const cachedLive = lastLiveOverlayRef.current;
-    if (!offline && cachedLive && now - cachedLive.fetchedAtMs < OVERLAY_FRESH_MS) {
-      return { overlay: cachedLive.overlay, feedsFresh: true, estimated: false };
-    }
-    if (!offline && (typeof navigator === "undefined" || navigator.onLine !== false)) {
-      try {
-        const res = await fetchOverlay();
-        reportSnapshot(res.snapshot);
-        writeStoredOverlay(res.overlay, res.snapshot);
-        lastLiveOverlayRef.current = { overlay: res.overlay, fetchedAtMs: serverNowMs() };
-        return { overlay: res.overlay, feedsFresh: !res.snapshot.stale, estimated: false };
-      } catch (err) {
-        if (isOfflineError(err)) {
-          setOffline(true);
+  const resolveOverlayForAction = useCallback(
+    async (opts?: {
+      forceFresh?: boolean;
+    }): Promise<{
+      overlay: RealtimeOverlay;
+      feedsFresh: boolean;
+      estimated: boolean;
+    }> => {
+      if (SAMPLE_DATA_ONLY) {
+        return { overlay: EMPTY_OVERLAY, feedsFresh: false, estimated: false };
+      }
+      const now = serverNowMs();
+      const wallNow = Date.now();
+      const cachedLive = lastLiveOverlayRef.current;
+      if (
+        !opts?.forceFresh &&
+        !offline &&
+        cachedLive &&
+        now >= cachedLive.fetchedAtMs &&
+        now - cachedLive.fetchedAtMs < OVERLAY_FRESH_MS &&
+        wallNow >= cachedLive.fetchedWallMs &&
+        wallNow - cachedLive.fetchedWallMs < OVERLAY_FRESH_MS
+      ) {
+        return { overlay: cachedLive.overlay, feedsFresh: true, estimated: false };
+      }
+      if (!offline && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        try {
+          const res = await fetchOverlay();
+          reportSnapshot(res.snapshot);
+          writeStoredOverlay(res.overlay, res.snapshot);
+          lastLiveOverlayRef.current = res.snapshot.stale
+            ? null
+            : {
+                overlay: res.overlay,
+                fetchedAtMs: serverNowMs(),
+                fetchedWallMs: Date.now(),
+              };
+          return { overlay: res.overlay, feedsFresh: !res.snapshot.stale, estimated: false };
+        } catch (err) {
+          if (isOfflineError(err)) {
+            setOffline(true);
+          }
         }
       }
-    }
-    const resolved = resolveOfflineOverlay(storedOverlayRef.current ?? readStoredOverlay());
-    return { overlay: resolved.overlay, feedsFresh: false, estimated: true };
-  }, [offline, reportSnapshot, setOffline]);
+      const resolved = resolveOfflineOverlay(storedOverlayRef.current ?? readStoredOverlay());
+      return { overlay: resolved.overlay, feedsFresh: false, estimated: true };
+    },
+    [offline, reportSnapshot, setOffline],
+  );
 
   // Subscribe to the active leg's train over socket.io for live upcoming stops.
   useEffect(() => {
@@ -333,7 +357,9 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
       try {
         const engine = await loadOfflineEngine();
         if (cancelled) return;
-        const { overlay, feedsFresh, estimated } = await resolveOverlayForAction();
+        const { overlay, feedsFresh, estimated } = await resolveOverlayForAction({
+          forceFresh: true,
+        });
         if (cancelled) return;
         setIsEstimated(estimated);
 

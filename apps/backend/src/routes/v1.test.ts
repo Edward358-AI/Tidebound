@@ -2510,7 +2510,8 @@ describe("REST /v1 routes", () => {
 
     const boundPort = await server.start(0);
     const baseUrl = `http://127.0.0.1:${boundPort}`;
-    const expectedCacheControl = "public, max-age=5, stale-while-revalidate=10";
+    const expectedAlertsCacheControl = "public, max-age=5, stale-while-revalidate=10";
+    const expectedRevalidateCacheControl = "public, max-age=0, s-maxage=5, must-revalidate";
 
     try {
       const embrTrip = findActiveTripOnCorridor(
@@ -2570,7 +2571,7 @@ describe("REST /v1 routes", () => {
       // /v1/overlay: Cache-Control, weak ETag, 304 on If-None-Match (even with request Cache-Control: no-cache)
       const overlayRes1 = await fetch(`${baseUrl}/v1/overlay`);
       expect(overlayRes1.status).toBe(200);
-      expect(overlayRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(overlayRes1.headers.get("cache-control")).toBe(expectedRevalidateCacheControl);
       expect(overlayRes1.headers.get("etag")).toBe('W/"overlay-1"');
 
       const overlay304 = await fetch(`${baseUrl}/v1/overlay`, {
@@ -2580,7 +2581,7 @@ describe("REST /v1 routes", () => {
         },
       });
       expect(overlay304.status).toBe(304);
-      expect(overlay304.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(overlay304.headers.get("cache-control")).toBe(expectedRevalidateCacheControl);
       expect(overlay304.headers.get("etag")).toBe('W/"overlay-1"');
 
       const overlayStar = await fetch(`${baseUrl}/v1/overlay`, {
@@ -2591,7 +2592,7 @@ describe("REST /v1 routes", () => {
       // /v1/alerts: Cache-Control, weak ETag, 304 on If-None-Match (strong/weak equivalence)
       const alertsRes1 = await fetch(`${baseUrl}/v1/alerts`);
       expect(alertsRes1.status).toBe(200);
-      expect(alertsRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(alertsRes1.headers.get("cache-control")).toBe(expectedAlertsCacheControl);
       expect(alertsRes1.headers.get("etag")).toBe('W/"alerts-1"');
 
       const alerts304 = await fetch(`${baseUrl}/v1/alerts`, {
@@ -2602,7 +2603,7 @@ describe("REST /v1 routes", () => {
       // /v1/departures/:station: Cache-Control, weak ETag, 304 on match, never cache 404
       const depRes1 = await fetch(`${baseUrl}/v1/departures/EMBR`);
       expect(depRes1.status).toBe(200);
-      expect(depRes1.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(depRes1.headers.get("cache-control")).toBe(expectedRevalidateCacheControl);
       expect(depRes1.headers.get("etag")).toBe('W/"departures-EMBR-1"');
 
       const dep304 = await fetch(`${baseUrl}/v1/departures/EMBR`, {

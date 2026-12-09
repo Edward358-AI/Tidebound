@@ -30,8 +30,8 @@ import {
 } from "./v1-schemas";
 
 const SNAPSHOT_CACHE_CONTROL = "public, max-age=5, stale-while-revalidate=10";
-// /v1/trains interpolates at nowMs() on a 10s poll; browser max-age/SWR locks clients 10s stale and skews serverClockOffset.
-const TRAINS_CACHE_CONTROL = "public, max-age=0, s-maxage=5, must-revalidate";
+// /v1/trains, /v1/departures, and /v1/overlay drive live 10s polls and clock sync; browser max-age/SWR stalls updates and rewinds.
+const MUST_REVALIDATE_CACHE_CONTROL = "public, max-age=0, s-maxage=5, must-revalidate";
 
 function stripWeakPrefix(tag: string): string {
   const trimmed = tag.trim();
@@ -54,12 +54,13 @@ function sendNotModifiedIfMatch(
   res: Response,
   etag: string,
   stale: boolean,
+  cacheControl: string = SNAPSHOT_CACHE_CONTROL,
 ): boolean {
   if (stale) {
     res.set("Cache-Control", "no-store");
     return false;
   }
-  res.set("Cache-Control", SNAPSHOT_CACHE_CONTROL);
+  res.set("Cache-Control", cacheControl);
   res.set("ETag", etag);
   if (ifNoneMatchMatches(req.get("if-none-match"), etag)) {
     res.status(304).end();
@@ -132,6 +133,7 @@ export function createTransitRouter(ctx: V1Context): Router {
         res,
         `W/"departures-${station.id}-${snapshot.version}"`,
         snapshotMeta.stale,
+        MUST_REVALIDATE_CACHE_CONTROL,
       )
     ) {
       return;
@@ -265,7 +267,7 @@ export function createTransitRouter(ctx: V1Context): Router {
     const now = nowMs();
     const snapshot = snapshotStore.get();
     const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
-    res.set("Cache-Control", snapshotMeta.stale ? "no-store" : TRAINS_CACHE_CONTROL);
+    res.set("Cache-Control", snapshotMeta.stale ? "no-store" : MUST_REVALIDATE_CACHE_CONTROL);
     const rawTrains = deriveTrainPositions(staticData, snapshot.overlay, new Date(now), {
       lineId: parsed.data.lineId,
       includeBus: parsed.data.includeBus === "true",
@@ -387,7 +389,15 @@ export function createTransitRouter(ctx: V1Context): Router {
     const now = nowMs();
     const snapshot = snapshotStore.get();
     const snapshotMeta = buildSnapshotMeta(snapshot, now, snapshot.tripUpdatesUpdatedAtMs);
-    if (sendNotModifiedIfMatch(req, res, `W/"overlay-${snapshot.version}"`, snapshotMeta.stale)) {
+    if (
+      sendNotModifiedIfMatch(
+        req,
+        res,
+        `W/"overlay-${snapshot.version}"`,
+        snapshotMeta.stale,
+        MUST_REVALIDATE_CACHE_CONTROL,
+      )
+    ) {
       return;
     }
     res.json({

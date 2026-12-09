@@ -136,6 +136,7 @@ export function PlanView() {
   const [mobileFormOpen, setMobileFormOpen] = useState(false);
   const [avoidElevatorOutages, setAvoidElevatorOutages] = useState(false);
   const [alarmLeg, setAlarmLeg] = useState<TripLeg | null>(null);
+  const hasCustomDateTimeRef = useRef(false);
 
   const [liveItineraries, setLiveItineraries] = useState<ItineraryWithWarnings[]>([]);
   const [tripLoading, setTripLoading] = useState(false);
@@ -197,6 +198,7 @@ export function PlanView() {
     setLaterFromSec(resolved.laterFromSec);
     setMobileFormOpen(resolved.mobileFormOpen);
     setAvoidElevatorOutages(resolved.avoidElevatorOutages ?? false);
+    hasCustomDateTimeRef.current = resolved.hasScheduledTimeOverride;
     setStateRestored(true);
     if (window.location.search) {
       window.history.replaceState(null, "", "/plan");
@@ -246,6 +248,7 @@ export function PlanView() {
         setMobileFormOpen(false);
         setAvoidElevatorOutages(false);
         setAlarmLeg(null);
+        hasCustomDateTimeRef.current = false;
       }),
     [],
   );
@@ -517,7 +520,15 @@ export function PlanView() {
           options={MODE_OPTIONS}
           value={mode}
           onChange={(val) => {
-            setMode(val as SearchMode);
+            const nextMode = val as SearchMode;
+            if (mode === "now" && nextMode !== "now" && !hasCustomDateTimeRef.current) {
+              const dt = SAMPLE_DATA_ONLY
+                ? { date: "2026-12-02", time: "17:42" }
+                : formatPacificDateTime(serverNowMs());
+              setDateInput(dt.date);
+              setTimeInput(dt.time);
+            }
+            setMode(nextMode);
             setLaterOffsetSec(0);
             setLaterFromSec(null);
           }}
@@ -539,6 +550,7 @@ export function PlanView() {
               type="date"
               value={dateInput}
               onChange={(e) => {
+                hasCustomDateTimeRef.current = true;
                 setDateInput(e.target.value);
                 setLaterFromSec(null);
               }}
@@ -558,6 +570,7 @@ export function PlanView() {
               type="time"
               value={timeInput}
               onChange={(e) => {
+                hasCustomDateTimeRef.current = true;
                 setTimeInput(e.target.value);
                 setLaterFromSec(null);
               }}
