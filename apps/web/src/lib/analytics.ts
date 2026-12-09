@@ -7,9 +7,20 @@ import type { BeforeSendEvent } from "@vercel/analytics/next";
 export function sanitizeAnalyticsEvent(event: BeforeSendEvent): BeforeSendEvent | null {
   try {
     const parsed = new URL(event.url);
+    let changed = false;
     if (/^\/sync\/[^/]+/.test(parsed.pathname)) {
       parsed.pathname = "/sync/[code]";
       parsed.search = "";
+      changed = true;
+    } else {
+      for (const key of [...parsed.searchParams.keys()]) {
+        if (key.toLowerCase() === "sync") {
+          parsed.searchParams.delete(key);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
       return {
         ...event,
         url: parsed.toString(),

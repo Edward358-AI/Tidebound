@@ -57,7 +57,7 @@ const SECTIONS: readonly LegalSection[] = [
           Boarding reminders and exit stop alarms are a convenience, not a guarantee. Without
           background alerts enabled in Settings, they only run while the Tidebound tab stays open,
           and phones may pause background tabs. Even with background push alerts enabled (which send
-          only an anonymous trip, stop, alert kind, lead time, and push subscription for up to 4
+          only your push subscription and anonymous trip, stop, alert, or sync details for up to 4
           hours), delivery depends on network signal, your browser or device push service, and
           BART&apos;s live feeds. Always keep track of your train and stop yourself.
         </p>

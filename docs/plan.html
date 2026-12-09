@@ -396,15 +396,16 @@
         <tr>
           <td>Phase 1b: transit logic (<code>bart-math</code>)</td>
           <td class="state-done">
-            Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> + missing-corridor-flow
-            closures / <code>matchDisruptionAlerts</code>, <code>deriveHeldTrains</code> <code>T-32</code>,
-            <code>deriveLineHealth</code> <code>T-39</code>,
-            <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
+            Done (<code>deriveUpcomingStops</code>, <code>deriveDisruptions</code> +
+            missing-corridor-flow closures / <code>matchDisruptionAlerts</code>,
+            <code>deriveHeldTrains</code> <code>T-32</code>, <code>deriveLineHealth</code>
+            <code>T-39</code>, <code>diagnoseSyncAvailability</code>, <code>lockedTrip</code>,
             <code>sync-progress</code> <code>T-50</code>–<code>T-53</code>,
             <code>active-trip</code> &amp; <code>ride-log</code> (<code>docs/ACTIVE-TRIP.md</code>),
             <code>kinematics.ts</code> ATO/curvature tracking + ETD pin + padding compensation
-            <code>T-40</code>/<code>T-56</code>, <code>unscheduled.ts</code> <code>ADDED</code> trip synthesis, departure gap/last-train cues <code>T-34</code>,
-            timed transfer margins &amp; <code>TransferRisk</code> <code>T-35</code>, and
+            <code>T-40</code>/<code>T-56</code>, <code>unscheduled.ts</code> <code>ADDED</code> trip
+            synthesis, departure gap/last-train cues <code>T-34</code>, timed transfer margins &amp;
+            <code>TransferRisk</code> <code>T-35</code>, and
             <code>avoidTransferStations</code> elevator filtering <code>T-38</code>)
           </td>
           <td><code>neon</code> · Dec 8, 2026</td>
@@ -417,9 +418,9 @@
             <code>etdPinnedStations</code>/<code>observedDepartures</code>, Web Push arrival +
             <code>T-10m</code> boarding alarms + <code>STATE_DIR</code> persistence, Train Sync v2
             4-rider Host/check-in engine, <code>T-43</code> gzip/CORS/snapshot caching + weak
-            <code>ETag</code>/<code>304</code>, <code>T-54</code>/<code>T-55</code> idle
-            auto-pause, 0-observer skip/lazy catch-up &amp; tiered TTL cleanup,
-            <code>T-39</code> <code>lineHealth</code> on <code>/v1/alerts</code>, and
+            <code>ETag</code>/<code>304</code>, <code>T-54</code>/<code>T-55</code> idle auto-pause,
+            0-observer skip/lazy catch-up &amp; tiered TTL cleanup, <code>T-39</code>
+            <code>lineHealth</code> on <code>/v1/alerts</code>, and
             <code>T-34</code>/<code>T-35</code>/<code>T-38</code> departure cues, transfer margins
             &amp; <code>avoidElevatorOutages</code> routing)
           </td>
@@ -433,12 +434,12 @@
             fixes, shared-track offsets, peak crowding, map disruptions <code>T-29</code>,
             <code>Held (+Nm)</code> <code>T-32</code>, offline mode
             <code>T-17</code>–<code>T-23</code>, <code>T-43</code> <code>httpAgeMs</code> cache
-            clock compensation, <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> + expiry
-            copy, Train Sync v2 Slices A–D, <code>T-39</code> Line Health strip on
+            clock compensation, <code>T-54</code>/<code>T-55</code> <code>Sync paused</code> +
+            expiry copy, Train Sync v2 Slices A–D, <code>T-39</code> Line Health strip on
             <code>/alerts</code>, <code>T-42</code> linear schematic strip on <code>/map</code>,
-            <code>T-34</code>/<code>T-35</code>/<code>T-38</code>
-            trailing gaps, last-train/transfer-risk cues &amp; elevator-aware planning, and Guided
-            Active Trip <code>/trip</code> + <code>/map</code> pin + on-device Ride Logbook
+            <code>T-34</code>/<code>T-35</code>/<code>T-38</code> trailing gaps,
+            last-train/transfer-risk cues &amp; elevator-aware planning, and Guided Active Trip
+            <code>/trip</code> + <code>/map</code> pin + on-device Ride Logbook
             <code>/plan/logbook</code>)
           </td>
           <td>Dec 8, 2026</td>
@@ -1145,30 +1146,54 @@
   <div class="log-date">Dec 8, 2026</div>
   <ul>
     <li>
+      Dropped <code>T-41</code> (curated best-car exit/elevator/transfer tips): BART has no official
+      car-alignment feed, shorter 6/8-car consists center-berth dynamically, and escalators flip by
+      commute peak, making station-wide tips too fragile to ground reliably; also fixed
+      <code>?sync=</code> analytics query-param redaction and aligned <code>/privacy</code> &amp;
+      <code>/terms</code> copy with shipped storage, rate-limit, and Web Push details
+      (<code>neon</code>).
+    </li>
+    <li>
       Fixed Dec 7 PM meltdown blind spots — unscheduled/<code>ADDED</code> trains and silent
       missing-corridor-flow closures (<code>neon</code>):
       <ul>
         <li>
-          <strong>Duplicate-entity merge &amp; <code>ADDED</code> scoping (<code>apps/backend/src/poller/parsers.ts</code>, <code>packages/bart-math/src/types.ts</code>):</strong>
+          <strong
+            >Duplicate-entity merge &amp; <code>ADDED</code> scoping
+            (<code>apps/backend/src/poller/parsers.ts</code>,
+            <code>packages/bart-math/src/types.ts</code>):</strong
+          >
           merged repeated <code>feed.entity</code> rows sharing a <code>tripId</code> instead of
           overwriting stops, flagged <code>TripUpdateOverlay.added</code> for
           <code>ScheduleRelationship.ADDED</code>, and excluded <code>ADDED</code> stops from
-          <code>overlay.unmatchedStopIds</code> while keeping eBART non-<code>ADDED</code> unknowns isolated.
+          <code>overlay.unmatchedStopIds</code> while keeping eBART non-<code>ADDED</code> unknowns
+          isolated.
         </li>
         <li>
-          <strong>Unscheduled <code>ADDED</code> train synthesis (<code>packages/bart-math/src/unscheduled.ts</code>, <code>positions.ts</code>, <code>line-health.ts</code>, <code>index-data.ts</code>):</strong>
-          inferred rail <code>(lineId, directionId, routeId)</code> and terminal-station <code>headsign</code>
-          purely from static <code>getLineStationOrder</code> + platforms, prepended monotonic approach-window
-          upstream stops when BART drops already-departed origin stops, rejected single-stop/expired/far-future/garbled/unmatched eBART noise,
-          and wired into <code>deriveTrainPositions</code>, <code>deriveTrainPosition</code>, <code>deriveUpcomingStops</code>, and <code>deriveLineHealth</code>.
+          <strong
+            >Unscheduled <code>ADDED</code> train synthesis
+            (<code>packages/bart-math/src/unscheduled.ts</code>, <code>positions.ts</code>,
+            <code>line-health.ts</code>, <code>index-data.ts</code>):</strong
+          >
+          inferred rail <code>(lineId, directionId, routeId)</code> and terminal-station
+          <code>headsign</code> purely from static <code>getLineStationOrder</code> + platforms,
+          prepended monotonic approach-window upstream stops when BART drops already-departed origin
+          stops, rejected single-stop/expired/far-future/garbled/unmatched eBART noise, and wired
+          into <code>deriveTrainPositions</code>, <code>deriveTrainPosition</code>,
+          <code>deriveUpcomingStops</code>, and <code>deriveLineHealth</code>.
         </li>
         <li>
-          <strong>Missing-corridor-flow closures (<code>packages/bart-math/src/disruptions.ts</code>):</strong>
-          extended <code>canceledClosures</code> to flag silent drops (<code>due &gt;= 2</code> already-started/still-running
-          scheduled hops with <code>0</code> live static, delayed, or matching <code>ADDED</code> trains) gated on
-          <code>&gt;= 40%</code> active network live coverage (<code>minNetworkCoverageRatio: 0.4</code>,
-          <code>missingFlowOriginGraceSec: 300</code>, <code>missingFlowTerminalBufferSec: 120</code>) and verified
-          zero false closures on all baseline/disrupted/post-midnight replays + <code>dec7-meltdown</code> fixture replay.
+          <strong
+            >Missing-corridor-flow closures
+            (<code>packages/bart-math/src/disruptions.ts</code>):</strong
+          >
+          extended <code>canceledClosures</code> to flag silent drops (<code>due &gt;= 2</code>
+          already-started/still-running scheduled hops with <code>0</code> live static, delayed, or
+          matching <code>ADDED</code> trains) gated on <code>&gt;= 40%</code> active network live
+          coverage (<code>minNetworkCoverageRatio: 0.4</code>,
+          <code>missingFlowOriginGraceSec: 300</code>,
+          <code>missingFlowTerminalBufferSec: 120</code>) and verified zero false closures on all
+          baseline/disrupted/post-midnight replays + <code>dec7-meltdown</code> fixture replay.
         </li>
       </ul>
     </li>
@@ -1186,13 +1211,17 @@
           <code>ride-log.ts</code> (geodesic GTFS polyline <code>computeLegDistanceMeters</code>,
           <code>buildSoloRideReceipt</code>, PII-free deterministic
           <code>buildSyncRideReceipt</code>, and passing-through
-          <code>computeLogbookStats</code> usable with lightweight <code>{ stations, lines }</code>).
+          <code>computeLogbookStats</code> usable with lightweight
+          <code>{ stations, lines }</code>).
         </li>
         <li>
-          <strong>Slice 2 (<code>apps/backend</code>, <code>packages/bart-ui</code>,
-          <code>apps/web</code>):</strong> extended <code>POST /v1/push/alarms</code> with
-          backward-compatible <code>kind: "boarding"</code> (<code>T - 10 min</code>, 4 h ephemeral
-          TTL) and <code>returnPath: "trip"</code>; added <code>ActiveTripProvider</code>,
+          <strong
+            >Slice 2 (<code>apps/backend</code>, <code>packages/bart-ui</code>,
+            <code>apps/web</code>):</strong
+          >
+          extended <code>POST /v1/push/alarms</code> with backward-compatible
+          <code>kind: "boarding"</code> (<code>T - 10 min</code>, 4 h ephemeral TTL) and
+          <code>returnPath: "trip"</code>; added <code>ActiveTripProvider</code>,
           <code>/trip</code> live leg-by-leg guidance + check-ins + default-on auto boarding/exit
           alarms, <code>/plan</code> <code>Start trip</code> + mutual-exclusivity gates with Train
           Sync, and <code>/</code> Upcoming alerts integration.
@@ -1200,7 +1229,9 @@
         <li>
           <strong>Slice 3 (<code>/map</code> integration):</strong> added
           <code>deriveMapActiveTripHighlight</code> (<code>map-style.ts</code>) reusing
-          <code>MapSyncHighlight</code> (cyan <code>You</code> pin at origin pre-<code>"Leaving"</code>
+          <code>MapSyncHighlight</code> (cyan <code>You</code> pin at origin pre-<code
+            >"Leaving"</code
+          >
           / on train arrow post-<code>"Leaving"</code>, chip-free transfer arrows,
           <code>MISSED_STOP</code> pin), single-line filter bypass (<code>visibleTrains</code>) on
           canvas + list view, compact Active Trip top strip (<code>"Back to trip ›"</code> + quick
@@ -1214,9 +1245,10 @@
           (<code>SyncRoomView</code>, <code>HomeView</code>) keeping <code>timetable.json</code> out
           of all cold HTML shells, added <code>/plan</code> <code>Plan | Logbook</code> switcher +
           <code>"Recent rides"</code> strip + <code>/plan/logbook</code> (<code>LogbookView</code>
-          with dynamic 50-station passing-through grid and <code>All | Solo | Train Sync</code>
-          filters), added <code>/settings#data</code> Zod-validated JSON export/import/clear, and
-          updated <code>/privacy</code> and <code>/terms</code> (<code>§5.5</code>) plus
+          with dynamic 50-station passing-through grid and
+          <code>All | Solo | Train Sync</code> filters), added
+          <code>/settings#data</code> Zod-validated JSON export/import/clear, and updated
+          <code>/privacy</code> and <code>/terms</code> (<code>§5.5</code>) plus
           <code>docs/REAL-WORLD.md</code>.
         </li>
       </ul>
@@ -1227,19 +1259,23 @@
       <ul>
         <li>
           <strong><code>T-39</code> (Line Health telemetry strip on <code>/alerts</code>):</strong>
-          added pure <code>deriveLineHealth</code> (<code>packages/bart-math/src/line-health.ts</code>)
+          added pure
+          <code>deriveLineHealth</code> (<code>packages/bart-math/src/line-health.ts</code>)
           computing active trains, live vs. scheduled max headway gaps (<code>&gt;= 180 s</code>
           discrepancy), and delayed/held counts; wired <code>lineHealth</code> onto
           <code>GET /v1/alerts</code>, <code>offline-store.ts</code>, lazy
-          <code>offline-engine.ts</code>, <code>live-data.tsx</code>, and the clickable Line
-          Health strip on <code>AlertsView.tsx</code>.
+          <code>offline-engine.ts</code>, <code>live-data.tsx</code>, and the clickable Line Health
+          strip on <code>AlertsView.tsx</code>.
         </li>
         <li>
-          <strong><code>T-42</code> (Compact schematic linear line-strip view on <code>/map</code>):</strong>
-          added pure <code>buildLineSchematics</code> (<code>apps/web/src/lib/line-schematic.ts</code>)
-          over build-time <code>MAP_LINE_STATION_ORDERS</code>, <code>LineSchematicStrip.tsx</code>,
-          and Strip / List / Focus toggles in <code>MapView.tsx</code> and
-          <code>page-state.ts</code>.
+          <strong
+            ><code>T-42</code> (Compact schematic linear line-strip view on
+            <code>/map</code>):</strong
+          >
+          added pure
+          <code>buildLineSchematics</code> (<code>apps/web/src/lib/line-schematic.ts</code>) over
+          build-time <code>MAP_LINE_STATION_ORDERS</code>, <code>LineSchematicStrip.tsx</code>, and
+          Strip / List / Focus toggles in <code>MapView.tsx</code> and <code>page-state.ts</code>.
         </li>
         <li>
           <strong>Doc-drift sweep:</strong> synced <code>docs/DESIGN.md</code>,
@@ -1256,8 +1292,8 @@
         <li>
           <strong><code>T-34</code> (Departure trailing gaps &amp; last-train cues):</strong> added
           pure <code>isLastTrain</code>, <code>computeDepartureCorridorCue</code>,
-          <code>computeDepartureCorridorCueWithIndex</code>, and <code>isLargeTrailingGap</code>
-          (<code>TRAILING_GAP_MIN_SEC = 900</code>,
+          <code>computeDepartureCorridorCueWithIndex</code>, and
+          <code>isLargeTrailingGap</code> (<code>TRAILING_GAP_MIN_SEC = 900</code>,
           <code>TRAILING_GAP_HEADWAY_MULTIPLIER = 1.5</code>) in
           <code>packages/bart-math/src/departures.ts</code> (including post-midnight
           <code>&gt; 86,400</code> s service continuity); populated <code>isLastTrain</code>,
@@ -1269,36 +1305,40 @@
           <code>DepartureBoard</code>.
         </li>
         <li>
-          <strong><code>T-35</code> (Timed transfer margins, risk cues &amp; Train Sync backup
-          times):</strong> added <code>getTransferInfo</code> / <code>TransferRuleInfo</code>
-          (<code>index-data.ts</code>), <code>buildTripTransfer</code> /
-          <code>annotateLegsLastTrain</code> / <code>TransferRisk</code>
-          (<code>planner.ts</code>), <code>transferMarginSec</code>,
-          <code>isCrossPlatform</code>, <code>isTimedTransfer</code>,
-          <code>incomingDelaySec</code>, and <code>risk</code> on <code>TripTransfer</code>,
-          <code>isLastTrain</code> on <code>TripLeg</code>, and
-          <code>nextBackupMeetTimeSec</code> on <code>SyncItinerary</code>
-          (<code>sync-plan.ts</code>, <code>sync-replan.ts</code>); surfaced
-          <code>Cross-platform · N min margin</code>, <code>Tight · 1 min</code>,
+          <strong
+            ><code>T-35</code> (Timed transfer margins, risk cues &amp; Train Sync backup
+            times):</strong
+          >
+          added <code>getTransferInfo</code> /
+          <code>TransferRuleInfo</code> (<code>index-data.ts</code>),
+          <code>buildTripTransfer</code> / <code>annotateLegsLastTrain</code> /
+          <code>TransferRisk</code> (<code>planner.ts</code>), <code>transferMarginSec</code>,
+          <code>isCrossPlatform</code>, <code>isTimedTransfer</code>, <code>incomingDelaySec</code>,
+          and <code>risk</code> on <code>TripTransfer</code>, <code>isLastTrain</code> on
+          <code>TripLeg</code>, and <code>nextBackupMeetTimeSec</code> on
+          <code>SyncItinerary</code> (<code>sync-plan.ts</code>, <code>sync-replan.ts</code>);
+          surfaced <code>Cross-platform · N min margin</code>, <code>Tight · 1 min</code>,
           <code>At risk — incoming train +Nm late</code>, <code>Last train tonight</code>, and
           <code>Next backup sync: &lt;time&gt;</code> via <code>formatTransferCue</code> on
           <code>ItineraryCard</code>, <code>MergeDiagram</code>, and <code>SyncRoomView</code>.
         </li>
         <li>
-          <strong><code>T-38</code> (Elevator-aware trip routing &amp; scoped outage
-          banners):</strong> added <code>avoidTransferStations</code> /
-          <code>avoidElevatorOutages</code> preference with graceful fallback to
-          <code>planTrip</code> (<code>planner.ts</code>), wired
-          <code>avoidElevatorOutages</code> through <code>POST /v1/trip</code>
-          (<code>v1-schemas.ts</code>, <code>transit.ts</code>), <code>api.ts</code>,
-          <code>page-state.ts</code>, and <code>PlanView</code> (<code>Avoid elevator
-          outages</code> toggle); fixed <code>offline-engine.ts</code>
-          (<code>planTripsOffline</code>) previously dropping <code>"elevator"</code> alerts
-          offline; and rendered deduplicated <code>Elevator out at &lt;Station&gt;</code> links
-          (<code>/alerts?station=&lt;id&gt;&amp;type=elevator</code>) on
-          <code>ItineraryCard</code>, <code>DeparturesView</code>, and
-          <code>StationDetailView</code> (via <code>hideElevatorBanner</code> on
-          <code>DepartureBoard</code>).
+          <strong
+            ><code>T-38</code> (Elevator-aware trip routing &amp; scoped outage banners):</strong
+          >
+          added <code>avoidTransferStations</code> / <code>avoidElevatorOutages</code> preference
+          with graceful fallback to <code>planTrip</code> (<code>planner.ts</code>), wired
+          <code>avoidElevatorOutages</code> through
+          <code>POST /v1/trip</code> (<code>v1-schemas.ts</code>, <code>transit.ts</code>),
+          <code>api.ts</code>, <code>page-state.ts</code>, and <code>PlanView</code> (<code
+            >Avoid elevator outages</code
+          >
+          toggle); fixed <code>offline-engine.ts</code> (<code>planTripsOffline</code>) previously
+          dropping <code>"elevator"</code> alerts offline; and rendered deduplicated
+          <code>Elevator out at &lt;Station&gt;</code> links
+          (<code>/alerts?station=&lt;id&gt;&amp;type=elevator</code>) on <code>ItineraryCard</code>,
+          <code>DeparturesView</code>, and <code>StationDetailView</code> (via
+          <code>hideElevatorBanner</code> on <code>DepartureBoard</code>).
         </li>
       </ul>
     </li>

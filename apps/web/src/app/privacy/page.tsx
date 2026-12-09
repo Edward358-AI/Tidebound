@@ -18,7 +18,9 @@ const SECTIONS: readonly LegalSection[] = [
     heading: "What stays on your device",
     body: (
       <>
-        <p>Tidebound remembers these in your browser&apos;s local storage, not on our server:</p>
+        <p>
+          Tidebound keeps these on your device (in browser storage and caches), not on our server:
+        </p>
         <ul>
           <li>
             Your theme (dark, light, or system), fare type, default stop alarm lead time, and
@@ -40,14 +42,15 @@ const SECTIONS: readonly LegalSection[] = [
           <li>
             Your active solo trip and personal ride logbook (covering both solo trips and locally
             saved past Train Sync rides, plus a small list of removed Sync receipt IDs so dismissed
-            rides aren&apos;t re-added). Active solo trips and your ride logbook stay strictly on
-            your device in local storage and are never tracked, logged, or sent to Tidebound&apos;s
-            servers
+            rides aren&apos;t re-added; saved Sync receipts omit rider names and keep only ride
+            counts alongside the room&apos;s receipt ID). Active solo trips and your ride logbook
+            stay strictly on your device in local storage and are never tracked, logged, or sent to
+            Tidebound&apos;s servers
           </li>
           <li>
             For any active Train Sync: your rider ID, an ephemeral rider token for host or check-in
-            actions, any check-ins queued while offline, and a temporary cached copy of the room for
-            the current visit
+            actions (pruned automatically within 6 hours if not cleared earlier), any check-ins
+            queued while offline, and a temporary cached copy of the room for the current visit
           </li>
           <li>
             Minor current-visit UI memory, such as whether the home map animation played and which
@@ -55,19 +58,21 @@ const SECTIONS: readonly LegalSection[] = [
           </li>
         </ul>
         <p>
-          You can clear all local data at any time from Settings (Reset local data, Clear logbook,
-          or Clear app cache) or by clearing your browser&apos;s site data for Tidebound. If you
-          export a settings backup code or ride logbook JSON file in Settings, it is generated
-          locally on your device—it never touches our server and excludes active sync tokens and
-          live alarms.
+          You can clear your saved local data at any time in Settings (using Reset local data, Clear
+          logbook, Clear cache, and Remove for the offline street map) or by clearing your
+          browser&apos;s site data for Tidebound (which also clears temporary session memory). If
+          you export a settings backup code or ride logbook JSON file in Settings, it is generated
+          locally on your device—it never touches our server, and backup codes exclude active sync
+          tokens and live alarms (logbook JSON contains only your ride receipts without rider
+          names).
         </p>
         <p>
           Tidebound also caches its pages, code, BART&apos;s schedule, the last live delays and
           alerts, and the server clock offset locally on your device so estimates keep working with
           no signal. If you download the offline street map in Settings, the map tiles (and any
-          in-progress download state so it can resume) stay in your browser&apos;s local storage
-          until you remove them in Settings or your browser evicts cached data. Nothing about you
-          leaves your device.
+          in-progress download state so it can resume) stay in your browser&apos;s offline
+          file/cache storage until you tap Remove in Settings or your browser evicts cached data.
+          Nothing about you leaves your device.
         </p>
       </>
     ),
@@ -83,30 +88,33 @@ const SECTIONS: readonly LegalSection[] = [
           which train to send updates for. It never sends your stop unless you enable background
           stop-alarm notifications. The server answers these requests without storing a history of
           them; to prevent abuse, it briefly holds IP request timestamps in memory only (never
-          written to disk) to rate-limit Train Sync and test-notification endpoints.
+          written to disk) to rate-limit Train Sync (HTTP and live socket) and push-notification
+          endpoints, and briefly holds push-endpoint timestamps in memory (up to 5 minutes) to
+          rate-limit test alerts.
         </p>
         <p>
           If you enable background alerts in Settings, your browser creates a random Web Push
-          endpoint through your browser maker&apos;s push service (Apple, Google, or Mozilla). While
-          a stop alarm (including optional 10-minute pre-boarding alerts and 1/2/5-minute exit stop
-          alarms for active solo trips) or Train Sync alert is active, our server keeps that push
-          endpoint, its encryption keys, your active notification category choices, and only the
-          anonymous alert parameters (trip ID, stop ID, alert kind, and lead time—or sync code)
-          temporarily (up to 4 hours) so it can wake your device or installed home-screen app when
-          your train or stop approaches or your sync changes—even across routine server restarts.
-          Registrations are automatically deleted as soon as the alarm fires, you cancel or end the
-          trip, you disable background alerts, or within 4 hours.
+          endpoint through your browser maker&apos;s push service (Apple, Google, Mozilla, or
+          Microsoft). While a stop alarm (including optional 10-minute pre-boarding alerts and
+          1/2/5-minute exit stop alarms for active solo trips) or Train Sync alert is active, our
+          server keeps that push endpoint, its encryption keys, your active notification category
+          choices, and only the anonymous transit alert details needed to send it (trip ID, line,
+          headsign, stop, platform, service date, alert kind, and lead time—or sync code, optional
+          rider ID, and alert categories) temporarily (up to 4 hours) so it can wake your device or
+          installed home-screen app when your train or stop approaches or your sync changes—even
+          across routine server restarts. Registrations are automatically deleted as soon as the
+          alarm fires, you cancel or end the trip, you disable background alerts, or within 4 hours.
         </p>
         <p>
           When you start or join a Train Sync, the server holds that sync temporarily so live
           updates and routine server restarts don&apos;t drop your ride. It keeps the sync&apos;s
-          six-character code, up to 4 riders&apos; starting stations and entered names (or
-          &quot;Rider 1&quot; through &quot;Rider 4&quot;), and a random ephemeral token per rider
-          so only you can send your check-ins or host actions. It also keeps the destination, the
-          meeting station and buffer time if chosen, lock status, the planned trip, and ephemeral
-          check-in details (such as boarded or arrived status, optional train car position, and
-          pending destination suggestions). Every sync is deleted automatically within 4 hours (and
-          sooner when idle or finished), with no accounts or long-term history.
+          six-character code, up to 4 riders&apos; starting stations and entered names (or numbered
+          labels like &quot;Rider 1&quot;), and a random ephemeral token per rider so only you can
+          send your check-ins or host actions. It also keeps the destination, the meeting station,
+          readiness timing, routing preference, and buffer time if chosen, lock status, the planned
+          trip, and ephemeral check-in details (such as boarded or arrived status, optional train
+          car position, and pending destination suggestions). Every sync is deleted automatically
+          within 4 hours (and sooner when idle or finished), with no accounts or long-term history.
         </p>
         <p>
           Anyone who has a sync&apos;s code can see its riders, stations, and plan. Share a code
