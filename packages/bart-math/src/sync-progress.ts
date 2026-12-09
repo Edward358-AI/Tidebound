@@ -1,9 +1,14 @@
 import type { StationId } from "@tidebound/bart-data";
 
-import { getActiveResolvedTrips, getTransitIndex, resolveTripSchedule } from "./index-data";
+import {
+  getActiveResolvedTrips,
+  getTransitIndex,
+  resolveTripSchedule,
+  type TransitIndex,
+} from "./index-data";
 import { planTrip, type TripLeg } from "./planner";
 import { deriveTrainPosition, deriveUpcomingStops } from "./positions";
-import { resolveDepartures, type EtdEstimate } from "./resolve";
+import { normalizeText, resolveDepartures, textMatches, type EtdEstimate } from "./resolve";
 import type { SyncItinerary, SyncRiderInput } from "./sync";
 import { toServiceClock } from "./time";
 import type { BartStaticData, RealtimeOverlay, ServiceClock } from "./types";
@@ -315,6 +320,68 @@ export function deriveMissedStopRecovery(
   };
 }
 
+function isEtdCompatibleWithLeg(
+  e: OriginEtdEntry,
+  leg: TripLeg,
+  index: TransitIndex,
+): boolean {
+  if (!e.lineId || e.lineId.toLowerCase() !== leg.lineId.toLowerCase()) {
+    return false;
+  }
+
+  const staticTrip = index.tripById.get(leg.tripId);
+  const route = index.routeById.get(leg.routeId);
+  const routeDest = normalizeText(route?.longName.split(" to ")[1] ?? "");
+  const destStationId = e.destinationStationId?.trim() || undefined;
+  const destName = e.destinationName?.trim() || undefined;
+
+  if (destStationId || destName) {
+    const downstreamStationIds: StationId[] = staticTrip
+      ? staticTrip.stopTimes
+          .slice(leg.originStopIndex + 1)
+          .map(([pi]) => index.platformByIndex[pi]?.stationId)
+          .filter((sid): sid is StationId => Boolean(sid))
+      : [leg.destinationStationId];
+    const terminusId =
+      downstreamStationIds[downstreamStationIds.length - 1] ?? leg.destinationStationId;
+    const terminusName = index.stationById.get(terminusId)?.name ?? "";
+
+    if (destStationId) {
+      if (downstreamStationIds.includes(destStationId)) {
+        return true;
+      }
+      const estDestName = normalizeText(index.stationById.get(destStationId)?.name ?? "");
+      const termNorm = normalizeText(terminusName);
+      return Boolean(
+        routeDest &&
+          estDestName &&
+          textMatches(estDestName, routeDest) &&
+          termNorm.split(" ").some((t) => t.length >= 4 && routeDest.includes(t)),
+      );
+    }
+
+    const queryNorm = normalizeText(destName!);
+    if (
+      textMatches(queryNorm, leg.headsign) ||
+      (staticTrip && textMatches(queryNorm, staticTrip.headsign)) ||
+      (routeDest && textMatches(queryNorm, `${terminusName} ${routeDest}`))
+    ) {
+      return true;
+    }
+    return downstreamStationIds.some((sid) =>
+      textMatches(queryNorm, index.stationById.get(sid)?.name ?? ""),
+    );
+  }
+
+  if (e.direction && route?.direction) {
+    return e.direction.toLowerCase() === route.direction.toLowerCase();
+  }
+
+  return Boolean(
+    e.platformCode && leg.originPlatformCode && e.platformCode === leg.originPlatformCode,
+  );
+}
+
 /**
  * Detect unconfirmed ("ghost") scheduled trips on realtime lines within 20 min of departure:
  * absent from `overlay.trips` AND absent from matching live ETD predictions at the origin.
@@ -346,10 +413,9 @@ export function isGhostUnconfirmedLeg(
     return false;
   }
   const hasMatchingEtd = etdAtOrigin.some((e) => {
-    const lineMatch = e.lineId === leg.lineId || e.platformCode === leg.originPlatformCode;
-    if (!lineMatch) return false;
     const predDepSec = clock.timeSec + e.minutes * 60;
-    return Math.abs(predDepSec - leg.departureSec) <= 360;
+    if (Math.abs(predDepSec - leg.departureSec) > 360) return false;
+    return isEtdCompatibleWithLeg(e, leg, index);
   });
   return !hasMatchingEtd;
 }

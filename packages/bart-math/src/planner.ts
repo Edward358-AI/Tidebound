@@ -8,6 +8,7 @@ import {
   getTransferTimeSec,
   getTransitIndex,
   resolveTripSchedule,
+  type ResolvedStop,
   type ResolvedTrip,
   type TransitIndex,
 } from "./index-data";
@@ -140,6 +141,56 @@ function collectTripsForStations(
   return touched;
 }
 
+const MIN_CLOSED_SKIPPED_STOPS = 2;
+
+/**
+ * First stop index walking from `anchor` in `direction` where a closed corridor of `>= 2`
+ * consecutive skipped stops begins (or `stops.length` / `-1` if no closed stretch exists).
+ */
+function findCorridorBound(
+  stops: readonly ResolvedStop[],
+  anchor: number,
+  direction: 1 | -1,
+): number {
+  let consecutiveSkipped = 0;
+  for (let k = anchor + direction; k >= 0 && k < stops.length; k += direction) {
+    if (stops[k]!.skipped) {
+      consecutiveSkipped++;
+      if (consecutiveSkipped >= MIN_CLOSED_SKIPPED_STOPS) {
+        return k;
+      }
+    } else {
+      consecutiveSkipped = 0;
+    }
+  }
+  return direction === 1 ? stops.length : -1;
+}
+
+/**
+ * True when `stops` strictly between `fromIndex` and `toIndex` contains a contiguous run of
+ * `>= 2` skipped stops (a closed corridor rather than a single-stop bypass).
+ */
+export function hasClosedSkippedStretch(
+  stops: readonly ResolvedStop[],
+  fromIndex: number,
+  toIndex: number,
+): boolean {
+  return findCorridorBound(stops, fromIndex, 1) < toIndex;
+}
+
+/** Count non-skipped stops strictly after `fromIndex` through `toIndex` inclusive. */
+function countLegStops(
+  stops: readonly ResolvedStop[],
+  fromIndex: number,
+  toIndex: number,
+): number {
+  let count = 0;
+  for (let k = fromIndex + 1; k <= toIndex; k++) {
+    if (!stops[k]?.skipped) count++;
+  }
+  return count;
+}
+
 /** Build a `TripLeg` between two stop indices on an already-resolved trip. */
 export function buildTripLeg(
   resolvedTrip: ResolvedTrip,
@@ -173,7 +224,7 @@ export function buildTripLeg(
     scheduledArrivalSec: toStop.scheduledArrivalSec,
     departureDelaySec: fromStop.departureDelaySec,
     arrivalDelaySec: toStop.arrivalDelaySec,
-    stopCount: destinationStopIndex - originStopIndex,
+    stopCount: countLegStops(resolvedTrip.stops, originStopIndex, destinationStopIndex),
     realtime: resolvedTrip.realtime,
   };
 }
@@ -463,7 +514,8 @@ export function findLatestDeparturePareto(
       if (stopJ.skipped || stopJ.stationId !== destination) continue;
       if (stopJ.arrivalSec > maxArrSec || stopJ.arrivalSec < minDepSec) continue;
 
-      for (let i = j - 1; i >= 0; i--) {
+      const minI = findCorridorBound(stops, j, -1);
+      for (let i = j - 1; i > minI; i--) {
         const stopI = stops[i]!;
         if (stopI.skipped || stopI.stationId === destination) continue;
         if (stopI.departureSec < minDepSec) break;
@@ -471,7 +523,7 @@ export function findLatestDeparturePareto(
 
         const key = `${stopI.platformStopId}|${rt.route.routeId}`;
         const existing = round0.get(key);
-        const legStopCount = j - i;
+        const legStopCount = countLegStops(stops, i, j);
         if (
           existing &&
           !isBetterReverseMetrics(stopI.departureSec, stopJ.arrivalSec, 0, legStopCount, existing)
@@ -557,14 +609,15 @@ export function findLatestDeparturePareto(
 
         const waitAdded = bestNext.departureSec - stopJ.arrivalSec;
         const totalWait = bestNext.totalWaitSec + waitAdded;
-        for (let i = j - 1; i >= 0; i--) {
+        const minI = findCorridorBound(stops, j, -1);
+        for (let i = j - 1; i > minI; i--) {
           const stopI = stops[i]!;
           if (stopI.skipped || stopI.stationId === stopJ.stationId) continue;
           if (stopI.departureSec < minDepSec) break;
           if (isLastRound && stopI.stationId !== origin) continue;
           if (hasVisitedReverse(bestNext, stopI.stationId)) continue;
 
-          const totalStopCount = bestNext.stopCount + (j - i);
+          const totalStopCount = bestNext.stopCount + countLegStops(stops, i, j);
           const key = `${stopI.platformStopId}|${rt.route.routeId}`;
           const existing = roundK.get(key);
           if (
@@ -651,13 +704,14 @@ export function findEarliestArrival(
       if (stopI.skipped || stopI.stationId !== origin || stopI.departureSec < minDepSec) {
         continue;
       }
-      for (let j = i + 1; j < stops.length; j++) {
+      const maxJ = findCorridorBound(stops, i, 1);
+      for (let j = i + 1; j < maxJ; j++) {
         const stopJ = stops[j]!;
         if (stopJ.skipped || stopJ.stationId === origin) continue;
         if (stopJ.arrivalSec > maxArrSec) break;
         if (maxTransfers === 0 && stopJ.stationId !== destination) continue;
 
-        const legStopCount = j - i;
+        const legStopCount = countLegStops(stops, i, j);
         const key = `${stopJ.platformStopId}|${rt.route.routeId}`;
         const existing = round0.get(key);
         if (
@@ -745,14 +799,15 @@ export function findEarliestArrival(
 
         const waitAdded = stopI.departureSec - bestPrev.arrivalSec;
         const totalWait = bestPrev.totalWaitSec + waitAdded;
-        for (let j = i + 1; j < stops.length; j++) {
+        const maxJ = findCorridorBound(stops, i, 1);
+        for (let j = i + 1; j < maxJ; j++) {
           const stopJ = stops[j]!;
           if (stopJ.skipped || stopJ.stationId === stopI.stationId) continue;
           if (stopJ.arrivalSec > maxArrSec) break;
           if (isLastRound && stopJ.stationId !== destination) continue;
           if (hasVisitedForward(bestPrev, stopJ.stationId)) continue;
 
-          const totalStopCount = bestPrev.stopCount + (j - i);
+          const totalStopCount = bestPrev.stopCount + countLegStops(stops, i, j);
           const key = `${stopJ.platformStopId}|${rt.route.routeId}`;
           const existing = roundK.get(key);
           if (
@@ -989,7 +1044,13 @@ export function reevaluateTripItinerary(
     if (resolved.canceled) return { itinerary: null, valid: false };
     const fromStop = resolved.stops[oldLeg.originStopIndex];
     const toStop = resolved.stops[oldLeg.destinationStopIndex];
-    if (!fromStop || !toStop || fromStop.skipped || toStop.skipped) {
+    if (
+      !fromStop ||
+      !toStop ||
+      fromStop.skipped ||
+      toStop.skipped ||
+      hasClosedSkippedStretch(resolved.stops, oldLeg.originStopIndex, oldLeg.destinationStopIndex)
+    ) {
       return { itinerary: null, valid: false };
     }
     newLegs.push(buildTripLeg(resolved, oldLeg.originStopIndex, oldLeg.destinationStopIndex));

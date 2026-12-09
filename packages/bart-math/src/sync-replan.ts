@@ -10,6 +10,7 @@ import {
   annotateLegsLastTrain,
   buildTripLeg,
   buildTripTransfer,
+  hasClosedSkippedStretch,
   type TripLeg,
   type TripTransfer,
 } from "./planner";
@@ -123,6 +124,20 @@ export function reResolveLeg(
       stationId: oldLeg.destinationStationId,
       tripId: oldLeg.tripId,
       message: `Stop ${oldLeg.destinationStationId} skipped on trip ${oldLeg.tripId}`,
+    });
+    return oldLeg;
+  }
+  if (hasClosedSkippedStretch(resolved.stops, oldLeg.originStopIndex, oldLeg.destinationStopIndex)) {
+    const firstSkipped = resolved.stops
+      .slice(oldLeg.originStopIndex + 1, oldLeg.destinationStopIndex)
+      .find((s) => s.skipped);
+    const closedStationId = firstSkipped?.stationId ?? oldLeg.destinationStationId;
+    reasons.push({
+      riderId,
+      kind: "STOP_SKIPPED",
+      stationId: closedStationId,
+      tripId: oldLeg.tripId,
+      message: `Closed corridor at ${closedStationId} on trip ${oldLeg.tripId}`,
     });
     return oldLeg;
   }

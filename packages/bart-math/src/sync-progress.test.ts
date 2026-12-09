@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { getTransitIndex, getTripDestinationName } from "./index-data";
+import { planTrip } from "./planner";
 import { planSync } from "./sync";
 import {
   buildLockedTripsForRiders,
@@ -1073,5 +1074,167 @@ describe("sync-progress state machine & recovery helpers", () => {
     expect(tick.next.progress).toBe("ARRIVAL_PROMPT");
     expect(tick.next.boardedTripId).toBe(directLeg.tripId);
     expect(tick.next.activeLegIndex).toBe(0);
+  });
+
+  it("isGhostUnconfirmedLeg rejects other lines on shared trunk platforms and opposite-direction same-line trains, while confirming legitimate platform swaps (Bug #3)", () => {
+    const liveOverlay = { trips: { "SOME-OTHER-TRIP": { tripId: "SOME-OTHER-TRIP", delaySec: 0 } } };
+
+    // 1. Shared-platform trunk (EMBR Plat 2): vanished Yellow northbound trip + green@+3m on Plat 2 -> ghost!
+    const embrToAntc = planTrip(staticData, EMPTY_OVERLAY, {
+      origin: "EMBR",
+      destination: "ROCK",
+      serviceDate,
+      timeSec: morningSec,
+      maxResults: 1,
+    });
+    expect(embrToAntc.length).toBeGreaterThan(0);
+    const yellowTrunkLeg = embrToAntc[0]!.legs[0]!;
+    expect(yellowTrunkLeg.lineId).toBe("yellow");
+
+    const nowClockTrunk = { serviceDate, timeSec: yellowTrunkLeg.departureSec - 180 }; // 3 min before departure
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: yellowTrunkLeg.originPlatformCode,
+            lineId: "green",
+            destinationStationId: "BERY",
+            destinationName: "Berryessa",
+            direction: "South",
+          },
+        ],
+        yellowTrunkLeg,
+        nowClockTrunk,
+        true,
+        true,
+      ),
+    ).toBe(true);
+
+    // 2. Opposite-direction same-line train within ±360s on single-line station (ROCK): ghost!
+    const rockToEmbr = planTrip(staticData, EMPTY_OVERLAY, {
+      origin: "ROCK",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: morningSec,
+      maxResults: 1,
+    });
+    expect(rockToEmbr.length).toBeGreaterThan(0);
+    const sbYellowLeg = rockToEmbr[0]!.legs[0]!;
+    expect(sbYellowLeg.lineId).toBe("yellow");
+    const oppositePlatform = sbYellowLeg.originPlatformCode === "1" ? "2" : "1";
+    const nowClockRock = { serviceDate, timeSec: sbYellowLeg.departureSec - 180 };
+
+    // 2a. Opposite-direction train on opposite platform with ANTC destination
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: oppositePlatform,
+            lineId: "yellow",
+            destinationStationId: "ANTC",
+            destinationName: "Antioch",
+            direction: "North",
+          },
+        ],
+        sbYellowLeg,
+        nowClockRock,
+        true,
+        true,
+      ),
+    ).toBe(true);
+
+    // 2b. Opposite-direction train even if single-tracking onto the leg's own platform
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: sbYellowLeg.originPlatformCode,
+            lineId: "yellow",
+            destinationStationId: "ANTC",
+            destinationName: "Antioch",
+            direction: "North",
+          },
+        ],
+        sbYellowLeg,
+        nowClockRock,
+        true,
+        true,
+      ),
+    ).toBe(true);
+
+    // 2c. Opposite-direction train with minimal metadata (lineId + wrong platformCode only)
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: oppositePlatform,
+            lineId: "yellow",
+          },
+        ],
+        sbYellowLeg,
+        nowClockRock,
+        true,
+        true,
+      ),
+    ).toBe(true);
+
+    // 3. Legitimate platform swap: same line + compatible direction/destination on swapped platform -> NOT ghost!
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: oppositePlatform,
+            lineId: "yellow",
+            destinationStationId: "SFIA",
+            destinationName: "SF Airport",
+            direction: "South",
+          },
+        ],
+        sbYellowLeg,
+        nowClockRock,
+        true,
+        true,
+      ),
+    ).toBe(false);
+
+    expect(
+      isGhostUnconfirmedLeg(
+        staticData,
+        liveOverlay,
+        [
+          {
+            minutes: 3,
+            isLeaving: false,
+            platformCode: oppositePlatform,
+            lineId: "yellow",
+            direction: "South",
+          },
+        ],
+        sbYellowLeg,
+        nowClockRock,
+        true,
+        true,
+      ),
+    ).toBe(false);
   });
 });

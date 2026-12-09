@@ -16,6 +16,7 @@ import {
   buildTripLeg,
   buildTripTransfer,
   findLatestDeparturePareto,
+  hasClosedSkippedStretch,
   planTrip,
   type TripItinerary,
   type TripLeg,
@@ -408,6 +409,14 @@ export function planSyncWithTransferCap(
         meetWaitSec: 0,
       };
     });
+
+    if (
+      drafts.some((d) =>
+        hasClosedSkippedStretch(rt.stops, d.sharedLeg.originStopIndex, d.sharedLeg.destinationStopIndex),
+      )
+    ) {
+      continue;
+    }
 
     consider(
       scoreAndFinalizeSync(
@@ -1067,6 +1076,28 @@ export function planSyncWithTransferCap(
     }
 
     if (!candidateValid) continue;
+    const hasBlockedLeg = riderDrafts.some((draft, rIdx) => {
+      if (
+        draft.sharedLeg &&
+        hasClosedSkippedStretch(
+          rt.stops,
+          draft.sharedLeg.originStopIndex,
+          draft.sharedLeg.destinationStopIndex,
+        )
+      ) {
+        return true;
+      }
+      const locked = lockedByRider[rIdx];
+      return Boolean(
+        locked &&
+          draft.legs.some(
+            (l) =>
+              l.tripId === locked.rt.trip.id &&
+              hasClosedSkippedStretch(locked.rt.stops, l.originStopIndex, l.destinationStopIndex),
+          ),
+      );
+    });
+    if (hasBlockedLeg) continue;
 
     consider(
       scoreAndFinalizeSync(
@@ -1213,6 +1244,15 @@ export function planSyncWithTransferCap(
           for (let i = 1; i < locked.stops.length; i++) {
             const exitStop = locked.stops[i]!;
             const lockedLeg = buildTripLeg(locked.rt, origStopIdx, exitStop.stopIndex);
+            if (
+              hasClosedSkippedStretch(
+                locked.rt.stops,
+                lockedLeg.originStopIndex,
+                lockedLeg.destinationStopIndex,
+              )
+            ) {
+              continue;
+            }
             if (exitStop.stationId === nexusId) {
               const directItin = assembleItinerary(
                 index,

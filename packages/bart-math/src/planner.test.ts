@@ -9,7 +9,7 @@ import {
   getRealBartStaticData,
   SYNTHETIC_WEEKDAY,
 } from "./test-fixtures";
-import { EMPTY_OVERLAY } from "./types";
+import { EMPTY_OVERLAY, type RealtimeOverlay } from "./types";
 
 describe("planTrip (synthetic fixtures)", () => {
   const data = createSyntheticData();
@@ -319,5 +319,136 @@ describe("planTrip (real BART dataset invariants)", () => {
     });
     expect(fallback).toHaveLength(1);
     expect(fallback[0]!.transfers[0]!.stationId).toBe("MCAR");
+  });
+
+  it("blocks legs crossing >= 2 consecutive skipped stops while allowing single-stop bypasses and unaffected adjacent stretches (Bug #2)", () => {
+    const idx = getTransitIndex(realData);
+    const searchTime = 9 * 3600;
+
+    // Build an overlay reproducing bay-fair-bus-bridge: skip BAYF and HAYW on every active trip that serves them.
+    const skipCorridorOverlay: RealtimeOverlay = { trips: {} };
+    for (const trip of realData.timetable.trips) {
+      const updates: Array<{ stopIndex: number; skipped: true }> = [];
+      for (let s = 0; s < trip.stopTimes.length; s++) {
+        const stId = idx.platformByIndex[trip.stopTimes[s]![0]]?.stationId;
+        if (stId === "BAYF" || stId === "HAYW") {
+          updates.push({ stopIndex: s, skipped: true });
+        }
+      }
+      if (updates.length > 0) {
+        skipCorridorOverlay.trips[trip.id] = {
+          tripId: trip.id,
+          serviceDate,
+          stopTimeUpdates: updates,
+        };
+      }
+    }
+
+    // 1. Crossing >= 2 consecutive skipped stops (BAYF + HAYW) is blocked in both departAt & arriveBy
+    const baselineFrmtEmbr = planTrip(realData, EMPTY_OVERLAY, {
+      origin: "FRMT",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: searchTime,
+      maxResults: 1,
+    });
+    expect(baselineFrmtEmbr.length).toBeGreaterThan(0);
+
+    expect(
+      planTrip(realData, skipCorridorOverlay, {
+        origin: "FRMT",
+        destination: "EMBR",
+        serviceDate,
+        timeSec: searchTime,
+        maxResults: 3,
+      }),
+    ).toEqual([]);
+
+    expect(
+      planTrip(realData, skipCorridorOverlay, {
+        origin: "FRMT",
+        destination: "EMBR",
+        serviceDate,
+        timeSec: searchTime + 5400,
+        mode: "arriveBy",
+        maxResults: 3,
+      }),
+    ).toEqual([]);
+
+    expect(
+      planTrip(realData, skipCorridorOverlay, {
+        origin: "DUBL",
+        destination: "BERY",
+        serviceDate,
+        timeSec: searchTime,
+        maxResults: 3,
+      }),
+    ).toEqual([]);
+
+    // Re-evaluating an existing itinerary across the closed stretch marks it invalid
+    const reeval = reevaluateTripItinerary(realData, skipCorridorOverlay, baselineFrmtEmbr[0]!);
+    expect(reeval.valid).toBe(false);
+
+    // 2. Adjacent/unaffected legs before or after the closed stretch still route normally
+    const southOfClosure = planTrip(realData, skipCorridorOverlay, {
+      origin: "FRMT",
+      destination: "SHAY",
+      serviceDate,
+      timeSec: searchTime,
+      maxResults: 2,
+    });
+    expect(southOfClosure.length).toBeGreaterThan(0);
+
+    const northOfClosure = planTrip(realData, skipCorridorOverlay, {
+      origin: "SANL",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: searchTime,
+      maxResults: 2,
+    });
+    expect(northOfClosure.length).toBeGreaterThan(0);
+
+    // 3. Single-station intermediate skip (only MCAR skipped on ROCK -> EMBR) is STILL allowed
+    const singleSkipOverlay: RealtimeOverlay = { trips: {} };
+    for (const trip of realData.timetable.trips) {
+      const mcarIdx = trip.stopTimes.findIndex(
+        ([pi]) => idx.platformByIndex[pi]?.stationId === "MCAR",
+      );
+      if (mcarIdx !== -1) {
+        singleSkipOverlay.trips[trip.id] = {
+          tripId: trip.id,
+          serviceDate,
+          stopTimeUpdates: [{ stopIndex: mcarIdx, skipped: true }],
+        };
+      }
+    }
+
+    const baselineRockEmbr = planTrip(realData, EMPTY_OVERLAY, {
+      origin: "ROCK",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: searchTime,
+      maxResults: 1,
+    });
+    const singleSkipDepart = planTrip(realData, singleSkipOverlay, {
+      origin: "ROCK",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: searchTime,
+      maxResults: 2,
+    });
+    const singleSkipArrive = planTrip(realData, singleSkipOverlay, {
+      origin: "ROCK",
+      destination: "EMBR",
+      serviceDate,
+      timeSec: searchTime + 3600,
+      mode: "arriveBy",
+      maxResults: 2,
+    });
+    expect(singleSkipDepart.length).toBeGreaterThan(0);
+    expect(singleSkipArrive.length).toBeGreaterThan(0);
+    expect(singleSkipDepart[0]!.legs[0]!.stopCount).toBe(
+      baselineRockEmbr[0]!.legs[0]!.stopCount - 1,
+    );
   });
 });

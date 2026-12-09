@@ -248,7 +248,9 @@ describe("NDJSON feed replay", () => {
                 platformCode: e.platformCode,
                 minutes: e.minutes,
                 isLeaving: e.isLeaving,
+                destinationStationId: e.destinationStationId,
                 destinationName: e.destinationName,
+                direction: e.direction,
               }));
               expect(
                 isGhostUnconfirmedLeg(

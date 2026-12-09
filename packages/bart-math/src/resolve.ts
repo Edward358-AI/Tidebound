@@ -81,7 +81,7 @@ interface CandidateMatch {
   cost: number;
 }
 
-function normalizeText(value: string): string {
+export function normalizeText(value: string): string {
   return value
     .toLowerCase()
     .replace(/[/\-_.,'()]+/g, " ")
@@ -89,7 +89,7 @@ function normalizeText(value: string): string {
     .trim();
 }
 
-function textMatches(queryNorm: string, targetRaw: string): boolean {
+export function textMatches(queryNorm: string, targetRaw: string): boolean {
   if (!queryNorm) return false;
   const targetNorm = normalizeText(targetRaw);
   if (!targetNorm) return false;
