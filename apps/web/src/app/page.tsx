@@ -6,7 +6,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { buildPageMetadata, getSiteUrl, serializeJsonLd } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
-  title: SITE_METADATA.defaultTitle,
+  title: SITE_METADATA.homeTitle,
   description: SITE_METADATA.defaultDescription,
   path: "/",
   absoluteTitle: true,

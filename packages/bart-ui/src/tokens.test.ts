@@ -104,6 +104,18 @@ describe("@tidebound/bart-ui tokens and copy", () => {
     expect(TYPE_SCALE.numericXl.weight).toBe(500);
     expect(TYPE_SCALE.numericL.weight).toBe(600);
     expect(TAGLINE).toBe("Ride smarter with Tidebound.");
-    expect(SITE_METADATA.defaultDescription).toBe(TAGLINE);
+  });
+
+  it("puts BART in search titles and descriptions", () => {
+    expect(SITE_METADATA.homeTitle).toBe("Tidebound: Live BART Map, Departures & Trip Planner");
+    expect(SITE_METADATA.defaultDescription).toBe(
+      "Unofficial BART app with a live train map, real-time departures, trip planner with fares, and Train Sync to catch the same train as a friend.",
+    );
+    expect(SITE_METADATA.stationTitle("Embarcadero")).toBe(
+      "Embarcadero BART Station: Live Departures & Timetable",
+    );
+    expect(SITE_METADATA.stationDescription("Embarcadero")).toBe(
+      "Live Embarcadero BART departures by platform, plus the full timetable.",
+    );
   });
 });

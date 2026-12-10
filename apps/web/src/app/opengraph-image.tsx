@@ -1,10 +1,11 @@
-import { SITE_METADATA } from "@tidebound/bart-ui";
+import { SITE_METADATA, TAGLINE } from "@tidebound/bart-ui";
 import { ImageResponse } from "next/og";
 
 import { railLines } from "@/lib/bart-static";
 import { OG_SIZE, OgFrame } from "@/lib/og-helpers";
 
-export const alt = `${SITE_METADATA.defaultTitle} — ${SITE_METADATA.defaultDescription}`;
+// The card keeps the short tagline; the long search description would crowd it.
+export const alt = `${SITE_METADATA.defaultTitle} — ${TAGLINE}`;
 export const size = OG_SIZE;
 export const contentType = "image/png";
 
@@ -12,7 +13,7 @@ export default function OpenGraphImage() {
   return new ImageResponse(
     <OgFrame
       headline={SITE_METADATA.defaultTitle}
-      subline={SITE_METADATA.defaultDescription}
+      subline={TAGLINE}
       rightVisual={
         <svg width="360" height="440" viewBox="0 0 360 440" fill="none">
           {railLines.map((line, i) => {

@@ -424,6 +424,16 @@ Next.js App Router, consuming `bart-math`, `bart-data`, and `bart-ui`.
 
 Newest first. Record new decisions here when they're made.
 
+**2026-12-09**
+
+- Search titles and descriptions now name BART (`packages/bart-ui/src/copy.ts`): the home page
+  title is `SITE_METADATA.homeTitle` ("Tidebound: Live BART Map, Departures & Trip Planner"),
+  `defaultDescription` is a full "Unofficial BART app with…" sentence, and each station page gets
+  "<Station> BART Station: Live Departures & Timetable" plus its own description
+  (`stationDescription(name)`) instead of one shared line. The home link-preview card keeps the
+  short `TAGLINE`. Done after adding the site to Google Search Console and Bing Webmaster Tools;
+  bart.gov no longer keeps a third-party app list, so there is no BART backlink to request.
+
 **2026-12-08**
 
 - Dropped `T-41` (curated best-car exit/elevator/transfer tips): BART has no official car-alignment feed, shorter 6/8-car consists center-berth dynamically, and escalators flip by commute peak, making station-wide tips too fragile to ground reliably; also fixed `?sync=` analytics query-param redaction and aligned `/privacy` & `/terms` copy with shipped storage, rate-limit, and Web Push details (`neon`).

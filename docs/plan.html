@@ -1143,6 +1143,19 @@
   </ul>
 
   <h2>12. Decision log</h2>
+  <div class="log-date">Dec 9, 2026</div>
+  <ul>
+    <li>
+      Search titles and descriptions now name BART (<code>packages/bart-ui/src/copy.ts</code>): the
+      home page title is <code>SITE_METADATA.homeTitle</code> ("Tidebound: Live BART Map, Departures
+      &amp; Trip Planner"), <code>defaultDescription</code> is a full "Unofficial BART app with…"
+      sentence, and each station page gets "&lt;Station&gt; BART Station: Live Departures &amp;
+      Timetable" plus its own description (<code>stationDescription(name)</code>) instead of one
+      shared line. The home link-preview card keeps the short <code>TAGLINE</code>. Done after
+      adding the site to Google Search Console and Bing Webmaster Tools; bart.gov no longer keeps a
+      third-party app list, so there is no BART backlink to request.
+    </li>
+  </ul>
   <div class="log-date">Dec 8, 2026</div>
   <ul>
     <li>

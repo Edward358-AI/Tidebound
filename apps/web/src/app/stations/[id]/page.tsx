@@ -27,7 +27,7 @@ export async function generateMetadata({
   }
   return buildPageMetadata({
     title: SITE_METADATA.stationTitle(station.name),
-    description: SITE_METADATA.stationDescription,
+    description: SITE_METADATA.stationDescription(station.name),
     path: `/stations/${station.id}`,
   });
 }

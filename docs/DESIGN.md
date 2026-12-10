@@ -409,7 +409,7 @@ disruptions immediately without squeezing tool sub-pages (`/sync`, `/plan`, `/de
 **Footer** (every page except Map).
 
 - Top hairline; text is `small` `--text-3`.
-- Row 1: `mark-mono` at 16px, the wordmark (`tidebound`), and the slogan `"Ride smarter with Tidebound."` in `small` `--text-2` (from `SITE_METADATA.defaultDescription` / shared `TAGLINE` constant).
+- Row 1: `mark-mono` at 16px, the wordmark (`tidebound`), and the slogan `"Ride smarter with Tidebound."` in `small` `--text-2` (from the shared `TAGLINE` constant).
 - Row 2: links to All stations, Privacy, Terms, Disclaimer (reopens the modal), and Source
   code, followed by the plain-text line "Schedules and live data from BART's public feeds."
 - Row 3: "Tidebound is an unofficial app, not affiliated with or endorsed by BART."

@@ -187,12 +187,16 @@ export const TAGLINE = "Ride smarter with Tidebound.";
 
 export const SITE_METADATA = {
   defaultTitle: "Tidebound",
-  defaultDescription: TAGLINE,
+  // Search titles/descriptions name BART: nobody searches "Tidebound" yet.
+  homeTitle: "Tidebound: Live BART Map, Departures & Trip Planner",
+  defaultDescription:
+    "Unofficial BART app with a live train map, real-time departures, trip planner with fares, and Train Sync to catch the same train as a friend.",
   syncTitle: "Join my Tidebound sync",
   syncDescription: (spacedCode: string) =>
     `Code ${spacedCode}. Pick your station and Tidebound puts everyone on the same train.`,
-  stationTitle: (stationName: string) => `${stationName} departures`,
-  stationDescription: "Live trains, platforms, and timetable.",
+  stationTitle: (stationName: string) => `${stationName} BART Station: Live Departures & Timetable`,
+  stationDescription: (stationName: string) =>
+    `Live ${stationName} BART departures by platform, plus the full timetable.`,
   planTitle: (originName: string, destinationName: string) => `${originName} to ${destinationName}`,
   planDescription: "Trip times and fares on BART.",
 } as const;

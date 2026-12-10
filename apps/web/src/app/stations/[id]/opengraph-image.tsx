@@ -1,4 +1,4 @@
-import { DARK_TOKENS, SITE_METADATA } from "@tidebound/bart-ui";
+import { DARK_TOKENS, SITE_METADATA, TAGLINE } from "@tidebound/bart-ui";
 import { ImageResponse } from "next/og";
 
 import { lineById, stationById } from "@/lib/bart-static";
@@ -24,7 +24,7 @@ export default async function StationOpenGraphImage({
   return new ImageResponse(
     <OgFrame
       headline={title}
-      subline={SITE_METADATA.stationDescription}
+      subline={station ? SITE_METADATA.stationDescription(station.name) : TAGLINE}
       rightVisual={
         <div
           style={{
