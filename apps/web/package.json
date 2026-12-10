@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Tidebound Next.js App Router web portal (UI design layer)",
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
   "scripts": {
     "generate:network": "node scripts/generate-network.mjs",
@@ -35,7 +35,7 @@
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
     "@tidebound/bart-config": "workspace:*",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.0.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "eslint": "^9.9.0",

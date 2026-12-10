@@ -625,7 +625,7 @@
   </ul>
 
   <h2>4. Architecture</h2>
-  <pre><code>/ (Tidebound)                  Turborepo + pnpm workspaces, TypeScript strict, Node 24
+  <pre><code>/ (Tidebound)                  Turborepo + pnpm workspaces, TypeScript strict, Node 26
 ├── .github/workflows/ci.yml       pnpm install → turbo lint typecheck test build
 ├── docs/                          PLAN.md, plan.html (this page), DESIGN.md, OFFLINE.md, design/, archive/
 ├── apps/
@@ -1145,6 +1145,14 @@
   <h2>12. Decision log</h2>
   <div class="log-date">Dec 9, 2026</div>
   <ul>
+    <li>
+      Moved from Node 24 to Node 26 LTS everywhere (root and <code>apps/web</code>
+      <code>engines</code>, CI and the schedule-refresh job, <code>@types/node</code>, the backend's
+      tsup target). Node 24 went to maintenance-only on 2026-10-20 and Node 26 became Active LTS on
+      2026-10-28 (supported to 2029-04-30). Vercel and Northflank's Heroku buildpack both read
+      <code>engines</code>, and both ship 26.x. Done overnight, when BART isn't running, so the
+      backend restart ends no live syncs.
+    </li>
     <li>
       Search titles and descriptions now name BART (<code>packages/bart-ui/src/copy.ts</code>): the
       home page title is <code>SITE_METADATA.homeTitle</code> ("Tidebound: Live BART Map, Departures

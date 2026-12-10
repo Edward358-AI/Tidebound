@@ -14,5 +14,8 @@ export default defineConfig({
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // Node 25+ adds its own global localStorage (undefined without --localstorage-file),
+    // which hides jsdom's in the test workers.
+    poolOptions: { forks: { execArgv: ["--no-webstorage"] } },
   },
 });

@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@tidebound/bart-config": "workspace:*",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.0.0",
     "eslint": "^9.9.0",
     "fflate": "^0.8.2",
     "gtfs-realtime-bindings": "^3.0.0",

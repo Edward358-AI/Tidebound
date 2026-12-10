@@ -174,7 +174,7 @@ pnpm --filter @tidebound/bart-data calibrate-profiles [-- --traces path/to/trace
 
 ## Environment gotchas
 
-- The dev machine runs **Windows 10 + PowerShell**, Node 24, and pnpm 10. Git warns that CRLF
+- The dev machine runs **Windows 10 + PowerShell**, Node 26, and pnpm 10. Git warns that CRLF
   will replace LF; that's harmless.
 - If `turbo` fails on Windows with `Unable to find package manager binary` due to a malformed
   system `PATH` entry ahead of npm's global bin, prepend `$env:APPDATA\npm` first:

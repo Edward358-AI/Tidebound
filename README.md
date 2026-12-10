@@ -37,7 +37,7 @@ clients share a single implementation.
 
 ## Prerequisites
 
-- Node.js 24+
+- Node.js 26+
 - pnpm 10 (`corepack enable` or `npm install -g pnpm`)
 
 No database, Redis, or Docker is needed. The backend runs as a single process.

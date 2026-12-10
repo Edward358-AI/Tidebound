@@ -1,6 +1,6 @@
 # @tidebound/backend
 
-Single-process Node 24 API and realtime fan-out server (Express 5 + `socket.io` + Zod + `gtfs-realtime-bindings`), consuming `@tidebound/bart-data` and `@tidebound/bart-math`. There is no database, Redis, or Docker: snapshots live in memory, active Train Sync sessions (35m solo `WAITING`, up to 4h once 2+ riders join, 25m post-`COMPLETED`, with idle auto-pause, 0-observer skip, and capacity eviction of oldest solo/finished rooms) and Web Push registrations live in memory (and optionally checkpoint atomically as JSON files under `STATE_DIR`), and raw BART feed payloads are appended as daily NDJSON logs before decoding.
+Single-process Node 26 API and realtime fan-out server (Express 5 + `socket.io` + Zod + `gtfs-realtime-bindings`), consuming `@tidebound/bart-data` and `@tidebound/bart-math`. There is no database, Redis, or Docker: snapshots live in memory, active Train Sync sessions (35m solo `WAITING`, up to 4h once 2+ riders join, 25m post-`COMPLETED`, with idle auto-pause, 0-observer skip, and capacity eviction of oldest solo/finished rooms) and Web Push registrations live in memory (and optionally checkpoint atomically as JSON files under `STATE_DIR`), and raw BART feed payloads are appended as daily NDJSON logs before decoding.
 
 ## Commands
 
@@ -39,7 +39,7 @@ memory. Settings that matter:
 - The buildpack runs the root `heroku-build` script instead of `build`, so it builds only the
   backend. The web app can't build there: the buildpack keeps packages outside `/workspace`,
   and Turbopack won't read them. Vercel builds the web app.
-- Root `engines.node` is `24.x`, so the buildpack installs the Node we develop on.
+- Root `engines.node` is `26.x`, so the buildpack installs the Node we develop on.
 - Start command (custom command, launcher process): `node apps/backend/dist/index.js`. Port
   `4000`, HTTP, public; health check `/health`.
 - Runtime variables: `BART_API_KEY` (the maintainer's key), `CORS_ORIGIN` (the web origin),
@@ -160,4 +160,4 @@ In-memory sliding-window limiters (zero PII persisted; return `429 { error, retr
 - [`parseLegacyEtdJson`](src/poller/parsers.ts) normalizes BART's legacy `"BEIGE"` OAK connector color to `"grey"` to match GTFS route IDs.
 - [`parsePlannedAdvisoriesRss`](src/poller/parsers.ts) reads bart.gov's planned service, elevator, and escalator RSS feeds, polled every 15 minutes (`PLANNED_POLL_MS`) outside the slow cycle's backoff. BART's items repeat, linger for months, and have cut-off, double-escaped descriptions with no structured dates, so it keeps only the title, the `https://www.bart.gov/` link, and the posting date, drops repeats, and drops items posted over 45 days ago.
 - [`parseLegacyElevatorsJson`](src/poller/parsers.ts) drops benign status banners (such as `"Attention passengers: All elevators are in service."`) when no station code or name is matched.
-- [`src/poller/parsers.ts`](src/poller/parsers.ts) loads `gtfs-realtime-bindings` via `createRequire` so the `tsup` ESM bundle runs cleanly under Node 24.
+- [`src/poller/parsers.ts`](src/poller/parsers.ts) loads `gtfs-realtime-bindings` via `createRequire` so the `tsup` ESM bundle runs cleanly under Node 26.
