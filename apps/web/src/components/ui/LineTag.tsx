@@ -12,9 +12,9 @@ export interface LineTagProps {
 
 export function LineTag({ lineId, variant = "full", className = "" }: LineTagProps) {
   const line = lineById.get(lineId);
-  const isBus = line?.kind === "bus" || !line;
-  const label = isBus ? "Bus bridge" : line.name;
-  const color = isBus ? "var(--text-2)" : getLineCssColor(line.id, line.color);
+  const isBus = line?.kind === "bus";
+  const label = isBus ? "Bus bridge" : (line?.name ?? "Special");
+  const color = line && !isBus ? getLineCssColor(line.id, line.color) : "var(--text-2)";
 
   if (variant === "edge") {
     return (

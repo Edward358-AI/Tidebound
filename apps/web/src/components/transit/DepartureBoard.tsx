@@ -198,7 +198,7 @@ export function DepartureBoard({
                             ? secLeft <= 30
                             : dep.minutes === 0;
                         const delayText = formatDelay(dep.delaySec);
-                        const lineName = lineById.get(dep.lineId)?.name ?? dep.lineId;
+                        const lineName = lineById.get(dep.lineId)?.name ?? "Special";
                         const minsText = dep.estimated ? `~${minsLeft}` : String(minsLeft);
                         const trailingGapMin =
                           !dep.isLastTrain &&

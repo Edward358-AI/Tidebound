@@ -229,10 +229,39 @@ describe("DepartureBoard stale GTFS-RT vs live ETD countdown", () => {
     expect(screen.getByText("Last train tonight")).toBeTruthy();
     expect(screen.queryByText("Next after: +10m")).toBeNull();
     expect(
-      screen.getByLabelText("SF Airport Yellow train in 5 minutes, platform 1, next train 20 minutes after"),
+      screen.getByLabelText(
+        "SF Airport Yellow train in 5 minutes, platform 1, next train 20 minutes after",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByLabelText("Millbrae Yellow train in 25 minutes, platform 1, last train tonight"),
     ).toBeTruthy();
+  });
+
+  it("labels dynamic 'white' rail trains cleanly on DepartureBoard without calling them Bus bridge", () => {
+    const rows: EnrichedDeparture[] = [
+      {
+        id: "dep-787191710",
+        tripId: "787191710",
+        lineId: "white",
+        destinationStationId: "COLM",
+        destinationName: "Colma",
+        platformCode: "1",
+        direction: "North",
+        minutes: 4,
+        isLeaving: false,
+        length: 9,
+        delaySec: 0,
+        departureSec: nowServiceSec + 240,
+        realtime: true,
+        fromSchedule: false,
+      },
+    ];
+
+    render(<DepartureBoard stationId="SBRN" departures={rows} />);
+
+    expect(screen.getByLabelText("Colma Special train in 4 minutes, platform 1")).toBeTruthy();
+    expect(screen.getByLabelText("Special line")).toBeTruthy();
+    expect(screen.queryByLabelText("Bus bridge line")).toBeNull();
   });
 });
