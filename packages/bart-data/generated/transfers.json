@@ -400,11 +400,27 @@
     "toRouteId": "1"
   },
   {
+    "fromStopId": "Y10-1",
+    "toStopId": "Y10-2",
+    "transferType": 2,
+    "minTransferTimeSec": 0,
+    "fromRouteId": "1",
+    "toRouteId": "7"
+  },
+  {
     "fromStopId": "Y10-2",
     "toStopId": "Y10-1",
     "transferType": 2,
     "minTransferTimeSec": 0,
     "fromRouteId": "2",
+    "toRouteId": "2"
+  },
+  {
+    "fromStopId": "Y10-2",
+    "toStopId": "Y10-1",
+    "transferType": 2,
+    "minTransferTimeSec": 0,
+    "fromRouteId": "8",
     "toRouteId": "2"
   }
 ]

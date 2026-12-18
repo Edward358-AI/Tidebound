@@ -6,20 +6,20 @@
   "feedEndDate": "20260830",
   "calendarStartDate": "20260810",
   "calendarEndDate": "20270110",
-  "fetchedAt": "2026-12-03T16:19:51.399Z",
+  "fetchedAt": "2026-12-18T16:26:37.287Z",
   "sourceUrl": "https://www.bart.gov/dev/schedules/google_transit.zip",
-  "sourceFile": "google_transit_20260810-20270108_v04.zip",
-  "zipSha256": "4615d50a164acc8e6e99fee42b74ffd9663e9db40aa9cdb7c556d62a9beefd05",
+  "sourceFile": "google_transit_20260810-20270108_v05.zip",
+  "zipSha256": "5b656bc5044e1dfed48eaa1badac6bb0bb2ab62521747377c7dcce2339682202",
   "counts": {
     "stations": 50,
     "platforms": 109,
     "entrances": 132,
     "lines": 8,
-    "services": 14,
-    "trips": 6644,
-    "stopTimes": 81020,
+    "services": 15,
+    "trips": 7301,
+    "stopTimes": 95388,
     "shapePoints": 27893,
     "fareOdPairs": 2500,
-    "transfers": 52
+    "transfers": 54
   }
 }
