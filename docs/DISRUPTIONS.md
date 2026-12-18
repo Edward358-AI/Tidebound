@@ -53,13 +53,13 @@ used only to label a mark and to link to the full notice.
 
 ## 3. What riders see
 
-| Mark          | Look                                                                                                                                                                                            | Shows when                                              |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| No service    | The stretch fades to a dashed ghost of the line: the line's color, dashed, at about 35% opacity, with the solid line hidden under it.                                                           | A closure (§4.3)                                        |
-| Delayed       | A soft `--signal-attention` glow under the stretch. The line itself stays solid.                                                                                                                | A delayed stretch or a held train (§4.3)                |
-| Label chip    | A small `--surface-2` chip with a `--border-strong` outline beside the stretch, one per disruption.                                                                                             | With every stretch mark                                 |
+| Mark          | Look                                                                                                                                                                                                                                                       | Shows when                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| No service    | The stretch fades to a dashed ghost of the line: the line's color, dashed, at about 35% opacity, with the solid line hidden under it.                                                                                                                      | A closure (§4.3)                                               |
+| Delayed       | A soft `--signal-attention` glow under the stretch. The line itself stays solid.                                                                                                                                                                           | A delayed stretch or a held train (§4.3)                       |
+| Label chip    | A small `--surface-2` chip with a `--border-strong` outline beside the stretch, one per disruption.                                                                                                                                                        | With every stretch mark                                        |
 | Minutes badge | A "+12" pill beside a train's arrow: `--surface-2` fill, `--signal-attention` outline and text. It moves with the train. Held trains (`T-32`) show `"Held (+Nm)"` with `--signal-critical` outline, text, and tier-3 ring and sort ahead of moving delays. | Any live-tracked train 3+ min late, or held ≥4 min (`heldSec`) |
-| Elevator out  | A 14 px badge on the station circle's top-right corner: `--surface-2` circle, 1 px `--text-1` ring, elevator up/down arrows, and a line from its top-right to its bottom-left like a "no" sign. | A station with an elevator alert (`source: "elevator"`) |
+| Elevator out  | A 14 px badge on the station circle's top-right corner: `--surface-2` circle, 1 px `--text-1` ring, elevator up/down arrows, and a line from its top-right to its bottom-left like a "no" sign.                                                            | A station with an elevator alert (`source: "elevator"`)        |
 
 Light theme uses the same tokens, so the glow and badge text become `#6e56cf`.
 
@@ -210,6 +210,7 @@ function annotateHeldTrains(
   heldByTrip: ReadonlyMap<string, HeldTrainInfo> | undefined,
 ): TrainPosition[];
 ```
+
 `TrainPosition` also carries optional `heldSec` and `heldSinceMs` when `deriveHeldTrains` flags a train.
 
 **Station order.** The rules need each line's stations in order. For each line and direction,
@@ -305,19 +306,19 @@ is caught.
 
 Everything that keeps a bad input from drawing a bad mark, in one place:
 
-| Bad input                                          | What happens                                                             |
-| -------------------------------------------------- | ------------------------------------------------------------------------ |
-| Stale or missing trip updates                      | Live rules don't run. The last live marks stay up to 2 min, then clear.  |
+| Bad input                                          | What happens                                                                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Stale or missing trip updates                      | Live rules don't run. The last live marks stay up to 2 min, then clear.                                           |
 | One train with a strange delay                     | Needs 2 late trains in a row, or a held train whose ETA slips ≥4 min over ≥3 min inside the 15-min window (T-32). |
-| Delay over 3 hours or earlier than −10 min         | Treated as feed noise: ignored by the rules, and no badge on that train. |
-| Lines with no live data (the OAK connector), buses | Left out of the live rules. Trains on them get no badge.                 |
-| Stops the feed couldn't match to our data          | Already `realtime: false` per train, so left out.                        |
-| Holiday timetables                                 | The holiday check (§4.3).                                                |
-| A delay hovering near the threshold                | Start at 5 min, keep at 3 min, and the 2-update rule before clearing.    |
-| Alert text that doesn't match                      | The mark still shows, and the chip links to Alerts in general.           |
-| The disruption math throws                         | The last good result is kept, and trains are served as usual.            |
-| An unknown station or line id reaches the web app  | That disruption is skipped. The rest still draw.                         |
-| An older backend with no `disruptions` field       | The web app treats it as an empty list.                                  |
+| Delay over 3 hours or earlier than −10 min         | Treated as feed noise: ignored by the rules, and no badge on that train.                                          |
+| Lines with no live data (the OAK connector), buses | Left out of the live rules. Trains on them get no badge.                                                          |
+| Stops the feed couldn't match to our data          | Already `realtime: false` per train, so left out.                                                                 |
+| Holiday timetables                                 | The holiday check (§4.3).                                                                                         |
+| A delay hovering near the threshold                | Start at 5 min, keep at 3 min, and the 2-update rule before clearing.                                             |
+| Alert text that doesn't match                      | The mark still shows, and the chip links to Alerts in general.                                                    |
+| The disruption math throws                         | The last good result is kept, and trains are served as usual.                                                     |
+| An unknown station or line id reaches the web app  | That disruption is skipped. The rest still draw.                                                                  |
+| An older backend with no `disruptions` field       | The web app treats it as an empty list.                                                                           |
 
 ### 4.6 Matching alerts (labels only)
 
@@ -331,7 +332,10 @@ Every name comes from `bart-data`:
   terminal has that name.
 - **Kind words:** delay words ("delay", "minute delay", "held", "single tracking",
   "share/sharing one track", "reduced service") fit `delayed`. Closure words ("no service",
-  "closed", "shut down", "bus bridge", "will not run", "not running") fit `no-service`.
+  "no <line> line service", "no rail/BART/train service", "closed", "shut down", "bus bridge",
+  "suspended", "will not run", "not running") fit `no-service`, and closure line/station matching
+  scopes to the closure sentence(s) whenever they name a line, station, or systemwide (ignoring
+  detour sentences on other lines; falling back to the full alert text only if they name none).
   "Systemwide" fits every line (when an alert mentions both reduced-service delays and specific
   line closures, "Systemwide" only applies to the kind whose sentence contains it).
 

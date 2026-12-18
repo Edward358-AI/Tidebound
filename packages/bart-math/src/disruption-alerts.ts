@@ -6,8 +6,10 @@ import type { BartStaticData } from "./types";
 const DELAY_WORDS =
   /\b(delays?|delayed|held|holding|single[- ]tracking|shar(?:e|ing) (?:one|a single) track|reduced service|service (?:is )?reduced)\b/;
 const CLOSURE_WORDS =
-  /\b(no (train )?service|no trains|closed|closure|shut down|bus bridge|suspended|will not run|won['’]t run|not running)\b/;
+  /\b(no (?:(?:train|rail|bart) |(?:[a-z0-9'/-]+ ){1,2}line )?service|no trains|closed|closure|shut down|bus bridge|suspended|will not run|won['’]t run|not running)\b/;
 const SYSTEMWIDE = /\bsystem[- ]?wide\b/;
+/** Split sentences without breaking on abbreviations like "16th St. Mission". */
+const SENTENCE_SPLIT = /(?<!\b(?:st|ave|blvd|mt|ft|dr))[.!?]+/;
 /** "in the SFO and Daly City directions", "toward Antioch". */
 const DIRECTION_PHRASES = /\bin the (.+?) directions?\b|\btowards? (.+?)(?= due to|[.;,]|$)/g;
 
@@ -74,6 +76,7 @@ export function matchDisruptionAlerts(
   disruptions: readonly Disruption[],
   alerts: readonly DisruptionAlertText[],
 ): Disruption[] {
+  if (disruptions.length === 0) return [];
   const names = getNames(data);
   const alertIds = new Map<Disruption, string[]>(disruptions.map((d) => [d, []]));
 
@@ -82,52 +85,77 @@ export function matchDisruptionAlerts(
     const text = `${alert.header} ${alert.description}`.toLowerCase();
     const hasDelay = DELAY_WORDS.test(text);
     const hasClosure = CLOSURE_WORDS.test(text);
-    const fits = (d: Disruption) => (d.kind === "delayed" ? hasDelay : hasClosure);
+    if (!hasDelay && !hasClosure) continue;
+
+    const sentences = text.split(SENTENCE_SPLIT);
     const systemwide = SYSTEMWIDE.test(text);
-    const sentences = hasDelay && hasClosure && systemwide ? text.split(/[.!?]+/) : null;
     const isSystemwideFor = (kind: Disruption["kind"]): boolean => {
       if (!systemwide) return false;
-      if (!sentences) return true;
+      if (!(hasDelay && hasClosure)) return true;
       const kindWords = kind === "delayed" ? DELAY_WORDS : CLOSURE_WORDS;
       return sentences.some((s) => SYSTEMWIDE.test(s) && kindWords.test(s));
     };
-    const directionText = [...text.matchAll(DIRECTION_PHRASES)]
-      .map((m) => m[1] ?? m[2] ?? "")
-      .join(" | ");
 
-    // Stations the alert names, leaving out names used for a line or a direction.
-    let stationText = text.replace(DIRECTION_PHRASES, " ");
-    for (const line of names.lines.values()) {
-      for (const n of line.all) stationText = stationText.replace(phrase(`${n} line`, "g"), "$1");
-    }
-    const named = new Set(
-      names.stations
-        .filter(([, ns]) => ns.some((n) => phrase(n).test(stationText)))
-        .map(([id]) => id),
-    );
+    const extractScope = (scopeText: string) => {
+      const directionText = [...scopeText.matchAll(DIRECTION_PHRASES)]
+        .map((m) => m[1] ?? m[2] ?? "")
+        .join(" | ");
+      // Stations the scope names, leaving out names used for a line or a direction.
+      let stationText = scopeText.replace(DIRECTION_PHRASES, " ");
+      for (const line of names.lines.values()) {
+        for (const n of line.all) stationText = stationText.replace(phrase(`${n} line`, "g"), "$1");
+      }
+      const named = new Set(
+        names.stations
+          .filter(([, ns]) => ns.some((n) => phrase(n).test(stationText)))
+          .map(([id]) => id),
+      );
+      return { text: scopeText, directionText, named };
+    };
 
-    const namesLine = (d: Disruption) => {
+    let cachedFullScope: ReturnType<typeof extractScope> | null = null;
+    const getFullScope = () => (cachedFullScope ??= extractScope(text));
+
+    const getClosureScope = () => {
+      const closureText = sentences.filter((s) => CLOSURE_WORDS.test(s)).join(". ");
+      const scoped = extractScope(closureText);
+      const hasScopedLine = [...names.lines.values()].some((l) =>
+        l.all.some((n) => phrase(n).test(scoped.text)),
+      );
+      return hasScopedLine || scoped.named.size > 0 || isSystemwideFor("no-service")
+        ? scoped
+        : getFullScope();
+    };
+
+    const namesLine = (d: Disruption, scope: ReturnType<typeof extractScope>) => {
       const line = names.lines.get(d.lineId);
       if (!line) return false;
-      if (!isSystemwideFor(d.kind) && !line.all.some((n) => phrase(n).test(text))) return false;
+      if (!isSystemwideFor(d.kind) && !line.all.some((n) => phrase(n).test(scope.text))) {
+        return false;
+      }
       // If the alert gives directions for this line, the disruption's direction must be one.
-      const given = line.all.filter((n) => phrase(n).test(directionText));
+      const given = line.all.filter((n) => phrase(n).test(scope.directionText));
       if (given.length === 0 || d.directionId === null) return true;
       return line.toward[d.directionId].some((n) => given.includes(n));
     };
 
-    const candidates = disruptions.filter((d) => fits(d) && namesLine(d));
-    let chosen: Disruption[];
-    if (candidates.length > 0) {
-      // Prefer the stretches that include the stations the alert names.
-      const narrowed = candidates.filter((d) => d.stationIds.some((s) => named.has(s)));
-      chosen = narrowed.length > 0 ? narrowed : candidates;
-    } else {
+    const matchKind = (kind: Disruption["kind"], scope: ReturnType<typeof extractScope>) => {
+      const candidates = disruptions.filter((d) => d.kind === kind && namesLine(d, scope));
+      if (candidates.length > 0) {
+        // Prefer the stretches that include the stations the alert names.
+        const narrowed = candidates.filter((d) => d.stationIds.some((s) => scope.named.has(s)));
+        return narrowed.length > 0 ? narrowed : candidates;
+      }
       // No line named: two of the stretch's stations are enough.
-      chosen = disruptions.filter(
-        (d) => fits(d) && d.stationIds.filter((s) => named.has(s)).length >= 2,
+      return disruptions.filter(
+        (d) => d.kind === kind && d.stationIds.filter((s) => scope.named.has(s)).length >= 2,
       );
-    }
+    };
+
+    const chosen: Disruption[] = [
+      ...(hasDelay ? matchKind("delayed", getFullScope()) : []),
+      ...(hasClosure ? matchKind("no-service", getClosureScope()) : []),
+    ];
     for (const d of chosen) alertIds.get(d)!.push(alert.id);
   }
 

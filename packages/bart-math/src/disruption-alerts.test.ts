@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { matchDisruptionAlerts } from "./disruption-alerts";
 import type { Disruption } from "./disruptions";
-import { createSyntheticData } from "./test-fixtures";
+import { createSyntheticData, getRealBartStaticData } from "./test-fixtures";
 
 // Sentences written for these tests in the style of BART's alerts, using the synthetic network.
 const data = createSyntheticData();
@@ -217,5 +217,131 @@ describe("matchDisruptionAlerts", () => {
     expect(ds.find((d) => d.id === "delayed-orange")!.alertIds).toEqual([]);
     expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
     expect(ds.find((d) => d.id === "delayed-yellow")!.alertIds).toEqual(["a-delayed"]);
+  });
+
+  it("matches 'no Red Line service' without bleeding onto concurrent closures via detour sentences", () => {
+    const realData = getRealBartStaticData();
+    const ds = matchDisruptionAlerts(
+      realData,
+      [
+        mark({
+          id: "closed-red",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "red",
+          directionId: null,
+          stationIds: ["RICH", "MCAR", "EMBR", "SFIA", "MLBR"],
+        }),
+        mark({
+          id: "closed-green",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "green",
+          directionId: null,
+          stationIds: ["BERY", "BAYF", "DALY"],
+        }),
+        mark({
+          id: "closed-orange",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["RICH", "MCAR", "BERY"],
+        }),
+        mark({
+          id: "closed-yellow",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "yellow",
+          directionId: null,
+          stationIds: ["ANTC", "MCAR", "EMBR", "SFIA"],
+        }),
+      ],
+      [
+        alert(
+          "a1",
+          "There is currently no Red Line service. For Millbrae take the shuttle train between SFO and Millbrae and transfer to/from the Yellow line (Antioch-SFO). Millbrae riders from Richmond take the Orange/Berryessa train and transfer at MacArthur to the Yellow/SFO train.",
+        ),
+      ],
+    );
+
+    expect(ds.find((d) => d.id === "closed-red")!.alertIds).toEqual(["a1"]);
+    expect(ds.find((d) => d.id === "closed-green")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
+  });
+
+  it("matches 'no <Line> Line service', 'no BART service', and 'no rail service' as closures, while ignoring 'no elevator service'", () => {
+    const realData = getRealBartStaticData();
+    const ds = matchDisruptionAlerts(
+      realData,
+      [
+        mark({
+          id: "closed-green",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "green",
+          directionId: null,
+          stationIds: ["BERY", "BAYF", "DALY"],
+        }),
+        mark({
+          id: "closed-blue",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "blue",
+          directionId: null,
+          stationIds: ["BAYF", "CAST", "WDUB", "DUBL"],
+        }),
+        mark({
+          id: "closed-orange",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["RICH", "MCAR", "BERY"],
+        }),
+      ],
+      [
+        alert("a-green", "There is currently no Green Line service today."),
+        alert(
+          "a-rail",
+          "There is no rail service on the Blue line between Castro Valley and Dublin/Pleasanton.",
+        ),
+        alert("a-bart", "There is no BART service at Richmond or MacArthur."),
+        alert("a-elev", "There is no elevator service on the Green Line at Bay Fair today."),
+      ],
+    );
+
+    expect(ds.find((d) => d.id === "closed-green")!.alertIds).toEqual(["a-green"]);
+    expect(ds.find((d) => d.id === "closed-blue")!.alertIds).toEqual(["a-rail"]);
+    expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual(["a-bart"]);
+  });
+
+  it("falls back to full alert text when closure sentences name neither a line nor stations", () => {
+    const ds = matchDisruptionAlerts(
+      data,
+      [
+        mark({
+          id: "closed-orange",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["RICH", "MCAR"],
+        }),
+        mark({
+          id: "closed-yellow",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "yellow",
+          directionId: null,
+          stationIds: ["ROCK", "EMBR", "DALY"],
+        }),
+      ],
+      [alert("a1", "Service is suspended until further notice. The Orange line is affected.")],
+    );
+
+    expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual(["a1"]);
+    expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
   });
 });
