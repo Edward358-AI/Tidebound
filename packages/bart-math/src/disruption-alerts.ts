@@ -6,7 +6,7 @@ import type { BartStaticData } from "./types";
 const DELAY_WORDS =
   /\b(delays?|delayed|held|holding|single[- ]tracking|shar(?:e|ing) (?:one|a single) track|reduced service|service (?:is )?reduced)\b/;
 const CLOSURE_WORDS =
-  /\b(no (?:(?:train|rail|bart) |(?:[a-z0-9'/-]+ ){1,2}line )?service|no trains|closed|closure|shut down|bus bridge|suspended|will not run|won['’]t run|not running)\b/;
+  /\b(no (?:(?:train|rail|bart) |(?:[a-z0-9'/-]+ ){1,2}line )?service|no trains|closed|closure|shut down|bus bridge|(?:free )?buses (?:will )?replace trains|not stopping at|suspended|will not run|won['’]t run|not running)\b/;
 const SYSTEMWIDE = /\bsystem[- ]?wide\b/;
 /** Split sentences without breaking on abbreviations like "16th St. Mission". */
 const SENTENCE_SPLIT = /(?<!\b(?:st|ave|blvd|mt|ft|dr))[.!?]+/;
@@ -25,7 +25,12 @@ const namesCache = new WeakMap<
   { lines: Map<string, LineNames>; stations: [StationId, string[]][] }
 >();
 
-/** "SF Int'l Airport SFO/Millbrae" → its full text, each part, and codes like "SFO". */
+const PLACE_ABBREVIATIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
+  [/\bstreet\b/gi, ["St.", "St"]],
+  [/\binternational\b/gi, ["Int'l", "Intl"]],
+];
+
+/** "SF Int'l Airport SFO/Millbrae" → its full text, each part, slash/abbreviation variants, and codes like "SFO". */
 function placeNames(text: string): string[] {
   const parts = text
     .split("/")
@@ -36,7 +41,21 @@ function placeNames(text: string): string[] {
     const last = part.split(" ").at(-1) ?? "";
     if (/^[A-Z]{3,}$/.test(last)) names.add(last);
   }
-  return [...names].map((n) => n.toLowerCase());
+  for (const base of [...names]) {
+    if (base.includes("/")) {
+      names.add(base.replace(/\s*\/\s*/g, "/"));
+      names.add(base.replace(/\s*\/\s*/g, " "));
+    }
+  }
+  for (const [pattern, replacements] of PLACE_ABBREVIATIONS) {
+    for (const base of [...names]) {
+      for (const rep of replacements) {
+        const abbreviated = base.replace(pattern, rep);
+        if (abbreviated !== base) names.add(abbreviated);
+      }
+    }
+  }
+  return [...names].map((n) => n.toLowerCase()).filter(Boolean);
 }
 
 function getNames(data: BartStaticData) {
@@ -146,9 +165,11 @@ export function matchDisruptionAlerts(
         const narrowed = candidates.filter((d) => d.stationIds.some((s) => scope.named.has(s)));
         return narrowed.length > 0 ? narrowed : candidates;
       }
-      // No line named: two of the stretch's stations are enough.
+      // No line named: two of the stretch's stations are enough, or one for single-station skip-stop/closure alerts.
+      const minStations = kind === "no-service" && scope.named.size === 1 ? 1 : 2;
       return disruptions.filter(
-        (d) => d.kind === kind && d.stationIds.filter((s) => scope.named.has(s)).length >= 2,
+        (d) =>
+          d.kind === kind && d.stationIds.filter((s) => scope.named.has(s)).length >= minStations,
       );
     };
 

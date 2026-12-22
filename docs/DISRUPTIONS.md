@@ -330,10 +330,12 @@ Every name comes from `bart-data`:
   Antioch line" matches Yellow.
 - **Directions:** "in the SFO direction" and "toward Antioch" match the direction whose
   terminal has that name.
+- **Station & place names:** each station and terminal name, slash-split parts, codes like `"SFO"`, slash-spacing variants (`"16th Street/Mission"`, `"16th Street Mission"`), and common BART abbreviations (`"Street"` → `"St."`/`"St"`, `"International"` → `"Int'l"`/`"Intl"`).
 - **Kind words:** delay words ("delay", "minute delay", "held", "single tracking",
   "share/sharing one track", "reduced service") fit `delayed`. Closure words ("no service",
   "no <line> line service", "no rail/BART/train service", "closed", "shut down", "bus bridge",
-  "suspended", "will not run", "not running") fit `no-service`, and closure line/station matching
+  "(free) buses (will) replace trains", "not stopping at", "suspended", "will not run",
+  "not running") fit `no-service`, and closure line/station matching
   scopes to the closure sentence(s) whenever they name a line, station, or systemwide (ignoring
   detour sentences on other lines; falling back to the full alert text only if they name none).
   "Systemwide" fits every line (when an alert mentions both reduced-service delays and specific
@@ -341,7 +343,7 @@ Every name comes from `bart-data`:
 
 An alert attaches to a disruption only when it names that disruption's line (or says
 systemwide) **and** its kind words fit, or when no line is named and the alert matches 2+ stations
-on the stretch. If the alert also names stations, it goes only to the disruption whose stretch
+on the stretch (or 1+ station for a single-station `no-service` / skip-stop alert). If the alert also names stations, it goes only to the disruption whose stretch
 includes them. Elevator alerts never attach to stretches.
 
 ### 4.7 API

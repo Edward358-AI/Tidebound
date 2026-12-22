@@ -276,4 +276,52 @@ describe("resolveDepartures (real BART dataset invariants)", () => {
     });
     expect(noDestOpposite?.tripId).not.toBe(blueDubl!.trip.id);
   });
+
+  it('resolves short-turn ETDs with undefined or placeholder "white" lineId by destination and platform', () => {
+    const nowSec = 18 * 3600;
+    const index = getTransitIndex(realData);
+    const active = getActiveResolvedTrips(index, EMPTY_OVERLAY, serviceDate, {
+      includeBus: false,
+    });
+
+    const blueDubl = active.find((rt) => {
+      if (rt.route.lineId !== "blue" || rt.route.direction !== "North") return false;
+      const stops = rt.stops.filter((s) => !s.skipped);
+      const term = stops[stops.length - 1]!.stationId;
+      const colsStop = stops.find((s, i) => i < stops.length - 1 && s.stationId === "COLS");
+      return term === "DUBL" && colsStop !== undefined && colsStop.departureSec >= nowSec;
+    });
+    expect(blueDubl).toBeDefined();
+
+    const colsStop = blueDubl!.stops.find((s) => s.stationId === "COLS")!;
+    const minAway = Math.round((colsStop.departureSec - nowSec) / 60);
+
+    const noLine = resolveDeparture(realData, EMPTY_OVERLAY, {
+      stationId: "COLS",
+      now: { serviceDate, timeSec: nowSec },
+      estimate: {
+        minutes: minAway,
+        platformCode: colsStop.platformCode,
+        destinationStationId: "DUBL",
+        destinationName: "Dublin/Pleasanton",
+        lineId: undefined,
+      },
+    });
+    expect(noLine?.tripId).toBe(blueDubl!.trip.id);
+    expect(noLine?.lineId).toBe("blue");
+
+    const whitePlaceholder = resolveDeparture(realData, EMPTY_OVERLAY, {
+      stationId: "COLS",
+      now: { serviceDate, timeSec: nowSec },
+      estimate: {
+        minutes: minAway,
+        platformCode: colsStop.platformCode,
+        destinationStationId: "DUBL",
+        destinationName: "Dublin/Pleasanton",
+        lineId: "white",
+      },
+    });
+    expect(whitePlaceholder?.tripId).toBe(blueDubl!.trip.id);
+    expect(whitePlaceholder?.lineId).toBe("blue");
+  });
 });

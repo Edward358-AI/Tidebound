@@ -2839,6 +2839,33 @@ describe("REST /v1 routes", () => {
       expect(matchedBody.departures[0]?.platformCode).toBe(embrTrip.originPlatformCode);
       expect(matchedBody.departures[0]?.scheduledPlatformCode).toBe(embrTrip.originPlatformCode);
       expect(matchedBody.departures[0]?.platformChanged).toBe(false);
+
+      // Dynamic short-turn ETDs without a raw lineId (e.g. legacy "WHITE") backfill lineId from resolved trip.
+      server.snapshotStore.update((cur) => ({
+        ...cur,
+        version: 3,
+        etdByStation: {
+          EMBR: [
+            {
+              destinationStationId: embrTrip.terminusStationId,
+              destinationName: embrTrip.terminusStationId,
+              minutes: expectedMins,
+              isLeaving: expectedMins === 0,
+              platformCode: embrTrip.originPlatformCode,
+              lineId: undefined,
+            },
+          ],
+        },
+      }));
+
+      const uncoloredBody = (await (await fetch(`${baseUrl}/v1/departures/EMBR`)).json()) as {
+        departures: Array<{
+          lineId?: string;
+          resolved: { tripId: string; lineId: string } | null;
+        }>;
+      };
+      expect(uncoloredBody.departures[0]?.resolved?.tripId).toBe(embrTrip.tripId);
+      expect(uncoloredBody.departures[0]?.lineId).toBe(embrTrip.lineId);
     } finally {
       await server.close();
     }
@@ -2867,7 +2894,12 @@ describe("REST /v1 routes", () => {
       const resAll = await fetch(`${baseUrl}/v1/alerts`);
       expect(resAll.status).toBe(200);
       const bodyAll = (await resAll.json()) as {
-        lineHealth: Array<{ lineId: string; activeTrains: number; status: string; summary: string }>;
+        lineHealth: Array<{
+          lineId: string;
+          activeTrains: number;
+          status: string;
+          summary: string;
+        }>;
       };
       expect(Array.isArray(bodyAll.lineHealth)).toBe(true);
       expect(bodyAll.lineHealth.length).toBe(

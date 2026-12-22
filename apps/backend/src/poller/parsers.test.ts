@@ -1,4 +1,8 @@
-import { deriveTrainPositions, getTransitIndex, serviceClockToEpochSec } from "@tidebound/bart-math";
+import {
+  deriveTrainPositions,
+  getTransitIndex,
+  serviceClockToEpochSec,
+} from "@tidebound/bart-math";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { describe, expect, it } from "vitest";
 
@@ -187,13 +191,24 @@ describe("GTFS-RT & BART legacy parsers", () => {
                 hexcolor: "#afa690",
               },
             },
+            {
+              destination: "Daly City",
+              abbreviation: "DALY",
+              estimate: {
+                minutes: "12",
+                platform: "1",
+                direction: "South",
+                color: "WHITE",
+                hexcolor: "#ffffff",
+              },
+            },
           ],
         },
       },
     };
 
     const byStn = parseLegacyEtdJson(etdPayload);
-    expect(byStn["EMBR"]).toHaveLength(3);
+    expect(byStn["EMBR"]).toHaveLength(4);
     expect(byStn["EMBR"]![0]).toMatchObject({
       destinationStationId: "ANTC",
       minutes: 0,
@@ -209,11 +224,14 @@ describe("GTFS-RT & BART legacy parsers", () => {
       lineId: "blue",
       delaySec: 120,
     });
-    expect(byStn["EMBR"]![2]).toMatchObject({
-      destinationStationId: "OAK",
-      minutes: 4,
-      lineId: "grey",
+    expect(byStn["EMBR"]![3]).toMatchObject({
+      destinationStationId: "DALY",
+      minutes: 12,
+      isLeaving: false,
+      lineId: undefined,
     });
+    expect("lineId" in byStn["EMBR"]![3]!).toBe(true);
+    expect(byStn["EMBR"]![3]!.lineId).toBeUndefined();
 
     const elevPayload = {
       root: {
@@ -373,7 +391,9 @@ describe("GTFS-RT & BART legacy parsers", () => {
           tripId: sample.tripId,
           serviceDate,
           delaySec,
-          stopTimeUpdates: [{ stopId: penultStopId, arrivalDelaySec: delaySec, departureDelaySec: delaySec }],
+          stopTimeUpdates: [
+            { stopId: penultStopId, arrivalDelaySec: delaySec, departureDelaySec: delaySec },
+          ],
         },
       },
     };
@@ -432,7 +452,10 @@ describe("GTFS-RT & BART legacy parsers", () => {
     const canceled = carryOverTerminalHops(
       {
         updatedAtMs: prevMs,
-        trips: { ...prevOverlay.trips, [sample.tripId]: { ...prevOverlay.trips[sample.tripId]!, canceled: true } },
+        trips: {
+          ...prevOverlay.trips,
+          [sample.tripId]: { ...prevOverlay.trips[sample.tripId]!, canceled: true },
+        },
       },
       nextOverlay,
       staticData,
@@ -490,7 +513,11 @@ describe("GTFS-RT & BART legacy parsers", () => {
                 scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
               },
               stopTimeUpdate: [
-                { stopId: "A70-2", arrival: { time: baseSec + 900 }, departure: { time: baseSec + 920 } },
+                {
+                  stopId: "A70-2",
+                  arrival: { time: baseSec + 900 },
+                  departure: { time: baseSec + 920 },
+                },
               ],
             },
           },
@@ -503,8 +530,16 @@ describe("GTFS-RT & BART legacy parsers", () => {
                 scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
               },
               stopTimeUpdate: [
-                { stopId: "A10-2", arrival: { time: baseSec + 100 }, departure: { time: baseSec + 120 } },
-                { stopId: "A50-2", arrival: { time: baseSec + 500 }, departure: { time: baseSec + 520 } },
+                {
+                  stopId: "A10-2",
+                  arrival: { time: baseSec + 100 },
+                  departure: { time: baseSec + 120 },
+                },
+                {
+                  stopId: "A50-2",
+                  arrival: { time: baseSec + 500 },
+                  departure: { time: baseSec + 520 },
+                },
               ],
             },
           },
@@ -517,7 +552,11 @@ describe("GTFS-RT & BART legacy parsers", () => {
                 scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.ADDED,
               },
               stopTimeUpdate: [
-                { stopId: "A80-2", arrival: { time: baseSec + 1200 }, departure: { time: baseSec + 1200 } },
+                {
+                  stopId: "A80-2",
+                  arrival: { time: baseSec + 1200 },
+                  departure: { time: baseSec + 1200 },
+                },
               ],
             },
           },
@@ -527,7 +566,8 @@ describe("GTFS-RT & BART legacy parsers", () => {
               trip: {
                 tripId: "683",
                 startDate: serviceDate,
-                scheduleRelationship: transit_realtime.TripDescriptor.ScheduleRelationship.SCHEDULED,
+                scheduleRelationship:
+                  transit_realtime.TripDescriptor.ScheduleRelationship.SCHEDULED,
               },
               stopTimeUpdate: [
                 { stopId: "E30-2", arrival: { time: baseSec + 200 } },

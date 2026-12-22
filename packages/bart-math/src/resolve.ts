@@ -124,7 +124,9 @@ function matchDestination(
     }
     // Split dual-terminus routes (e.g. Yellow "SFO/Millbrae" ETD when main GTFS trip ends at SFIA)
     const routeDest = normalizeText(trip.route.longName.split(" to ")[1] ?? "");
-    const estDestName = normalizeText(index.stationById.get(estimate.destinationStationId)?.name ?? "");
+    const estDestName = normalizeText(
+      index.stationById.get(estimate.destinationStationId)?.name ?? "",
+    );
     const termName = normalizeText(index.stationById.get(terminusId)?.name ?? "");
     if (
       routeDest &&
@@ -163,7 +165,13 @@ function scoreTripForEstimate(
   maxTimeDiffSec: number,
   index: TransitIndex,
 ): CandidateMatch | null {
-  if (estimate.lineId && trip.route.lineId !== estimate.lineId.toLowerCase()) {
+  // Only enforce lineId when it identifies a scheduled BART line; placeholder ETD colors (e.g. "white") resolve by destination + time.
+  const estimateLineId = estimate.lineId?.toLowerCase();
+  if (
+    estimateLineId &&
+    index.lineById.has(estimateLineId) &&
+    trip.route.lineId !== estimateLineId
+  ) {
     return null;
   }
   // BART legacy ETD reports local compass direction (flips North<->South through LAKE-BAYF),

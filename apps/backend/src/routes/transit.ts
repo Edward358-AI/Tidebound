@@ -163,6 +163,7 @@ export function createTransitRouter(ctx: V1Context): Router {
       );
       return {
         ...raw,
+        lineId: raw.lineId ?? resolved?.lineId,
         resolved,
         scheduledPlatformCode,
         platformChanged,
@@ -338,7 +339,12 @@ export function createTransitRouter(ctx: V1Context): Router {
         ? `:${lineFilter ?? ""}:${stationFilter ?? ""}:${sourceFilter ?? ""}`
         : "";
     if (
-      sendNotModifiedIfMatch(req, res, `W/"alerts-${snapshot.version}${etagSuffix}"`, snapshotMeta.stale)
+      sendNotModifiedIfMatch(
+        req,
+        res,
+        `W/"alerts-${snapshot.version}${etagSuffix}"`,
+        snapshotMeta.stale,
+      )
     ) {
       return;
     }

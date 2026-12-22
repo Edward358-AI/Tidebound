@@ -344,4 +344,100 @@ describe("matchDisruptionAlerts", () => {
     expect(ds.find((d) => d.id === "closed-orange")!.alertIds).toEqual(["a1"]);
     expect(ds.find((d) => d.id === "closed-yellow")!.alertIds).toEqual([]);
   });
+
+  it("matches abbreviated station names (St., Int'l, slash variants) and bus-replacement / skip-stop closures", () => {
+    const realData = getRealBartStaticData();
+    const ds = matchDisruptionAlerts(
+      realData,
+      [
+        mark({
+          id: "delay-oakland",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "yellow",
+          directionId: 1,
+          stationIds: ["MCAR", "19TH", "12TH"],
+        }),
+        mark({
+          id: "delay-sf-south",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "yellow",
+          directionId: 1,
+          stationIds: ["DALY", "COLM", "SSAN", "SBRN", "SFIA"],
+        }),
+        mark({
+          id: "delay-powl",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "red",
+          directionId: 1,
+          stationIds: ["MONT", "POWL"],
+        }),
+        mark({
+          id: "delay-16th",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "red",
+          directionId: 1,
+          stationIds: ["CIVC", "16TH"],
+        }),
+        mark({
+          id: "closed-glen-daly",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "yellow",
+          directionId: null,
+          stationIds: ["GLEN", "BALB", "DALY"],
+        }),
+        mark({
+          id: "delay-glen-daly",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "yellow",
+          directionId: 1,
+          stationIds: ["GLEN", "BALB", "DALY"],
+        }),
+        mark({
+          id: "closed-plza",
+          kind: "no-service",
+          cause: "schedule",
+          lineId: "orange",
+          directionId: null,
+          stationIds: ["DELN", "PLZA", "NBRK"],
+        }),
+        mark({
+          id: "delay-plza",
+          kind: "delayed",
+          cause: "late-trains",
+          lineId: "orange",
+          directionId: 0,
+          stationIds: ["DELN", "PLZA", "NBRK"],
+        }),
+      ],
+      [
+        alert("a-19th", "10-minute delay on the Yellow line at 19th St. Oakland due to equipment."),
+        alert("a-16th", "10-minute delay on the Red line at 16th St. Mission due to track work."),
+        alert("a-powl", "Red line trains delayed at Powell St."),
+        alert(
+          "a-sfia",
+          "10-minute delay on the Yellow line at San Francisco Int'l Airport due to police activity.",
+        ),
+        alert(
+          "a-bus-replace",
+          "Free buses will replace trains between Glen Park and Daly City stations due to track maintenance.",
+        ),
+        alert("a-skip-plza", "Trains are not stopping at El Cerrito Plaza due to police activity."),
+      ],
+    );
+
+    expect(ds.find((d) => d.id === "delay-oakland")!.alertIds).toEqual(["a-19th"]);
+    expect(ds.find((d) => d.id === "delay-sf-south")!.alertIds).toEqual(["a-sfia"]);
+    expect(ds.find((d) => d.id === "delay-powl")!.alertIds).toEqual(["a-powl"]);
+    expect(ds.find((d) => d.id === "delay-16th")!.alertIds).toEqual(["a-16th"]);
+    expect(ds.find((d) => d.id === "closed-glen-daly")!.alertIds).toEqual(["a-bus-replace"]);
+    expect(ds.find((d) => d.id === "delay-glen-daly")!.alertIds).toEqual([]);
+    expect(ds.find((d) => d.id === "closed-plza")!.alertIds).toEqual(["a-skip-plza"]);
+    expect(ds.find((d) => d.id === "delay-plza")!.alertIds).toEqual([]);
+  });
 });

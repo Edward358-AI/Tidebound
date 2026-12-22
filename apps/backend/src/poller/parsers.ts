@@ -27,6 +27,8 @@ const { transit_realtime } = require("gtfs-realtime-bindings") as {
 
 const LEGACY_LINE_COLOR_ALIASES: Record<string, string> = {
   beige: "grey",
+  // BART legacy ETD emits WHITE on dynamic/uncolored short-turn trains; leave lineId unset so destination matching resolves it.
+  white: "",
 };
 
 function toFiniteNumber(value: unknown): number | undefined {
@@ -263,7 +265,10 @@ export function carryOverTerminalHops(
   staticData: BartStaticData,
   nowMs: number,
 ): RealtimeOverlay {
-  if (!prevOverlay.updatedAtMs || nowMs - prevOverlay.updatedAtMs > TERMINAL_CARRYOVER_MAX_PREV_AGE_MS) {
+  if (
+    !prevOverlay.updatedAtMs ||
+    nowMs - prevOverlay.updatedAtMs > TERMINAL_CARRYOVER_MAX_PREV_AGE_MS
+  ) {
     return nextOverlay;
   }
 
