@@ -42,8 +42,9 @@ jobs:
       - if: steps.status.outputs.changed == 'true'
         run: pnpm refresh-data
 
+      # ubuntu-latest has 2 vCPUs; cap concurrency to match ci.yml and avoid starving Vitest worker RPCs.
       - if: steps.status.outputs.changed == 'true'
-        run: pnpm check
+        run: pnpm turbo run lint typecheck test build --concurrency=2
 
       - if: steps.status.outputs.changed == 'true'
         name: Land on main
