@@ -13,12 +13,16 @@ export interface ScheduleStatusParams {
   warnDays?: number;
 }
 
+const DATED_GTFS_FILE = /^google_transit_(\d{8})-(\d{8})(?:_v\d+)?\.zip$/;
+
 export interface ScheduleStatus {
   latestFile: string;
   changed: boolean;
   daysLeft: number;
   /** True when our schedule runs out within `warnDays` and BART has nothing newer. */
   expiring: boolean;
+  /** Set when a newer dated feed hasn't started yet while our checked-in schedule is still active. */
+  upcomingStartDate?: string;
 }
 
 /**
@@ -32,7 +36,15 @@ export function scheduleStatus(params: ScheduleStatusParams): ScheduleStatus {
   if (!/^google_transit_.+\.zip$/.test(latestFile)) {
     throw new Error(`BART's schedule link points to ${params.location}, not a GTFS zip`);
   }
-  const changed = latestFile !== params.currentFile;
+  const differentFile = latestFile !== params.currentFile;
+  const upcomingStartDate = DATED_GTFS_FILE.exec(latestFile)?.[1];
+  // Defer future-period feeds until their start date so active service isn't wiped early.
+  const deferred =
+    differentFile &&
+    upcomingStartDate !== undefined &&
+    params.today < upcomingStartDate &&
+    params.today <= params.calendarEndDate;
+  const changed = differentFile && !deferred;
   const daysLeft = Math.round(
     (toUtcMs(params.calendarEndDate) - toUtcMs(params.today)) / 86_400_000,
   );
@@ -40,7 +52,8 @@ export function scheduleStatus(params: ScheduleStatusParams): ScheduleStatus {
     latestFile,
     changed,
     daysLeft,
-    expiring: !changed && daysLeft <= (params.warnDays ?? 7),
+    expiring: !differentFile && daysLeft <= (params.warnDays ?? 7),
+    ...(deferred ? { upcomingStartDate } : {}),
   };
 }
 

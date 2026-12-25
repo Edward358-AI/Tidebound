@@ -30,10 +30,12 @@ pnpm --filter @tidebound/bart-data calibrate-profiles -- --traces path/to/traces
 
 A daily GitHub job (`.github/workflows/refresh-schedule.yml`, T-28) runs `check-schedule`.
 It makes one request without downloading anything, and compares the file BART's permalink
-points to with `meta.sourceFile` (`src/pipeline/schedule-status.ts`). When they differ, it runs
-`pnpm refresh-data` and `pnpm check` and lands the result on `main`. It fails instead if the
-link stops pointing at a `google_transit_*.zip`, or if `meta.calendarEndDate` is within 7 days
-and BART has posted nothing newer.
+points to with `meta.sourceFile` (`src/pipeline/schedule-status.ts`). When an active-period feed
+differs, it runs `pnpm refresh-data` and `pnpm check` and lands the result on `main`; if BART
+posts a future-dated feed early while the checked-in schedule is still valid, it waits until that
+start date without failing expiry checks. It fails instead if the link stops pointing at a
+`google_transit_*.zip`, or if `meta.calendarEndDate` is within 7 days and BART has posted nothing
+newer.
 
 The pipeline (`src/pipeline/`) parses the zip strictly (`csv.ts`, `gtfs.ts`), transforms it
 (`transform.ts`), validates every output against the schemas, and only then writes
@@ -51,15 +53,15 @@ checked-in dataset is `google_transit_20260810-20270108_v04.zip` (service `20260
 
 ## Files
 
-| File                    | Contents                                                                                                                                                                                                                                                                         |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stations.json`         | 50 stations: `id` (4-letter abbr), name, coordinates, `platforms[]` (`stopId`, rider-facing `code`, coordinates), `entrances[]` (`[lat, lng]`), `lines[]` served, `isTransfer`, `geofenceRadiusM`                                                                                |
-| `lines.json`            | One entry per line (`yellow`, `orange`, …, `grey`, plus bus bridges): `color`/`textColor` from GTFS `route_color`, `kind` (`rail`/`bus`), `realtime`, and the directional GTFS `routes[]` that make up the line                                                                  |
-| `timetable.json`        | **Minified.** `platforms[]` is a lookup table of platform `stopId`s. `services` maps service id → day flags (Mon..Sun), date range, `added`/`removed` exception dates. `trips[]` holds `id`, `routeId`, `serviceId`, `directionId`, `headsign`, `shapeId`, and `stopTimes[]`     |
-| `fares.json`            | `categories[]` (`clipper` base, `youth`, `senior`, `start`). `fares` maps fareId → { category → **cents** }. `od[origin][destination]` → fareId; it covers all 50×50 pairs                                                                                                       |
-| `shapes.json`           | **Minified.** shapeId → ordered `[lat, lng, distTraveled]` points along the track                                                                                                                                                                                                |
-| `transfers.json`        | Platform-level GTFS transfer rules (`fromStopId`, `toStopId`, type, min time, route pair)                                                                                                                                                                                        |
-| `meta.json`             | Format version, feed version, publisher, feed and calendar date windows, fetch time, source URL, BART's file name (`sourceFile`), zip SHA-256, counts                                                                                                                            |
+| File                    | Contents                                                                                                                                                                                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stations.json`         | 50 stations: `id` (4-letter abbr), name, coordinates, `platforms[]` (`stopId`, rider-facing `code`, coordinates), `entrances[]` (`[lat, lng]`), `lines[]` served, `isTransfer`, `geofenceRadiusM`                                                                                         |
+| `lines.json`            | One entry per line (`yellow`, `orange`, …, `grey`, plus bus bridges): `color`/`textColor` from GTFS `route_color`, `kind` (`rail`/`bus`), `realtime`, and the directional GTFS `routes[]` that make up the line                                                                           |
+| `timetable.json`        | **Minified.** `platforms[]` is a lookup table of platform `stopId`s. `services` maps service id → day flags (Mon..Sun), date range, `added`/`removed` exception dates. `trips[]` holds `id`, `routeId`, `serviceId`, `directionId`, `headsign`, `shapeId`, and `stopTimes[]`              |
+| `fares.json`            | `categories[]` (`clipper` base, `youth`, `senior`, `start`). `fares` maps fareId → { category → **cents** }. `od[origin][destination]` → fareId; it covers all 50×50 pairs                                                                                                                |
+| `shapes.json`           | **Minified.** shapeId → ordered `[lat, lng, distTraveled]` points along the track                                                                                                                                                                                                         |
+| `transfers.json`        | Platform-level GTFS transfer rules (`fromStopId`, `toStopId`, type, min time, route pair)                                                                                                                                                                                                 |
+| `meta.json`             | Format version, feed version, publisher, feed and calendar date windows, fetch time, source URL, BART's file name (`sourceFile`), zip SHA-256, counts                                                                                                                                     |
 | `segment-profiles.json` | **Minified (<25 KB).** Directed rail segment calibration (`<FROM>-><TO>`): `medianRunSec`, `scheduledRunSec`, optional `originDwellSec`, 21-sample `curve`, `samples`, and `source` (`physics` / `log-calibrated` / `gps-calibrated`) generated by Pass A + Pass B (`calibrate-profiles`) |
 
 ### Stop-time tuples

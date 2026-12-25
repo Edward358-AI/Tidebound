@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { deriveLineHealth, LINE_HEALTH_GAP_DISCREPANCY_SEC } from "./line-health";
-import { createSyntheticData, getRealBartStaticData } from "./test-fixtures";
+import { createSyntheticData, findActiveServiceDate, getRealBartStaticData } from "./test-fixtures";
 import { serviceClockToEpochSec } from "./time";
 import { EMPTY_OVERLAY, type BartStaticData, type RealtimeOverlay } from "./types";
 
@@ -105,7 +105,9 @@ describe("deriveLineHealth", () => {
       ...data,
       timetable: {
         ...data.timetable,
-        trips: data.timetable.trips.filter((t) => !t.id.endsWith("-05") && !t.id.startsWith("Y-N-B")),
+        trips: data.timetable.trips.filter(
+          (t) => !t.id.endsWith("-05") && !t.id.startsWith("Y-N-B"),
+        ),
       },
     };
     const overlay = makeLiveOverlay(wideData);
@@ -133,23 +135,26 @@ describe("deriveLineHealth", () => {
 
   it("marks schedule-only lines (realtime: false) as 'Scheduled' without flagging delays", () => {
     const real = getRealBartStaticData();
-    // Find a daytime time when grey (OAK connector) is running
-    const health = deriveLineHealth(real, EMPTY_OVERLAY, at("20261202", 12 * 3600));
+    const serviceDate = findActiveServiceDate(real);
+    // Daytime weekday when grey (OAK connector) is running
+    const health = deriveLineHealth(real, EMPTY_OVERLAY, at(serviceDate, 12 * 3600));
     const grey = health.find((h) => h.lineId === "grey");
     expect(grey).toBeDefined();
     expect(grey!.realtime).toBe(false);
+    expect(grey!.activeTrains).toBeGreaterThan(0);
     expect(grey!.delayedTrains).toBe(0);
     expect(grey!.hasGapDiscrepancy).toBe(false);
-    expect(grey!.summary).toBe(grey!.activeTrains > 0 ? "Scheduled" : "No trains running");
+    expect(grey!.summary).toBe("Scheduled");
   });
 
   it("preserves invariants across the real BART dataset (daytime and post-midnight)", () => {
     const real = getRealBartStaticData();
+    const serviceDate = findActiveServiceDate(real);
     const railLineIds = real.lines.filter((l) => l.kind === "rail").map((l) => l.id);
 
     for (const checkDate of [
-      new Date("2026-12-02T17:00:00Z"), // 09:00 PST
-      new Date("2026-12-03T08:30:00Z"), // 00:30 PST (post-midnight previous serviceDate)
+      at(serviceDate, 9 * 3600), // 09:00 local
+      at(serviceDate, 24 * 3600 + 30 * 60), // 00:30 post-midnight (same serviceDate)
     ]) {
       const a = deriveLineHealth(real, EMPTY_OVERLAY, checkDate);
       const b = deriveLineHealth(real, EMPTY_OVERLAY, checkDate);

@@ -46,4 +46,65 @@ describe("scheduleStatus", () => {
       scheduleStatus({ ...base, location: "https://www.bart.gov/maintenance.html" }),
     ).toThrow();
   });
+
+  it("defers future-dated schedules until their start date while suppressing expiry warnings", () => {
+    const futureFile = "google_transit_20270111-20270806_v01.zip";
+    const early = scheduleStatus({
+      currentFile: CURRENT,
+      location: futureFile,
+      calendarEndDate: "20270110",
+      today: "20261224",
+    });
+    expect(early).toMatchObject({
+      latestFile: futureFile,
+      changed: false,
+      expiring: false,
+      upcomingStartDate: "20270111",
+    });
+
+    // Within 7 days of current expiry while replacement is queued: stay deferred, do not fail expiry check.
+    const nearExpiry = scheduleStatus({
+      currentFile: CURRENT,
+      location: futureFile,
+      calendarEndDate: "20270110",
+      today: "20270104",
+    });
+    expect(nearExpiry).toMatchObject({
+      latestFile: futureFile,
+      changed: false,
+      expiring: false,
+      upcomingStartDate: "20270111",
+    });
+
+    // Cutover day activates the new schedule.
+    const cutover = scheduleStatus({
+      currentFile: CURRENT,
+      location: futureFile,
+      calendarEndDate: "20270110",
+      today: "20270111",
+    });
+    expect(cutover.changed).toBe(true);
+    expect(cutover.expiring).toBe(false);
+    expect(cutover.upcomingStartDate).toBeUndefined();
+
+    // Mid-season revision for the already-active period activates immediately.
+    const revision = scheduleStatus({
+      currentFile: CURRENT,
+      location: "google_transit_20260810-20270108_v05.zip",
+      calendarEndDate: "20270110",
+      today: "20261203",
+    });
+    expect(revision.changed).toBe(true);
+    expect(revision.upcomingStartDate).toBeUndefined();
+
+    // Non-dated filename falls back to immediate change without crashing.
+    const undated = scheduleStatus({
+      currentFile: CURRENT,
+      location: "google_transit_emergency.zip",
+      calendarEndDate: "20270110",
+      today: "20261224",
+    });
+    expect(undated.changed).toBe(true);
+    expect(undated.upcomingStartDate).toBeUndefined();
+  });
 });

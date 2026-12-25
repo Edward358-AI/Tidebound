@@ -22,7 +22,12 @@ import {
 } from "./index";
 import { segmentProfiles as segmentProfilesSub } from "./segment-profiles";
 import { shapes as shapesSub } from "./shapes";
-import { DATA_VERSION as dataVersionSub, lines as linesSub, meta as metaSub, stations as stationsSub } from "./stations";
+import {
+  DATA_VERSION as dataVersionSub,
+  lines as linesSub,
+  meta as metaSub,
+  stations as stationsSub,
+} from "./stations";
 import { timetable as timetableSub } from "./timetable";
 import { transfers as transfersSub } from "./transfers";
 
@@ -56,7 +61,8 @@ describe("generated dataset", () => {
   it("covers the whole BART system", () => {
     expect(stations.length).toBeGreaterThanOrEqual(50);
     expect(lines.filter((l) => l.kind === "rail").length).toBeGreaterThanOrEqual(6);
-    expect(timetable.trips.length).toBeGreaterThan(3000);
+    // Non-holiday BART schedules (e.g. Jan–Aug 2027) run ~2,689 trips across 9 services.
+    expect(timetable.trips.length).toBeGreaterThanOrEqual(2000);
   });
 
   it("keeps every trip's references resolvable", () => {

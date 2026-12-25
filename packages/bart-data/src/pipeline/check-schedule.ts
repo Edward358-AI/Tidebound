@@ -34,7 +34,13 @@ async function main(): Promise<void> {
 
   console.log(`Checked in: ${meta.sourceFile} (service ends ${meta.calendarEndDate})`);
   console.log(`BART's link: ${status.latestFile} (HTTP ${response.status})`);
-  console.log(status.changed ? "New schedule file." : `No change. ${status.daysLeft} days left.`);
+  console.log(
+    status.changed
+      ? "New schedule file."
+      : status.upcomingStartDate
+        ? `New schedule ${status.latestFile} starts ${status.upcomingStartDate}; waiting until then (current schedule covers through ${meta.calendarEndDate}).`
+        : `No change. ${status.daysLeft} days left.`,
+  );
 
   const outputFile = process.env["GITHUB_OUTPUT"];
   if (outputFile) {
